@@ -133,10 +133,10 @@ Garden depends on as little as possible, and only on code we control or Blood sh
 |---|---|
 | The interface | [Plasma](../plasma/README.md) (this workspace) |
 | Content-addressed storage for run records and artifacts | `store` (this workspace, shared with Vessel and Bank) |
-| Sync between instances, later | `distribution` (this workspace, shared with Vessel and Bank) |
-| HTTP, JSON, TOML, SQLite, key-value storage, model checking | Blood's first-party packages: `http`, `std.json`, `toml`, `bsqlite`, `kv`, `verify` |
+| Offline-first sync with the team, through Postgres | [Sync](../sync/README.md), our Blood port of PowerSync (this workspace) |
+| HTTP, JSON, TOML, SQLite, Postgres, key-value storage, model checking | Blood's first-party packages: `http`, `std.json`, `toml`, `bsqlite`, `pg`, `kv`, `verify` |
 
-No third-party Blood packages and no linked C libraries beyond what Plasma's renderer needs on Apple platforms. The tools Garden orchestrates (Lima, QEMU, Xcode, Playwright, k6) run as separate processes inside environments; Garden never links them.
+No third-party Blood packages and no linked C libraries beyond what Plasma's renderer needs on Apple platforms. Postgres is the one outside service, and only teams need it: a single Garden works entirely on its own. The tools Garden orchestrates (Lima, QEMU, Xcode, Playwright, k6) run as separate processes inside environments; Garden never links them.
 
 Runs are isolated from each other and from the machine:
 
@@ -146,7 +146,7 @@ Runs are isolated from each other and from the machine:
 
 ## Many instances, shared results
 
-Every developer machine can run its own Garden. Instances share their results with each other, and every result says exactly where and how it was produced.
+Every developer machine can run its own Garden. Each one works fully offline, syncs with the rest of the team when it can, and every result says exactly where and how it was produced.
 
 ### Run records
 
@@ -159,26 +159,36 @@ Each run produces one **run record**: an immutable bundle identified by the SHA-
 | **Where it ran** | Instance ID and name ("joe-mbp"), who started it, machine fingerprint: CPU model and core count, memory, OS and kernel version, power source, thermal state |
 | **Environment** | Kind (container, Lima VM, QEMU, simulator), its image digest, its CPU and memory limits, the measured noise floor |
 | **Tools** | Versions of Blood, Garden, Xcode, Lima, QEMU and anything else involved |
-| **Artifacts** | Logs, screenshots, traces, replay tokens, stored as separate blobs and referenced by digest |
+| **Artifacts** | Logs, screenshots, traces, replay tokens, raw samples, stored as separate files and referenced by digest |
 
-Records are never edited. A re-run is a new record pointing at the same candidate, so history can't be rewritten by accident.
+Records are rows in Garden's local SQLite database, and they're never edited. A re-run is a new record pointing at the same candidate, so history can't be rewritten by accident.
 
-### Sharing
+### Offline-first team sync
 
-Because records are immutable and named by their digest, sharing them never conflicts: two instances simply exchange the records the other is missing, like git exchanging objects.
+Garden uses [Sync](../sync/README.md), our Blood port of PowerSync, with a team Postgres database as the shared source of truth.
 
 ```
-   joe-mbp ◀──────▶ joe-mini ◀──────▶ bench-01 (dedicated benchmark machine)
-      ▲                                   ▲
-      └───────────── ci-runner ───────────┘
-
-   every instance: local store + full or partial copy of everyone's records
+   joe-mbp        joe-mini       bench-01        ci-runner
+   (offline OK)                  (benchmarks)
+   local SQLite   local SQLite   local SQLite    local SQLite
+       │              │              │               │
+       └──────────────┴──────┬───────┴───────────────┘
+              uploads ▲      │      ▼ streams changes
+   ┌─────────────────────────┴──────────────────────────────┐
+   │ team hub (containers, on any always-on machine)        │
+   │ Garden backend: validates uploads, stores artifacts    │
+   │ Sync service: Postgres changes → buckets → instances   │
+   │ Postgres: the team's source of truth                   │
+   └────────────────────────────────────────────────────────┘
 ```
 
-- **Any instance can sync with any other.** There's no special server: an always-on machine can act as a hub simply by running Garden and being in everyone's peer list.
-- **Each instance keeps a local copy**, so the app works offline and queries are fast. The searchable history in `bsqlite` is built from the records and can be rebuilt at any time.
-- **Partial copies are fine.** A laptop can keep every record's summary but fetch large artifacts, such as raw samples and screenshots, only when someone opens them.
-- **Later, Bank becomes a hub too.** Run records can be stored in Bank as OCI artifacts attached to the image they tested, so a container image and the evidence that it's good live side by side.
+- **Everything works offline.** The Mac and iOS apps read and write only the instance's local SQLite database. Runs, history and comparisons work on a plane.
+- **New results go up when the instance is online.** Each new run record waits in the upload queue until the instance can reach the team hub. The Garden backend validates it and writes it to Postgres.
+- **Everyone's results come down automatically.** The sync service streams new rows from Postgres to every instance, and an instance shows a sync only once it has arrived complete and verified.
+- **Run records can't conflict**, since they're never edited. The few things that can change, such as marking a test as flaky or editing a guardrail, are decided by the Garden backend, and its answer syncs back to everyone.
+- **Sync rules decide what each instance gets.** A laptop can sync only the products its owner works on, and only summaries of older runs.
+- **Large artifacts sync on demand.** Logs, screenshots and raw samples stay out of Postgres. They upload to the hub's file storage and download only when someone opens them.
+- **The hub is just containers.** Postgres, the sync service and the Garden backend run as containers on any always-on machine. A single developer needs no hub at all.
 
 ### Comparing results across machines
 
@@ -188,7 +198,8 @@ Because records are immutable and named by their digest, sharing them never conf
 
 ### Trust and privacy
 
-- **Peers connect over a private network** (the local network, or a VPN such as Tailscale), not the open internet, because Blood's TLS is unaudited.
+- **Instances reach the team hub over a private network** (the local network, or a VPN such as Tailscale), or through a TLS-terminating proxy, because Blood's TLS is unaudited.
+- **Each instance authenticates with its own token**, issued by the hub, so a lost laptop can be cut off without affecting anyone else.
 - **Records will be signed by the instance that produced them**, so a record can't be passed off as coming from another machine. Blood's cryptography is also unaudited, so until it is, signatures catch mistakes, not attackers.
 - **Instance names are chosen, not detected**, and hostnames, user names and paths are left out of records unless an instance opts in.
 
@@ -204,11 +215,11 @@ Because records are immutable and named by their digest, sharing them never conf
    ┌───────────────────────────────────────────────────────────┐
    │ Garden instance (container image `garden`)                │
    │ garden.server · garden.runner · garden.load · garden.sync │
-   │ local store: run records + artifacts (`store`)            │
+   │ local SQLite (records) + artifact files (`store`)         │
    └───────────────────────────────────────────────────────────┘
           │                                 ▲
-          ▼ runs in                         │ syncs records with
- containers · Lima VMs · QEMU ·        other Garden instances
+          ▼ runs in                         │ syncs with the team hub
+ containers · Lima VMs · QEMU ·        (Sync + Postgres)
  Xcode + simulators (Mac host)
 ```
 
@@ -217,7 +228,8 @@ Because records are immutable and named by their digest, sharing them never conf
 | `garden.core` | `[]` | Products, scenarios, load profiles, guardrails, run records, the statistics and release-gate decisions. Pure, so all the logic is testable |
 | `garden.runner` | `.Process`, `.Fs`, `.Clock` | Prepares environments and runs scenarios and benchmarks. Its scheduler is model-checked with `pkg/verify`: no run is counted twice, cancelled runs clean up, and a release gate never passes on partial results |
 | `garden.load` | `.Net`, `.Clock` | The open-loop load generator, on io_uring where the kernel allows it |
-| `garden.sync` | `.Net` | Exchanges missing run records and artifacts with peers. Model-checked: syncing in any order, with any peer going offline mid-transfer, ends with every peer holding the same records |
+| `garden.sync` | `.Net`, `.Db` | Garden's sync rules and upload handling, on top of the Sync client |
+| `garden.backend` | `.Net`, `.Db`, `.Fs` | Runs on the team hub: validates uploads, writes them to Postgres, stores artifacts |
 | `garden.server` | `.Net`, `.Db` | The API the apps use, and the searchable history (in `bsqlite`) |
 | `garden.app` | via Plasma | The macOS and iOS apps, written only in Blood |
 
@@ -233,8 +245,8 @@ Garden needs Plasma for its interface, and Plasma needs testing. So Garden start
 2. `garden.toml` and the runner: scenarios and guardrails for Plasma and Garden itself.
 3. The benchmark engine: interleaved runs, noise floors, confidence intervals, baselines.
 4. `garden.load`, the open-loop load generator.
-5. Run records in the shared `store` package, with full provenance.
-6. `garden.sync`: two instances on different machines share records; a dedicated benchmark machine joins.
+5. Run records with full provenance, in local SQLite, with artifacts in the shared `store` package.
+6. Team sync through Sync and Postgres: three instances on different machines, one of them offline for days, end up with identical history; a dedicated benchmark machine joins.
 7. Garden for macOS, then Garden for iOS.
 8. A sample online store with an API, verified end to end with guardrails, to prove Garden works beyond this workspace.
 9. Lima, QEMU and conformance environments as Vessel, Marrow and Bank start.
