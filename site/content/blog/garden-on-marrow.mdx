@@ -155,6 +155,72 @@ garden join 100.64.0.1:9000
 
 The setting in the app is new in version 0.0.2.
 
+## How we host ours
+
+This is the setup behind our own team, on one home server. The server has other jobs too, so nothing here takes it over:
+
+| Part | Runs in | Reached at |
+|---|---|---|
+| Marrow, the first program | One Docker container, limited to 2 processors and 768 MB | |
+| Postgres | A Vessel container inside Marrow | That machine only, on the port after the hub's |
+| Sync | A Vessel container inside Marrow | The server's Tailscale address, port 8447 |
+| Daily backup | A Vessel container inside Marrow | Writes to a folder on the server |
+| The worker that runs tests | A Docker container beside Marrow | Nothing connects to it |
+
+Our `hub.toml` is the one from this repository with three lines changed: `root`, because our copy is kept outside the repository, `listen`, for the server's Tailscale address, and `folders`, for where backups go.
+
+The worker is the part that hasn't moved in. It runs `garden work`, and the tests it runs start Docker containers themselves, so it needs Docker until Vessel can do what they ask for. This starts it, and it makes requests from any device work without a computer of yours being on:
+
+```sh
+docker build -t blood-toolchain toolchain
+garden join 'LINK'
+sh garden/hub/hub.sh worker
+```
+
+<Note>
+
+The worker controls Docker, which makes it as powerful as root on that machine. It only runs commands from the catalogue in its own folder, but give join links only to people you trust.
+
+</Note>
+
+## Marrow and Vessel in a virtual machine
+
+The hub's container shares the server's kernel. Marrow also boots as a machine of its own, with its own kernel and disks, and Vessel inside it. Today that gives you a small system for running containers. `marrow up` can't put the hub in one yet.
+
+These commands run the virtual machine inside a container, so nothing has to be installed. Build two more programs first, then pack the image, fetch a kernel and make a disk for data:
+
+```sh
+build marrow.net.main target/marrow-net
+build vessel.cli.main target/vessel
+
+docker build -t marrow-tools marrow/image
+tools() { docker run --rm -it $KVM -v "$PWD:/src" -w /src marrow-tools "$@"; }
+[ ! -e /dev/kvm ] || KVM="--device /dev/kvm"
+
+tools sh marrow/image/build.sh target/vm
+sudo curl -fLo target/vm/vmlinuz https://github.com/burmilla/os/releases/download/v3.0.0-beta5/vmlinuz
+tools sh -c 'truncate -s 2G target/vm/data.img && mkfs.ext4 -q target/vm/data.img'
+```
+
+Then start it:
+
+```sh
+tools qemu-system-x86_64 -M q35 -accel kvm -accel tcg -cpu max -m 2048 -smp 2 -nographic -no-reboot \
+  -kernel target/vm/vmlinuz -initrd target/vm/initrd -append "console=ttyS0 quiet" \
+  -drive file=target/vm/system.img,if=virtio,format=raw,readonly=on \
+  -drive file=target/vm/data.img,if=virtio,format=raw \
+  -nic user,model=virtio-net-pci
+```
+
+You get Marrow's console. Vessel is there, and no Docker daemon is:
+
+```sh
+vessel run --rm alpine:3.22 echo hello from a container
+poweroff
+```
+
+Without `/dev/kvm` the machine is emulated, which works but is many times slower. Our home server is like that, and it's one reason our hub runs in a container. What you keep under `/var` stays in `data.img`.
+
 ## What happens when things go wrong
 
 One test does all of these to a real hub while two devices share through it:
@@ -180,7 +246,7 @@ Our hub used 24 MB of memory right after a start, and 31 MB after an hour. The D
 
 ## What's missing
 
-- **It's a container, not a virtual machine.** It shares the machine's kernel and network. It isn't privileged, but it has strong rights, so run only services you trust in it. Marrow also [boots in a virtual machine](/docs/marrow/boot/), just not with this command yet.
+- **The hub can't run in a virtual machine yet.** Its container shares the server's kernel and network. It isn't privileged, but it has strong rights, so run only services you trust in it.
 - **Docker is still underneath.** It builds the images and holds the outermost container. Vessel can't build images yet.
 - **One key can't be taken back.** To end one, you have to end them all.
 - **It's new.** Our own team's data moved to it on the day this was written.
