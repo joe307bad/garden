@@ -1,0 +1,45 @@
+/// The team a Garden shares with: where its hub is, and this device's key to it.
+namespace garden.core
+
+@derive(Eq, Show)
+pub struct Team { pub url: str, pub token: str }
+
+/// Reads the link that joins a team, as a browser has it (`http://HUB/#KEY`) or as the hub's page
+/// hands it to an app (`garden://join?http://HUB&KEY`). Anyone can send a link, so it is taken apart
+/// strictly, and a key may only travel unencrypted inside a private network.
+pub fn Team.parse(link: str) -> Team fails { Invalid } {
+    let rest = link.trim()
+    let app = rest.find("://join?") ?? rest.len()
+    if app < rest.len() { rest = rest[app + 8..].clone() }
+    let cut = rest.find("/#") ?? rest.find("&") ?? fail bad("this link", "has no key in it")
+    let url = rest[..cut].clone()
+    let token = rest[cut + (if rest[cut..].starts_with("/#") { 2 } else { 1 })..].clone()
+    let host = if url.starts_with("https://") { url[8..].clone() } else if url.starts_with("http://") { url[7..].clone() } else { fail bad("this link", "doesn't lead to a hub") }
+    if host == "" || !plain(host, ":.-") { fail bad("this link", "has an odd address in it") }
+    if token.len() < 20 || token.len() > 2000 || !plain(token, "._-") { fail bad("this link", "has an odd key in it") }
+    if url.starts_with("http://") && !is_private(host) { fail bad(host, "isn't on a private network, so its address must start with https") }
+    Team { url, token }
+}
+/// What people call the hub: its address without the rest.
+pub fn Team.host(t: Team) -> str { let at = t.url.find("://") ?? return t.url.clone(); t.url[at + 3..].clone() }
+
+fn plain(text: str, also: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let good = b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57
+        for j in 0..also.len() { if also.byte(j) == b { good = true } }
+        if !good { return false }
+    }
+    true
+}
+
+/// This machine, a home network, or a Tailscale network (100.64.0.0/10).
+fn is_private(host: str) -> bool {
+    let name = host[..host.find(":") ?? host.len()].clone()
+    if name == "localhost" { return true }
+    let parts: Vec<u64> = []
+    for p in name.split(".") { parts.push(std.num.parse_u64(p) catch { _ => return false }) }
+    if parts.len() != 4 { return false }
+    for p in parts { if p > 255 { return false } }
+    parts[0] == 127 || parts[0] == 10 || parts[0] == 192 && parts[1] == 168 || parts[0] == 172 && parts[1] >= 16 && parts[1] < 32 || parts[0] == 100 && parts[1] >= 64 && parts[1] < 128
+}

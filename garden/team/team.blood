@@ -1,0 +1,52 @@
+namespace garden.team
+
+/// How a sync went. `trouble` is empty when all is well.
+@derive(Eq, Show)
+pub struct News { pub joined: bool, pub sent: u64 = 0, pub received: u64 = 0, pub trouble: str = "" }
+
+/// Sends what is waiting and fetches what is new, if this Garden has joined a team. Then keeps
+/// listening for `idle` milliseconds. Nothing is lost when the hub can't be reached: it stays queued.
+/// `patience` is how long, in milliseconds, one request may take.
+pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+    let t = b.team()? ?? return News { joined: false }
+    let s = sync.client.Service { url: t.team.url.clone(), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience }
+    let news = try {
+        let r = provide { http.DnsLookup, http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
+        News { joined: true, sent: r.sent, received: r.shown }
+    } catch { sync.local.Error { why } => News { joined: true, trouble: why } }
+    // Only when it says something new, so listening quietly writes nothing.
+    if news.trouble != t.trouble || news.trouble == "" && (idle == 0 || news.sent + news.received > 0) { b.heard(news.trouble)? }
+    news
+}
+
+/// What the apps show from this device's database, or .None while it has nothing.
+pub fn model(mut b: garden.records.Book) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
+    let m = garden.app.Model.new(b.catalog()?, b.all()?)
+    for a in b.asked()? { m.asked.push((a.path.clone(), a.running)) }
+    if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone() } }
+    if b.offer()? is .Some(t) { m.team.offer = t.host() }
+    m
+}
+
+/// Does what an event of an app asks for, on the database at `path`: everything that isn't only a
+/// matter of what to show. `what` is the path that is showing, or the link that was opened. Answers
+/// whether there is something new to draw, and whether the hub could be reached.
+@derive(Eq, Show)
+pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "" }
+
+pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    try {
+        let b = garden.records.Book.open(path)?
+        defer b.close()
+        match kind {
+            garden.app.LINK => { b.offered(garden.core.Team.parse(what)?)?; return Done { changed: true, reached: true } }
+            garden.app.DECLINE => { b.decline()?; return Done { changed: true, reached: true } }
+            garden.app.JOIN => if b.offer()? is .Some(t) { b.join(t)? }
+            garden.app.RUN => b.ask(what)?
+            _ => {}
+        }
+        // Someone who pressed can wait a little; nobody should wait for a look at the clock.
+        let news = meet(mut b, if kind == garden.app.JOIN { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
+        Done { changed: kind != garden.app.TICK || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble }
+    } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
+}

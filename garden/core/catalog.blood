@@ -111,7 +111,7 @@ pub fn Catalog.check(c: Catalog) fails { Invalid } {
     for i in 0..c.apps.len() {
         let a = c.apps[i]
         if a.name == "" { fail bad(a.id, "needs a name") }
-        if a.id == "tickets" || a.id == "tests" || a.id == "releases" { fail bad(a.id, "is what one of Garden's own views is called") }
+        if a.id == "tickets" || a.id == "tests" || a.id == "releases" || a.id == "team" { fail bad(a.id, "is what one of Garden's own views is called") }
         check_gates(a.gates, a.id)?
         if a.on != "" && a.on != "mac" && a.on != "linux" { fail bad(a.id, "`on` is mac, linux or nothing") }
         let _ = c.order(i)?

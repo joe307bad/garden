@@ -10,7 +10,13 @@ pub struct Model {
     pub catalog: garden.core.Catalog, pub runs: Vec<garden.core.Record>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
     pub view: u64 = 0, pub ticket: Option<u64> = .None, pub release: Option<u64> = .None
     pub runs_here: bool = false, pub asked: Vec<(str, bool)> = []
+    pub team: Team = Team {}, pub team_open: bool = false, pub rest_until: u64 = 0
 }
+
+/// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
+/// leads to and that nobody has agreed to join yet.
+@derive(Eq, Show)
+pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "" }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -20,6 +26,14 @@ pub const TICKET: u32 = 4
 pub const RELEASE: u32 = 5
 /// Asks for the tests that are showing to be run. The app itself does that.
 pub const RUN: u32 = 6
+pub const TEAM: u32 = 7
+/// Agrees to join the team that a link offered, or not.
+pub const JOIN: u32 = 8
+pub const DECLINE: u32 = 9
+/// Time to look for news. Unlike REFRESH, nobody is waiting for it.
+pub const TICK: u32 = 10
+/// A link was opened.
+pub const LINK: u32 = 11
 
 const TICKETS: u64 = 0
 const TESTS: u64 = 1
@@ -45,6 +59,7 @@ fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW,
 
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
+    if m.team_open { return "team" }
     if m.view == TICKETS { return if m.ticket is .Some(i) { "tickets/${m.catalog.tickets[i].id}" } else { "tickets" } }
     if m.view == RELEASES { return if m.release is .Some(i) { "releases/${m.catalog.apps[i].id}" } else { "releases" } }
     if m.spots.is_empty() { return "" }
@@ -60,6 +75,7 @@ pub fn Model.go(mut m: Model, path: str) {
         if path.len() > 8 { m.ticket = m.catalog.ticket(path[8..]) }
         return
     }
+    if path == "team" { m.team_open = true; return }
     if path == "tests" { turn(mut m, TESTS); return }
     if path == "releases" || path.starts_with("releases/") {
         turn(mut m, RELEASES)
@@ -70,10 +86,11 @@ pub fn Model.go(mut m: Model, path: str) {
     turn(mut m, TESTS)
     m.showing = number(m, at)
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.release = .None }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.release = .None; m.team_open = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
+    if m.team_open { return plasma.Msg { kind: TEAM } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.release is .Some(i) { return plasma.Msg { kind: RELEASE, arg: i } }
     if m.view == TESTS && m.spots.len() > 0 { plasma.Msg { kind: SHOW, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
@@ -85,6 +102,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..m.catalog.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }) }
     for i in 0..m.catalog.apps.len() { out.push(plasma.Msg { kind: RELEASE, arg: i }) }
+    out.push(plasma.Msg { kind: TEAM })
     out
 }
 
@@ -244,6 +262,29 @@ fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
 }
 fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
 
+/// Which application a ticket is about, unless it is about several.
+fn belongs(m: Model, t: garden.core.Ticket) -> Option<u64> {
+    let id = ""
+    for c in t.cases {
+        let app = c[..c.find("/") ?? c.len()].clone()
+        if id != "" && id != app { return .None }
+        id = app
+    }
+    for i in 0..m.catalog.apps.len() { if m.catalog.apps[i].id == id { return .Some(i) } }
+    .None
+}
+/// The tickets about one application, or those about several.
+fn about(m: Model, app: Option<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..m.catalog.tickets.len() { if belongs(m, m.catalog.tickets[i]) == app { out.push(i) } }
+    out
+}
+fn ticket_link(m: Model, i: u64, good: bool) -> plasma.View {
+    let t = m.catalog.tickets[i]
+    let (symbol, color) = if good { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (plasma.Symbol.Ticket, plasma.Color.Secondary) }
+    .Link { title: titled(t.name), note: if good { "Ready to merge" } else { count(t.cases.len(), "use case", "use cases") }, symbol, color, spoken: .Decorative, message: plasma.Msg { kind: TICKET, arg: i } }
+}
+
 fn tickets_page(m: Model, mut s: plasma.Screen) {
     if m.catalog.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
@@ -251,16 +292,18 @@ fn tickets_page(m: Model, mut s: plasma.Screen) {
         return
     }
     let ready: u64 = 0
-    for i in 0..m.catalog.tickets.len() {
-        let t = m.catalog.tickets[i]
-        let all = m.catalog.gates_of(m.runs, t)
-        let good = garden.core.may_merge(t, all)
-        if good { ready += 1 }
-        let (symbol, color) = if good { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (plasma.Symbol.Ticket, plasma.Color.Secondary) }
-        s.body.push(.Group { title: "", items: [
-            .Link { title: titled(t.name), note: if good { "Ready to merge" } else { count(t.cases.len(), "use case", "use cases") }, symbol, color, spoken: .Decorative, message: plasma.Msg { kind: TICKET, arg: i } }
-            gates(all)
-        ] })
+    let parts: Vec<Option<u64>> = [.None]
+    for i in 0..m.catalog.apps.len() { parts.push(.Some(i)) }
+    for part in parts {
+        let these = about(m, part)
+        if these.is_empty() { continue }
+        s.body.push(plasma.text(if part is .Some(i) { titled(m.catalog.apps[i].name) } else { "Several applications" }, .Title2))
+        for i in these {
+            let all = m.catalog.gates_of(m.runs, m.catalog.tickets[i])
+            let good = garden.core.may_merge(m.catalog.tickets[i], all)
+            if good { ready += 1 }
+            s.body.push(.Group { title: "", items: [ticket_link(m, i, good), gates(all)] })
+        }
     }
     s.subtitle = "$ready of ${m.catalog.tickets.len()} ready to merge"
 }
@@ -323,6 +366,9 @@ fn release_page(m: Model, i: u64, mut s: plasma.Screen) {
     let left = m.catalog.unreleased(m.runs, i)
     s.subtitle = "Release"
     s.body.push(verdict(left.is_empty(), if left.is_empty() { "Ready to release" } else { "Not ready to release" }, if left.is_empty() { "Every use case passes and every limit holds" } else { titled(garden.core.joined(left, ", ")) }))
+    let todo: Vec<plasma.View> = []
+    for t in about(m, .Some(i)) { if !garden.core.may_merge(m.catalog.tickets[t], m.catalog.gates_of(m.runs, m.catalog.tickets[t])) { todo.push(ticket_link(m, t, false)) } }
+    if todo.len() > 0 { s.body.push(.Group { title: "Still To Do", items: todo }) }
     if garden.core.measured(m.runs, a) is .Some(k) {
         let r = m.runs[k]
         for b in r.benchmarks { s.body.push(bench(b, titled(a.name))) }
@@ -359,12 +405,45 @@ fn screen(m: Model, title: str, pressed: Option<plasma.Button>) -> plasma.Screen
     let refresh = plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH })
     let name = if title == "" { NAME } else { titled(title) }
     let s = if pressed is .Some(b) { let s = plasma.Screen.new(name, plasma.Primary.action(b.clone())); s.tools.push(refresh); s } else { plasma.Screen.new(name, plasma.Primary.action(refresh)) }
+    if !m.team_open { s.tools.push(plasma.Button.icon(.Cycle, "Team", plasma.Msg { kind: TEAM })) }
     s.tabs = tabs()
     s.tab = m.view
     s
 }
 
+/// "2026-12-26 14:05 UTC", from the time as it is stored.
+fn moment(t: str) -> str { if t.len() < 16 { t.clone() } else { "${t[..10]} ${t[11..16]} UTC" } }
+
+fn team_page(m: Model, mut s: plasma.Screen) {
+    let t = m.team
+    if t.offer != "" {
+        s.body.push(.Group { title: "Join This Team", items: [
+            plasma.text(t.offer, .Headline)
+            plasma.text("Runs, tickets and catalogues on this device will be shared with it, and its own will show here. Only join a hub you know.", .Body)
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+    }
+    if t.hub == "" {
+        s.body.push(plasma.text("Not in a team", .Title2))
+        s.body.push(plasma.note("This device shows only what it has itself. To share, open the link that `garden/hub/hub.sh link` makes, on this device."))
+        return
+    }
+    let good = t.trouble == ""
+    s.body.push(verdict(good, if good { "In step with the team" } else { "Can't reach the team now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    let items: Vec<plasma.View> = [plasma.text(t.hub, .Body), plasma.note(if t.waiting == 0 { "Nothing is waiting to be sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
+    if !good { items.push(plasma.note(titled(t.trouble))) }
+    s.body.push(.Group { title: "Hub", items })
+}
+
 pub fn draw(m: Model) -> plasma.Screen {
+    let s = draw_view(m)
+    // Things change by themselves while a test was asked for, or when others may have news.
+    if m.team.hub != "" || m.asked.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
+    s
+}
+
+fn draw_view(m: Model) -> plasma.Screen {
+    if m.team_open { let s = screen(m, "Team", .None); s.back = .Some(plasma.Msg { kind: VIEW, arg: m.view }); team_page(m, mut s); return s }
     if m.view == TICKETS {
         let s = screen(m, if m.ticket is .Some(i) { m.catalog.tickets[i].name } else { "Tickets" }, .None)
         if m.ticket is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: TICKETS }); ticket_page(m, i, mut s) } else { tickets_page(m, mut s) }
@@ -384,8 +463,7 @@ pub fn draw(m: Model) -> plasma.Screen {
     let run: Option<plasma.Button> = if m.runs_here { .Some(plasma.Button.icon(.Play, "Run", plasma.Msg { kind: RUN }).enabled_if(waiting is .None && testable(m, at))) } else { .None }
     let s = screen(m, if title == "" { a.id } else { title }, run)
     places(m, mut s)
-    if waiting is .Some(begun) { s.body.push(plasma.note(if begun { "Running now." } else { "Waiting to run. `garden work`, started in the project's folder, does that." })) }
-    if m.asked.len() > 0 { s.follow = .Some(plasma.Msg { kind: REFRESH }) }
+    if waiting is .Some(begun) { s.body.push(plasma.note(if begun { "Running now." } else { "Waiting to run. `garden work`, started in the project's folder on any of the team's machines, does that." })) }
     if at.scenario is .Some(j) { if at.case is .Some(k) { case_page(m, at.app, j, k, mut s) } else { scenario_page(m, at.app, j, mut s) } } else { app_page(m, at.app, mut s) }
     s
 }
@@ -397,6 +475,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         VIEW => if msg.arg < 3 { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.catalog.tickets.len() { turn(mut m, TICKETS); m.ticket = .Some(msg.arg) }
         RELEASE => if msg.arg < m.catalog.apps.len() { turn(mut m, RELEASES); m.release = .Some(msg.arg) }
+        TEAM => m.team_open = true
         _ => {}
     }
 }
@@ -425,6 +504,7 @@ test "every screen Garden can show passes Plasma's audit" {
     for m in mut all {
         for here in [false, true] {
             m.runs_here = here
+            if here { m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep" } }
             if here { m.asked = [("engine/start", true), ("engine", false)] }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }
@@ -460,7 +540,7 @@ test "a refresh and a rename both lead back to the same place, and a bad choice 
     let next = Model.new(renamed, [])
     next.go("engine/start/later")
     assert next.path() == "motor/start/later"
-    for p in ["tickets", "tickets/go", "releases", "releases/motor"] { next.go(p); assert next.path() == p }
+    for p in ["team", "tickets", "tickets/go", "releases", "releases/motor"] { next.go(p); assert next.path() == p }
 }
 
 test "a test that was asked for says so, and can't be asked for twice" {
@@ -472,4 +552,17 @@ test "a test that was asked for says so, and can't be asked for twice" {
     assert draw(m).primary()[0].is_enabled() && draw(m).follow is .None
     m.asked = [("engine/start/runs", false)]
     assert !draw(m).primary()[0].is_enabled() && draw(m).follow is .Some(_)
+}
+
+test "a hub is only joined after a question, and the team page is always one press away" {
+    let m = Model.new(two(), [])
+    assert draw(m).tools.len() == 1 && draw(m).follow is .None
+    m.go("team")
+    assert "${draw(m).body}".contains("Not in a team") && !"${draw(m).body}".contains("kind: 8")
+    m.team.offer = "100.64.0.2:8437"
+    assert "${draw(m).body}".contains("kind: 8") && draw(m).follow is .None
+    m.team = Team { hub: "100.64.0.2:8437" }
+    assert draw(m).follow is .Some(_)
+    on(mut m, plasma.Msg { kind: VIEW, arg: 0 })
+    assert m.path() == "tickets"
 }

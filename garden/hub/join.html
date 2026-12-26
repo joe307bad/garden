@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Join this Garden</title>
+<style>
+body{font:17px/1.5 system-ui;margin:0 auto;padding:12vh 24px;max-width:34rem}h1{line-height:1.2}
+a.go{display:inline-block;background:#1f7a3d;color:#fff;text-decoration:none;font-weight:600;padding:.8rem 1.4rem;border-radius:999px}
+code{word-break:break-all;background:#8882;padding:.1rem .3rem;border-radius:4px}:root{color-scheme:light dark}
+</style>
+<h1>Join this Garden</h1>
+<div id="yes" hidden>
+<p>Install Garden from TestFlight first. Then open it from here, and agree to join.</p>
+<p><a class="go" id="go">Open in Garden</a></p>
+<p>On a command line:</p><p><code id="line"></code></p>
+</div>
+<p id="no">This address needs the key that comes after <code>#</code>. Make one with <code>sh garden/hub/hub.sh link NAME</code>.</p>
+<script>
+// The key stays in the browser: what follows # is never sent to a server.
+const key = location.hash.slice(1)
+if (/^[\w.-]{20,}$/.test(key)) {
+  document.getElementById('go').href = 'garden://join?' + location.origin + '&' + key
+  document.getElementById('line').textContent = "garden join '" + location.origin + '/#' + key + "'"
+  document.getElementById('yes').hidden = false; document.getElementById('no').hidden = true
+}
+</script></html>

@@ -37,8 +37,14 @@ fn Home.remember(h: Home, argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.s
         let source = std.sys.Fs.resolve(h.file) catch { _ => h.file.clone() }
         let book = garden.records.Book.open(path)?
         defer book.close()
-        book.keep_catalog(source, h.catalog)?
+        let _ = book.keep_catalog(source, project(source), h.catalog)?
     } catch { e => std.sys.Stdio.eprintln("garden: the app won't see this catalogue: ${e.why}") }
+}
+
+/// A project is called after its folder, so it is the same one on every machine.
+fn project(source: str) -> str {
+    let parts = source.split("/")
+    if parts.len() > 1 && parts[parts.len() - 2] != "" { parts[parts.len() - 2].clone() } else { "project" }
 }
 
 struct Options { benchmarks: bool = true, only: str = "", samples: u64 = 0, candidate: str = "", here: bool = false, with_needs: bool = false }

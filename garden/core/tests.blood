@@ -167,3 +167,12 @@ test "a ticket can't hold what isn't there or an address that isn't plain" {
     assert refuses(TicketChange { id: "t", cases: .Some(["shop/buy/z"]) }) && refuses(TicketChange { id: "t", cases: .Some(["shop/buy"]) })
     assert refuses(TicketChange { id: "t", pr: .Some("https://x.org/1;rm") }) && refuses(TicketChange { id: "t", pr: .Some("http://x.org/1") }) && refuses(TicketChange { id: "u" })
 }
+
+fn joins(link: str) -> str { let t = Team.parse(link) catch { _ => return "no" }; "${t.url} ${t.token}" }
+test "a team's link is read strictly, and a key never crosses the internet in the open" {
+    let key = "abcdefghijklmnopqrstuvwxyz.A-_9"
+    assert joins("http://100.114.1.2:8437/#$key") == "http://100.114.1.2:8437 $key"
+    assert joins("garden://join?http://100.114.1.2:8437&$key") == "http://100.114.1.2:8437 $key"
+    assert joins("https://hub.example.org/#$key") == "https://hub.example.org $key"
+    for x in ["http://hub.example.org/#$key", "http://100.1.1.2/#$key", "http://10.0.0.1.evil.org/#$key", "http://10.0.0.1@evil.org/#$key", "https://hub.example.org/#short", "https://a b/#$key", "https:///#$key", "ftp://10.0.0.1/#$key", ""] { assert joins(x) == "no" }
+}

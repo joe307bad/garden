@@ -1,0 +1,13 @@
+# Everyone with a key sees and changes their own team's rows, and nobody else's.
+bucket_definitions:
+  team:
+    parameters: SELECT request.jwt() ->> 'team' AS team
+    data:
+      - SELECT * FROM runs WHERE team = bucket.team
+      - SELECT * FROM catalogues WHERE team = bucket.team
+      - SELECT * FROM asks WHERE team = bucket.team
+
+writes:
+  runs: team = request.jwt() ->> 'team'
+  catalogues: team = request.jwt() ->> 'team'
+  asks: team = request.jwt() ->> 'team'

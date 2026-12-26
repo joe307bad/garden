@@ -1,6 +1,6 @@
 ---
 title: "The Mac and iPhone apps"
-order: 8
+order: 9
 description: "What the apps show, and where they get it."
 ---
 
@@ -22,7 +22,7 @@ The pictures here are from the version before the three views, so the switch and
 
 ## On a Mac
 
-In Tests, the sidebar has all three levels. **Run** asks for the tests that are showing. The app itself is sandboxed and starts nothing, so keep this running in the project's folder:
+In Tests, the sidebar has all three levels. **Run** asks for the tests that are showing. The app itself is sandboxed and starts nothing, so keep this running in the project's folder, on this Mac or on another machine of the [team](/docs/garden/team/):
 
 ```sh
 garden work
@@ -30,7 +30,9 @@ garden work
 
 It runs one request at a time: the use cases, never the benchmarks. The app shows the result by itself.
 
-**Refresh** reads the database again and stays where you are.
+**Refresh** looks for news at once and stays where you are. In a team the app also looks by itself.
+
+**Team** shows the hub, when it was last heard, and what still waits to be sent.
 
 `--show PATH` opens the app at a place:
 

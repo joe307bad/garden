@@ -1,6 +1,7 @@
 # What the build scripts call the app: read from the one place that says so. Source it from the
 # workspace's root. APP_ID can't change once the app is on TestFlight, so it is only an identifier.
 APP_NAME=$(sed -n 's/^pub const NAME: str = "\(.*\)"$/\1/p' garden/app/name.blood)
-APP_VERSION=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' garden/app/name.blood)
+# Uploads are 0.0.N, where N is also the build number; only `main` counts it.
+APP_VERSION=${APP_VERSION:-$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' garden/app/name.blood)}
 APP_ID=${APP_ID:-com.joebad.garden}
 APP_FILES="catalog.toml $(ls docs/records/*.json | tr '\n' ' ')"

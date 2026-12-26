@@ -1,0 +1,56 @@
+---
+title: "Share with a team"
+order: 8
+description: "A hub in containers keeps every Mac, iPhone and server on the same tickets, runs and catalogue."
+---
+
+A **hub** is [Sync](/docs/sync/) and a Postgres database, in two containers on a machine that is always on. Every Garden that joins shares its runs, its catalogue and its requests for tests. Each keeps working without the hub, and catches up later.
+
+## Start a hub
+
+It needs Linux, Docker, and an address that only your devices can reach, such as the machine's Tailscale address:
+
+```sh
+blood build sync.service.main --target x86_64-unknown-linux-musl -o target/sync-service
+sh garden/hub/hub.sh up 100.64.0.1:8437
+```
+
+Both containers start again with the machine, and wait for the address if a VPN is slower than they are. Postgres listens on the next port, for this machine only. Run `up` again to update the service; the data stays.
+
+<Note>
+
+The hub speaks plain HTTP, so give it an address on a private, encrypted network. Garden refuses a plain HTTP link to a public address.
+
+</Note>
+
+## Add a device
+
+Make a link for each device, on the hub's machine:
+
+```sh
+sh garden/hub/hub.sh link my-phone
+```
+
+- **iPhone or Mac:** install Garden, open the link on that device, press Open in Garden, and agree to join. The Team button shows how it goes from then on.
+- **Command line:** `garden join 'LINK'`.
+
+The link holds a key that works for a year. Whoever has it can read and change what the team shares, so send it as you would a password. One key can't be taken back alone: deleting `~/.garden-hub/key` and running `up` ends all of them.
+
+## Ask from anywhere
+
+On one machine that has the project's folder, keep this running:
+
+```sh
+garden work
+```
+
+**Run** in the app on any device then runs the tests there, and the result appears everywhere. Only commands in that folder's own catalogue are ever started; a request just names one.
+
+## Look after the hub
+
+| Command | Does |
+|---|---|
+| `hub.sh status` | Whether it is up, and how much it holds |
+| `hub.sh logs` | The service's last words |
+| `hub.sh backup FILE` | Copies everything the team shares |
+| `hub.sh down` | Stops it. The data stays |

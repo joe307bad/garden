@@ -3,23 +3,62 @@ namespace garden.phone
 @target(os: "macos")
 priv extern service Hooks {
     @c_symbol("garden_opened") fn opened_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj, plasma.phone.Obj)>
+    @c_symbol("garden_linked") fn linked_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj)>
     @c_symbol("garden_pressed") fn pressed_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj)>
     @c_symbol("garden_chosen") fn chosen_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj)>
 }
 
-/// This phone's catalogue and runs, or, before it has any, those the app was built with.
-fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+fn book_path() -> str needs { std.sys.Env, std.sys.Fs } {
     let folder = "${std.os.env("HOME") ?? "."}/Library/Application Support"
     std.sys.Fs.create_dir(folder) ?? ()
+    "$folder/garden.db"
+}
+
+/// This phone's catalogue and runs, or, before it has any, those the app was built with.
+fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let team = garden.app.Team {}
     try {
-        let book = garden.records.Book.open("$folder/garden.db")?
+        let book = garden.records.Book.open(book_path())?
         defer book.close()
-        let catalog = book.catalog()?
-        let runs = book.all()?
-        if catalog.apps.len() + runs.len() > 0 { return garden.app.Model.new(catalog, runs) }
+        let m = garden.team.model(mut book)?
+        // A phone runs nothing itself, but it can ask the team's machines to.
+        m.runs_here = m.team.hub != ""
+        if m.catalog.apps.len() + m.runs.len() > 0 { return m }
+        team = m.team
     } catch { _ => () }
     let (catalog, runs) = garden.records.bundled("${plasma.phone.app_folder()}/records")
-    garden.app.Model.new(catalog, runs)
+    let m = garden.app.Model.new(catalog, runs)
+    m.team = team
+    m
+}
+
+/// Draws everything again after something changed, and stays where the person is.
+fn redraw(this: plasma.phone.Obj, at: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let m = load()
+    for i in 0..3u64 { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
+    if !plasma.phone.is_deep(this) { return }
+    m.go(at)
+    // What was showing may be gone; then its last state stays until the person goes back.
+    if m.path() == at { plasma.phone.update(this, m.here(), garden.app.draw(m)) }
+}
+
+/// Which place is on top, by its path: numbers change when the catalogue does.
+fn place(this: plasma.phone.Obj) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let m = load()
+    garden.app.on(mut m, plasma.phone.here(this) ?? return "")
+    m.path()
+}
+
+/// A link to join a team: shows the question, and joins nothing by itself.
+fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+    let done = garden.team.act(book_path(), garden.app.LINK, link)
+    if !done.changed { std.sys.Stdio.eprintln("garden: ${done.why}"); return }
+    plasma.phone.home(this)
+    go(this, plasma.Msg { kind: garden.app.TEAM }, false)
+}
+
+@c_fn("garden_linked") pub fn linked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, _scene: plasma.phone.Obj, contexts: plasma.phone.Obj) {
+    provide { std.sys.Host, plasma.phone.Kit } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } }
 }
 
 /// The screen a message leads to.
@@ -29,7 +68,7 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
     garden.app.draw(model)
 }
 
-@c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, _options: plasma.phone.Obj) {
+@c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let first: Vec<plasma.Screen> = []
         for i in 0..3u64 { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
@@ -41,7 +80,8 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
             // `tests` is the list itself, not its first application.
             if path != "tests" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         }
-        if plasma.phone.auditing() { audit(this) }
+        if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
+        if plasma.phone.auditing() { audit(this) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
     }
 }
 
@@ -78,14 +118,21 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
 @c_fn("garden_pressed") pub fn pressed(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, control: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let m = plasma.phone.message_of(this, control) ?? return
-        // Runs are read afresh for every screen, so refreshing only means drawing it again.
-        if m.kind == garden.app.REFRESH { plasma.phone.update(this, screen(plasma.phone.here(this))) } else { go(this, m, true) }
+        match m.kind {
+            garden.app.REFRESH | garden.app.TICK | garden.app.RUN | garden.app.JOIN | garden.app.DECLINE => {
+                let at = place(this)
+                let done = garden.team.act(book_path(), m.kind, at)
+                if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                if done.changed || !done.reached { redraw(this, at) }
+            }
+            _ => go(this, m, true)
+        }
     }
 }
 
 /// Where the app begins: the linker is told so with `-e`.
 @export("garden_main") pub fn begin(_count: i32, _words: u64) -> i32 {
     provide { plasma.phone.Kit, Hooks } {
-        plasma.phone.start(plasma.phone.Callbacks { opened: Hooks.opened_cb(), pressed: Hooks.pressed_cb(), chosen: Hooks.chosen_cb() })
+        plasma.phone.start(plasma.phone.Callbacks { opened: Hooks.opened_cb(), linked: Hooks.linked_cb(), pressed: Hooks.pressed_cb(), chosen: Hooks.chosen_cb() })
     }
 }

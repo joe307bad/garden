@@ -157,9 +157,9 @@ fn look(argv: Vec<str>, h: Home, id: str) -> str needs { std.sys.Env, std.sys.Fs
     now.catalog.describe_ticket(history(argv), now.catalog.ticket(id) ?? 0)
 }
 
-fn serve(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     try {
-        let session = mcp.Session.new(mcp.Session.Config.new("garden", "0.2.0"), mcp.Catalog.new(tools: tools()?)?)?
+        let session = mcp.Session.new(mcp.Session.Config.new("garden", garden.app.VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
@@ -168,7 +168,10 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
                         garden.core.Invalid { at, why } => mcp.Tool.Result.error("$at: $why")
                         std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
                     }
+                    // Decided before the reply takes the call; told after it, so the agent never waits.
+                    let news = match call.name { "run" | "save_app" | "save_scenario" | "save_ticket" | "check_ticket" | "rename" | "remove" => true, _ => false }
                     let _ = session.reply_tool(call.id, move out)
+                    if news { tell(argv) }
                 }
                 _ => ()
             }

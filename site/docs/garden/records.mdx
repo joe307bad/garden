@@ -24,14 +24,4 @@ Records and the catalogue are kept in one SQLite file, `~/.garden/garden.db`. Se
 
 ## With a team
 
-[Sync](/docs/sync/) keeps a team's databases in step:
-
-```sh
-export GARDEN_SYNC_URL=https://sync.example.org
-export GARDEN_SYNC_TOKEN=...
-garden sync --watch
-```
-
-It works offline: what can't be sent now stays queued. `--insecure` allows plain HTTP, which shows the token to everyone on the way.
-
-The iPhone app doesn't sync yet. It shows the records it was built with.
+A device that has joined a [team](/docs/garden/team/) sends its records and fetches the others' by itself. Offline, they wait in this file. Until a phone has joined, it shows the records it was built with.

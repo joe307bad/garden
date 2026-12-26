@@ -3,11 +3,12 @@ Package {
     name: "garden.mac"
     src: "."
     entry: "garden.mac.main"
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "garden.app" }
         Dep { name: "garden.core" }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "plasma" }
         Dep { name: "plasma.mac", allow_ffi: true }
     ]

@@ -1,0 +1,46 @@
+#!/bin/sh
+# A team's hub: Sync and a Postgres of its own, as containers on one always-on machine.
+# usage: hub.sh up ADDRESS:PORT    starts or updates it, listening on that address only
+#        hub.sh link NAME [DAYS]   a link that lets one more device join (a year unless told)
+#        hub.sh status | logs | down
+#        hub.sh backup FILE        a copy of everything the team shares
+# Sync binds the address itself, on the host's network: after a restart the machine may not have a
+# VPN's address yet, and then Docker tries again, which it wouldn't do for a port it has to publish.
+# Postgres can be reached from this machine only, on the port after the hub's.
+# `up` needs Linux and target/sync-service. Secrets live in $GARDEN_HUB_DIR, or ~/.garden-hub, and nowhere else.
+# HUB is the containers' first name; tests use another one. The link holds a key: treat it as one.
+set -eu
+umask 077
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
+HUB=${HUB:-garden-hub} dir=${GARDEN_HUB_DIR:-$HOME/.garden-hub}
+secret() { [ -s "$dir/$1" ] || { mkdir -p "$dir"; head -c 48 /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_' > "$dir/$1"; }; cat "$dir/$1"; }
+case ${1:-} in
+  up)
+    address=${2:?give the address to listen on, such as 100.64.0.1:8437}; port=${address##*:} dbport=$((${address##*:} + 1)); password=$(secret password); secret key >/dev/null
+    printf '%s' "$address" > "$dir/address"
+    printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_DB=garden\n' "$password" > "$dir/postgres.env"
+    printf 'SYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\n' "$password" "$dbport" "$(cat "$dir/key")" "${address%:*}" "$port" > "$dir/sync.env"
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    cp "$root/target/sync-service" "$here/rules.yaml" "$here/join.html" "$here/Dockerfile" "$work"; chmod 755 "$work" "$work/sync-service"; chmod 644 "$work/rules.yaml" "$work/join.html"
+    docker build -q -t "$HUB-sync" "$work" >/dev/null
+    docker network inspect "$HUB" >/dev/null 2>&1 || docker network create "$HUB" >/dev/null
+    # The data is in a volume, so both containers can be made afresh.
+    docker rm -f "$HUB-sync" >/dev/null 2>&1 || true
+    if docker container inspect "$HUB-db" >/dev/null 2>&1; then docker stop "$HUB-db" >/dev/null; docker rm "$HUB-db" >/dev/null; fi
+    docker run -d --name "$HUB-db" --network "$HUB" --restart unless-stopped --cpus 1 -m 512m --env-file "$dir/postgres.env" -p "127.0.0.1:$dbport:5432" -v "$HUB-db:/var/lib/postgresql/data" postgres:17-alpine -c wal_level=logical >/dev/null
+    sql() { docker exec -i "$HUB-db" psql -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres garden "$@"; }
+    n=0; until sql -c 'select 1' >/dev/null 2>&1; do n=$((n+1)); [ $n -lt 60 ] || { docker logs --tail 20 "$HUB-db"; exit 1; }; sleep 1; done
+    [ "$(sql -c "select to_regclass('runs') is not null")" = t ] || sql -1 < "$here/schema.sql"
+    docker run -d --name "$HUB-sync" --network host --restart unless-stopped --cpus 2 -m 512m --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --log-opt max-size=5m --env-file "$dir/sync.env" "$HUB-sync" >/dev/null
+    n=0; until docker logs "$HUB-sync" 2>&1 | grep -q 'listening on port'; do n=$((n+1)); [ $n -lt 30 ] || { docker logs --tail 20 "$HUB-sync"; exit 1; }; sleep 1; done
+    docker logs --tail 1 "$HUB-sync"; echo "the hub is up at http://$address" ;;
+  link)
+    name=${2:?give the device a name}; days=${3:-365}; [ -s "$dir/address" ] || { echo "there is no hub here yet" >&2; exit 1; }
+    echo "http://$(cat "$dir/address")/#$(docker exec "$HUB-sync" /sync-service token "$name" "$days" team=home)" ;;
+  status) docker ps -a --filter "name=^$HUB-" --format '{{.Names}}: {{.Status}} {{.Ports}}'; docker exec "$HUB-db" psql -qAt -U postgres garden -c "select count(*)||' runs' from runs" -c "select count(*)||' catalogues' from catalogues" -c "select count(*)||' requests' from asks" ;;
+  logs) docker logs --tail 50 "$HUB-sync" ;;
+  backup) docker exec "$HUB-db" pg_dump -U postgres garden > "${2:?give a file}" ;;
+  down) docker stop "$HUB-sync" "$HUB-db" ;;
+  *) sed -n 2,12p "$0"; exit 2 ;;
+esac

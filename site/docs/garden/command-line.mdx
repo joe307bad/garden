@@ -10,12 +10,13 @@ garden show PATH                   an application, a scenario or a use case
 garden run PATH [options]          runs its tests, and an application's benchmarks
 garden tickets                     every ticket, and what is left before it may be merged
 garden ticket ID [--check]         one ticket; --check looks at its pull request first
-garden ask PATH                    leaves tests for garden work, as the Mac app does
+garden ask PATH                    leaves tests for garden work, as the apps do
 garden work [--once]               runs what was asked for, until stopped
 garden mcp                         serves all of this to agents
 garden import FILE.json...         adds records from elsewhere
 garden list                        past runs
-garden sync [--watch] [--insecure] shares runs with a team
+garden join LINK                   shares with a team from now on
+garden sync [--watch]              sends and fetches now, or until stopped
 ```
 
 ## Options for run
@@ -43,4 +44,3 @@ garden sync [--watch] [--insecure] shares runs with a team
 |---|---|
 | `GARDEN_DB` | The database file |
 | `GARDEN_INSTANCE` | What records call this machine |
-| `GARDEN_SYNC_URL`, `GARDEN_SYNC_TOKEN` | The team's [Sync](/docs/sync/) service, and your token for it |

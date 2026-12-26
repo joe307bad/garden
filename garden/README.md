@@ -15,7 +15,7 @@ Why the name: a garden is many different plants tended into one healthy whole, a
 The apps have three main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
 
 - **Tickets**, without a sidebar: every ticket and the gates it has passed.
-- **Tests**, with a sidebar grouped by application, scenario and use case, and a Run button on the Mac.
+- **Tests**, with a sidebar grouped by application, scenario and use case, and a Run button.
 - **Releases**: which applications are ready, with their benchmarks and guardrails.
 
 What must work has three levels, in the sidebar and in the data:
@@ -70,10 +70,15 @@ garden show vessel/isolate         # one scenario and its use cases
 garden run vessel/isolate/mount    # one test
 garden run vessel                  # everything, with its benchmarks
 garden tickets                     # what may be merged, and what is left
-garden work                        # runs what the Mac app asks for
+garden work                        # runs what the apps ask for
+garden join LINK                   # shares all of it with a team
 ```
 
-The Mac app shows the same database, `~/.garden/garden.db`. Its Run button leaves a request that `garden work`, started in the project's folder, carries out: a sandboxed app may not start programs. The iPhone app only shows.
+The Mac app shows the same database, `~/.garden/garden.db`. Its Run button leaves a request that `garden work`, started in the project's folder, carries out: a sandboxed app may not start programs. On an iPhone that has joined a team, Run does the same through the hub.
+
+### With a team
+
+[`hub/hub.sh`](hub/hub.sh) runs a hub: [Sync](../sync/README.md) and Postgres in two containers, on an address that only your devices can reach. `hub.sh link NAME` prints a link that lets one more device in, after it asks. Then every device has the same runs, tickets and catalogue, and offline ones catch up. `e2e/hub.sh` tests this against a hub of its own.
 
 An application whose tests need a special place names a `runner`, such as `sh vessel/bench.sh`. It prepares the place, runs `garden run --here` in it with the arguments it was given, and leaves the record in `target/records/ID.json`.
 
