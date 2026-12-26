@@ -42,11 +42,12 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
             garden.app.LINK => { b.offered(garden.core.Team.parse(what)?)?; return Done { changed: true, reached: true } }
             garden.app.DECLINE => { b.decline()?; return Done { changed: true, reached: true } }
             garden.app.JOIN => if b.offer()? is .Some(t) { b.join(t)? }
+            garden.app.HUB => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             garden.app.RUN => b.ask(what)?
             _ => {}
         }
         // Someone who pressed can wait a little; nobody should wait for a look at the clock.
-        let news = meet(mut b, if kind == garden.app.JOIN { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
+        let news = meet(mut b, if kind == garden.app.JOIN || kind == garden.app.HUB { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
         Done { changed: kind != garden.app.TICK || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }

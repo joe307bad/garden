@@ -87,9 +87,10 @@ fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
     let path = book_path(argv)
     std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
     try {
-        let t = garden.core.Team.parse(argv[1])?
         let book = garden.records.Book.open(path)?
         defer book.close()
+        let now: Option<garden.core.Team> = if book.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }
+        let t = garden.core.Team.choose(argv[1], now)?
         book.join(t)?
         let news = garden.team.meet(mut book, 10000, 0)?
         if news.trouble != "" { std.sys.Stdio.eprintln("garden: joined ${t.host()}, but ${news.trouble}"); return 1 }

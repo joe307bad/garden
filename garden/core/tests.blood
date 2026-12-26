@@ -176,3 +176,14 @@ test "a team's link is read strictly, and a key never crosses the internet in th
     assert joins("https://hub.example.org/#$key") == "https://hub.example.org $key"
     for x in ["http://hub.example.org/#$key", "http://100.1.1.2/#$key", "http://10.0.0.1.evil.org/#$key", "http://10.0.0.1@evil.org/#$key", "https://hub.example.org/#short", "https://a b/#$key", "https:///#$key", "ftp://10.0.0.1/#$key", ""] { assert joins(x) == "no" }
 }
+
+fn moves(typed: str) -> str { try { let t = Team.choose(typed, .Some(Team { url: "http://100.64.0.1:8437", token: "abcdefghijklmnopqrstuvwxyz" }))?; "${t.url} ${t.token}" } catch { e => e.why.clone() } }
+test "a hub that moved is given by its address alone, and keeps the key" {
+    let key = "abcdefghijklmnopqrstuvwxyz"
+    assert moves(" 100.64.0.2:8447/ ") == "http://100.64.0.2:8447 $key"
+    assert moves("http://100.64.0.2:8447") == "http://100.64.0.2:8447 $key"
+    assert moves("https://hub.example.org") == "https://hub.example.org $key"
+    assert moves("http://100.64.0.3:1/#zyxwvutsrqponmlkjihgfedcba") == "http://100.64.0.3:1 zyxwvutsrqponmlkjihgfedcba"
+    assert moves("hub.example.org").contains("https") && moves("").contains("odd address")
+    assert (try Team.choose("100.64.0.2:8447", .None)).is_err()
+}

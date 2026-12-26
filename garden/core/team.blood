@@ -20,6 +20,18 @@ pub fn Team.parse(link: str) -> Team fails { Invalid } {
     if url.starts_with("http://") && !is_private(host) { fail bad(host, "isn't on a private network, so its address must start with https") }
     Team { url, token }
 }
+/// The team that somebody typed: a whole link, or only an address, for a hub that has moved and
+/// still takes the key this device has.
+pub fn Team.choose(typed: str, now: Option<Team>) -> Team fails { Invalid } {
+    let t = typed.trim()
+    if t.contains("#") || t.contains("://join?") { return Team.parse(t)? }
+    let old = now ?? fail bad("this device", "has no key yet, so paste the whole link")
+    let end = t.len()
+    while end > 0 && t.byte(end - 1) == 47 { end -= 1 }
+    let url = t[..end].clone()
+    Team.parse("${if url.contains("://") { url } else { "http://$url" }}/#${old.token}")?
+}
+
 /// What people call the hub: its address without the rest.
 pub fn Team.host(t: Team) -> str { let at = t.url.find("://") ?? return t.url.clone(); t.url[at + 3..].clone() }
 

@@ -6,8 +6,7 @@
 #        hub.sh backup FILE        a copy of everything the team shares
 #        hub.sh backups FOLDER     one every day, in a container; the newest 14 are kept
 #        hub.sh worker             runs the tests that the team asks for, in a container
-#        hub.sh marrow ADDRESS:PORT [BACKUPS]   the same hub on Marrow and Vessel, in one container,
-#                                  beside the other one: same key and links, data of its own
+# The same hub on Marrow and Vessel, in one container, is described by hub.toml: `marrow up` starts it.
 # The worker controls Docker, so it is as powerful as root here. It only starts what this folder's
 # catalog.toml says. SRC, DATA and FOLDER are paths as Docker sees them, if that isn't as you do.
 # Sync binds the address itself, on the host's network: after a restart the machine may not have a
@@ -56,23 +55,6 @@ case ${1:-} in
           f=/backups/garden-$(date -u +%Y-%m-%d).sql
           if pg_dump -h "$DB" -U postgres garden > "$f.part" && mv "$f.part" "$f"; then echo "kept $f"; ls /backups/garden-*.sql | head -n -14 | xargs -r rm; sleep 86400 & wait; else sleep 60; fi
         done' >/dev/null ;;
-  marrow)
-    address=${2:?give the address to listen on}; port=${address##*:}; password=$(secret password); key=$(secret key)
-    # Docker reads this file as whoever runs dockerd, and only Marrow's services see it.
-    printf 'POSTGRES_PASSWORD=%s\nPGPORT=%s\nSYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\n' \
-      "$password" $((port + 1)) "$password" $((port + 1)) "$key" "${address%:*}" "$port" > "$dir/marrow.env"
-    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-    cp "$root/target/sync-service" "$root/target/marrow-init" "$here/rules.yaml" "$here/join.html" "$here/schema.sql" "$here"/marrow/* "$work"
-    for d in proc sys dev run var secrets backups services/sync/proc services/sync/sys services/sync/dev services/sync/etc; do mkdir -p "$work/folders/$d"; touch "$work/folders/$d/.keep"; done
-    chmod -R a+rX "$work"; chmod 755 "$work/marrow-init" "$work/sync-service"
-    docker build -q -t "$HUB-marrow" "$work" >/dev/null
-    docker stop -t 70 "$HUB-marrow" >/dev/null 2>&1 || true; docker rm "$HUB-marrow" >/dev/null 2>&1 || true
-    # Not privileged: it may mount and make control groups of its own, and has no device of the machine.
-    docker run -d --name "$HUB-marrow" --network host --cgroupns private --restart unless-stopped --stop-timeout 70 --cpus 2 -m 768m --log-opt max-size=5m \
-      --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_RESOURCE --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
-      -v "$HUB-marrow:/var" -v "${DIR:-$dir}/marrow.env:/secrets/hub.env:ro" -v "${3:-$HUB-marrow-backups}:/backups" "$HUB-marrow" >/dev/null
-    n=0; until docker logs --since 60s "$HUB-marrow" 2>&1 | grep -q "listening on port $port"; do n=$((n+1)); [ $n -lt 60 ] || { docker logs --tail 20 "$HUB-marrow"; exit 1; }; sleep 0.5; done
-    echo "Marrow's hub is up at http://$address" ;;
   worker)
     src=${SRC:-$root}; docker build -q -t "$HUB-worker" -f "$here/worker.Dockerfile" "$here" >/dev/null
     kvm=; [ ! -e /dev/kvm ] || kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"
@@ -83,5 +65,5 @@ case ${1:-} in
       -v "$src:$src" -w "$src" -v "${DATA:-$HOME/.garden}:/garden" -e GARDEN_DB=/garden/garden.db -e GARDEN_INSTANCE="${GARDEN_INSTANCE:-$(hostname)}" \
       -e SRC="$src" -e CPUS="${CPUS:-2}" -e PATH="$src/target:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$HUB-worker" >/dev/null ;;
   down) docker stop "$HUB-sync" "$HUB-db" ;;
-  *) sed -n 2,19p "$0"; exit 2 ;;
+  *) sed -n 2,18p "$0"; exit 2 ;;
 esac

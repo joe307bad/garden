@@ -1,0 +1,51 @@
+# Garden's hub: Postgres, Sync and a daily backup, on Marrow and Vessel in one container.
+#   marrow up garden/hub/hub.toml       builds it and boots it, or updates it
+#   marrow run garden/hub/hub.toml sync /sync-service token NAME 365 team=home    a key for a device
+# Needs target/marrow-init and target/sync-service. In the app, Team > Hub Address says which hub
+# to use: the address below, after a first join with a whole link (http://ADDRESS/#KEY).
+[machine]
+name = "garden-hub-marrow"
+root = "../.."
+# Only this address is listened on. Postgres is on the port after it, for this machine alone.
+listen = "127.0.0.1:8447"
+memory = "768m"
+cpus = "2"
+# Data is in the volume garden-hub-marrow. To have the backups in a folder: "/some/folder:/backups"
+folders = ["garden-hub-marrow-backups:/backups"]
+
+# Made once, then kept in ~/.marrow/garden-hub-marrow/settings, for services with `settings = true`.
+[settings]
+POSTGRES_PASSWORD = "{random}"
+PGPORT = "{port+1}"
+SYNC_KEY = "{random}"
+SYNC_DATABASE = "postgres://postgres:{POSTGRES_PASSWORD}@127.0.0.1:{port+1}/garden"
+SYNC_HOST = "{host}"
+SYNC_PORT = "{port}"
+
+[[service]]
+name = "postgres"
+from = "postgres:17-alpine"
+files = ["garden/hub/schema.sql:/docker-entrypoint-initdb.d/schema.sql", "garden/hub/backup.sh:/backup.sh"]
+run = ["docker-entrypoint.sh", "postgres", "-c", "wal_level=logical", "-c", "listen_addresses=127.0.0.1"]
+env = ["POSTGRES_DB=garden", "PGDATA=/data/postgres", "LANG=en_US.utf8"]
+settings = true
+caps = ["CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_SETGID", "CAP_SETUID"]
+mounts = ["/var/lib/hub:/data"]
+stop = 60
+
+[[service]]
+name = "sync"
+files = ["target/sync-service:/sync-service", "garden/hub/rules.yaml:/rules.yaml", "garden/hub/join.html:/join.html"]
+run = ["/sync-service"]
+env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_AUDIENCE=garden"]
+settings = true
+after = ["postgres"]
+
+[[service]]
+name = "backup"
+image = "postgres"
+run = ["/bin/sh", "/backup.sh"]
+settings = true
+after = ["postgres"]
+caps = ["CAP_DAC_OVERRIDE"]
+mounts = ["/backups:/backups"]
