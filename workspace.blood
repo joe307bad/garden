@@ -1,1 +1,1 @@
-Workspace { members: ["sys", "oci", "runtime", "vessel/runc"], toolchain: "0.0.23" }
+Workspace { members: ["sys", "oci", "runtime", "vessel/runc", "plasma/probe"], toolchain: "0.0.23" }
