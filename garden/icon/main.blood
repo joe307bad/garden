@@ -1,0 +1,42 @@
+namespace garden.icon
+
+const SIZE: u32 = 1024
+
+/// 1 inside, 0 outside, with a pixel of blend at the edge. `d` is the distance past the edge.
+fn cover(d: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, 0.5 - d)) }
+fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+/// A white leaf, tipped to the right, on green that deepens downward. The system adds the shape,
+/// depth and glass, so the picture is flat and fills the square.
+pub fn draw() -> image.Image {
+    let pixels: Vec<u8> = Vec.with_capacity<u8>(4194304)
+    // Top and bottom of the green, for red, green and blue.
+    let ends: Vec<(f64, f64)> = [(76.0, 12.0), (201.0, 122.0), (122.0, 84.0)]
+    let half = 0.7071067811865476
+    for row in 0..SIZE {
+        for column in 0..SIZE {
+            let (x, y) = (column.to_f64() - 511.5, row.to_f64() - 511.5)
+            // Across and along the leaf.
+            let (u, v) = ((x + y) * half, (x - y) * half)
+            let side = std.f64.sqrt((std.f64.abs(u) + 250.0) * (std.f64.abs(u) + 250.0) + v * v)
+            let leaf = cover(side - 430.0)
+            let stem = cover(std.f64.abs(u) - 17.0) * cover(v - 170.0) * cover(-v - 460.0)
+            // The stem is white outside the leaf and green inside it.
+            let white = leaf * (1.0 - stem) + (1.0 - leaf) * stem
+            let down = row.to_f64() / 1023.0
+            for (top, bottom) in ends { pixels.push(mix(mix(top, bottom, down), 255.0, white).to_u8()) }
+            pixels.push(255)
+        }
+    }
+    image.Image { w: SIZE, h: SIZE, pixels }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if argv.len() != 1 { std.sys.Stdio.eprintln("usage: icon OUT.png"); return 2 }
+        let png = image.png_encode(draw()) catch { _ => { std.sys.Stdio.eprintln("icon: can't encode"); return 1 } }
+        std.sys.Fs.write(argv[0], png) catch { e => { std.sys.Stdio.eprintln("icon: $e"); return 1 } }
+        0
+    }
+}
