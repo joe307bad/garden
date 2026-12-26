@@ -8,8 +8,8 @@ id=$3; mkdir -p "$4"; out=$(cd "$4" && pwd)
 mac=$(cd "$1" && pwd) app=$(cd "$2" && pwd); root=$(cd "$(dirname "$0")/../.." && pwd)
 name=$(basename "$mac" .app) work=$(mktemp -d) phone= service= macdb="$HOME/.garden/devices-test.db"; umask 077
 pg=$(brew --prefix postgresql@17 2>/dev/null)/bin; [ -x "$pg/initdb" ] || { brew install -q postgresql@17 >/dev/null 2>&1; pg=$(brew --prefix postgresql@17)/bin; }
-stop() { pkill -x "$name" || true; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work" "$macdb"*; }
-trap 'stop >/dev/null 2>&1' EXIT; other=
+stop() { pkill -x "$name" || true; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work" "$macdb"*; }
+trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
 fail() { echo "FAILED: $1"; tail -5 "$work/sync.log" "$out"/team-*.log 2>/dev/null; exit 1; }
 wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1)"; sleep 1; done; echo "$1: ok"; }
 
@@ -20,7 +20,7 @@ export SYNC_DATABASE="postgres://postgres:$(cat "$work/password")@127.0.0.1:5543
 sync-service > "$work/sync.log" 2>&1 & service=$!
 n=0; until grep -q 'listening' "$work/sync.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "Sync didn't start"; sleep 1; done
 # The same hub at another address, as after a move.
-SYNC_PORT=18439 sync-service > "$work/other.log" 2>&1 & other=$!
+SYNC_PORT=18439 SYNC_LOGIN=http://127.0.0.1:18449/realms/garden SYNC_LOGIN_CLIENT=garden SYNC_LOGIN_OWN=team sync-service > "$work/other.log" 2>&1 & other=$!
 n=0; until grep -q 'listening' "$work/other.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "the second Sync didn't start"; sleep 1; done
 key() { sync-service token "$1" 1 team=home; }
 desk() { ( cd "$work/shop"; GARDEN_INSTANCE=desk GARDEN_DB="$work/desk.db" garden "$@" ); }
@@ -38,16 +38,8 @@ run = "true"
 T
 desk join "http://127.0.0.1:18437/#$(key desk)"; desk status >/dev/null
 
-# --- the Mac app
-offer='select count(*) from team where id = 2' joined='select count(*) from team where id = 1'
-open -n --env "GARDEN_DB=$macdb" "$mac"; sleep 4; open -a "$mac" "garden://join?http://127.0.0.1:18437&$(key mac)"
-wait_for "a link opens the Mac app and is offered" "$macdb" "$offer" 1 20; sleep 2; screencapture -x "$out/garden-mac-join.png"
-wait_for "the Mac joined nothing unasked" "$macdb" "$joined" 0 2; pkill -x "$name"; sleep 1
-GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; open -n --env "GARDEN_DB=$macdb" "$mac" --args --show team; sleep 3
-desk run shop --candidate for-the-mac >/dev/null
-wait_for "a run made elsewhere reaches the open Mac app" "$macdb" "select count(*) from runs where candidate = 'for-the-mac'" 1 40
-screencapture -x "$out/garden-mac-team.png"
-osascript - "$name" <<'T' || fail "the Mac app's address can't be typed in"
+# Types TEXT in the Mac app's field and presses the button called TITLE.
+type_and_press() { osascript - "$name" "$1" "$2" <<'T' || fail "\"$1\" can't be typed in the Mac app"
 on run argv
   tell application "System Events" to tell process (item 1 of argv)
     set frontmost to true
@@ -57,15 +49,46 @@ on run argv
     repeat with i from 1 to count of everything
       set e to item i of everything
       if role of e is "AXTextField" then set theBox to e
-      if role of e is "AXButton" then if title of e is "Use This Hub" then set theButton to e
+      if role of e is "AXButton" then if title of e is (item 3 of argv) then set theButton to e
     end repeat
-    set value of theBox to "127.0.0.1:18439"
+    set value of theBox to (item 2 of argv)
     click theButton
   end tell
 end run
 T
+}
+
+# People sign in with a real Keycloak, set up as on the hub.
+kc=26.7.5; mkdir "$work/kc"; curl -fsSL -o "$work/kc/kc.tar.gz" "https://github.com/keycloak/keycloak/releases/download/$kc/keycloak-$kc.tar.gz"
+echo "b68fda2bccc3db641008cfefeeab5fdbe78221a0  $work/kc/kc.tar.gz" | shasum -c - >/dev/null || fail "Keycloak's download is damaged"
+tar xzf "$work/kc/kc.tar.gz" -C "$work/kc"; mkdir -p "$work/kc/keycloak-$kc/data/import"; cp "$root/garden/hub/realm.json" "$work/kc/keycloak-$kc/data/import/garden-realm.json"
+JAVA_HOME=${JAVA_HOME_21_arm64:-${JAVA_HOME:-}} "$work/kc/keycloak-$kc/bin/kc.sh" start-dev --import-realm --http-host 127.0.0.1 --http-port 18449 --hostname http://127.0.0.1:18449 > "$work/keycloak.log" 2>&1 & keycloak=$!
+# Signs in on the page that the app with database $1 has opened.
+allow() {
+  wait_for "$2 opens a page to sign in" "$1" "select count(*) from login where id = 2" 1 30
+  sh "$root/garden/e2e/browser.sh" "$(sqlite3 -cmd '.timeout 3000' "$1" 'select page from login where id = 2')" dev dev || fail "the page doesn't take the login"
+}
+signed_in="select count(*) from team join login using (id) where id = 1 and trouble = '' and synced <> ''"
+
+# --- the Mac app
+offer='select count(*) from team where id = 2' joined='select count(*) from team where id = 1'
+open -n --env "GARDEN_DB=$macdb" "$mac"; sleep 4; open -a "$mac" "garden://join?http://127.0.0.1:18437&$(key mac)"
+wait_for "a link opens the Mac app and is offered" "$macdb" "$offer" 1 20; sleep 2; screencapture -x "$out/garden-mac-join.png"
+wait_for "the Mac joined nothing unasked" "$macdb" "$joined" 0 2; pkill -x "$name"; sleep 1
+GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; open -n --env "GARDEN_DB=$macdb" "$mac" --args --show team; sleep 3
+desk run shop --candidate for-the-mac >/dev/null
+wait_for "a run made elsewhere reaches the open Mac app" "$macdb" "select count(*) from runs where candidate = 'for-the-mac'" 1 40
+screencapture -x "$out/garden-mac-team.png"
+type_and_press 127.0.0.1:18439 "Use This Hub"
 moved="select count(*) from team where id = 1 and url = 'http://127.0.0.1:18439' and trouble = '' and synced <> ''"
 wait_for "the Mac app uses the hub whose address was typed" "$macdb" "$moved" 1 30; sleep 1; screencapture -x "$out/garden-mac-moved.png"; pkill -x "$name"
+
+# Signing in, on a device that is in no team yet.
+n=0; until curl -fs -o /dev/null http://127.0.0.1:18449/realms/garden; do n=$((n+1)); [ $n -lt 120 ] || { tail -20 "$work/keycloak.log"; fail "Keycloak didn't start"; }; sleep 1; done
+logindb="$macdb-login.db"; sleep 1; open -n --env "GARDEN_DB=$logindb" "$mac" --args --show team; sleep 3; type_and_press 127.0.0.1:18439 "Sign In"
+allow "$logindb" "the Mac app"; wait_for "somebody signed in on the Mac" "$logindb" "$signed_in" 1 40
+wait_for "their team's runs are on the Mac" "$logindb" "select count(*) from runs where candidate = 'for-the-mac'" 1 10
+sleep 2; osascript -e "tell application \"$name\" to activate" || true; sleep 1; screencapture -x "$out/garden-mac-signed-in.png"; pkill -x "$name"
 
 # --- the iPhone app
 runtime=$(xcrun simctl list runtimes ios | awk '/^iOS 26/ && !/unavailable/{id=$NF} END{print id}')
@@ -86,4 +109,9 @@ wait_for "opening the iPhone app fetches the news" "$phonedb" "select count(*) f
 sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-team.png"
 xcrun simctl terminate "$phone" "$id"; launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 12
 wait_for "the iPhone app uses the hub whose address was typed" "$phonedb" "$moved" 1 30; sleep 1; xcrun simctl io "$phone" screenshot "$out/garden-phone-moved.png"
+xcrun simctl terminate "$phone" "$id"; sqlite3 -cmd '.timeout 3000' "$phonedb" 'delete from team'
+launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 13
+allow "$phonedb" "the iPhone app"; xcrun simctl io "$phone" screenshot "$out/garden-phone-browser.png"
+launch   # the browser is in front; this is somebody returning to the app
+wait_for "somebody signed in on the iPhone" "$phonedb" "$signed_in" 1 40; sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-signed-in.png"
 echo "devices: ok"

@@ -99,12 +99,14 @@ fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std
     let all = m.everywhere()
     if i >= all.len() { std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems"); return }
     garden.app.on(mut m, all[i])
-    plasma.phone.home(this)
-    plasma.phone.turn(this, m.view)
-    if all[i].kind != garden.app.VIEW { plasma.phone.enter(this, all[i], garden.app.draw(m), false) }
+    if !again {
+        plasma.phone.home(this)
+        plasma.phone.turn(this, m.view)
+        if all[i].kind != garden.app.VIEW { plasma.phone.enter(this, all[i], garden.app.draw(m), false) }
+    }
     let problems = plasma.phone.audit(this)
     // UIKit finishes a change of tabs in its next round, so a screen that seems empty gets another.
-    if !again && problems == ["there was nothing to check"] { plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: at | 0x8000 }); return }
+    if !again && problems.len() == 1 && problems[0].starts_with("there was nothing to check") { plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: at | 0x8000 }); return }
     for p in problems { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
     if i % 25 == 0 { std.sys.Stdio.eprintln("audit: at screen $i of ${all.len()}") }
     plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: found << 16 | i + 1 })
