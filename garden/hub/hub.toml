@@ -1,4 +1,5 @@
-# Garden's hub: Postgres, Sync, Keycloak for signing in and a daily backup, on Marrow and Vessel in one container.
+# Garden's hub: Postgres, Sync, Keycloak for signing in and a daily backup, on Marrow and Vessel in one container,
+# or with `kind = "vm"` in one virtual machine.
 #   marrow up garden/hub/hub.toml       builds it and boots it, or updates it
 #   marrow run garden/hub/hub.toml sync /sync-service token NAME 365 team=home    a key for a device
 # Needs target/marrow-init and target/sync-service. In the app, Team > Hub Address says which hub
@@ -11,6 +12,10 @@ root = "../.."
 listen = "127.0.0.1:8447"
 memory = "1536m"
 cpus = "2"
+# In a virtual machine only these are let in, and the data disk grows up to `disk`.
+kind = "container"
+ports = ["{port}", "{port+2}"]
+disk = "8g"
 # Data is in the volume garden-hub-marrow. To have the backups in a folder: "/some/folder:/backups"
 folders = ["garden-hub-marrow-backups:/backups"]
 
@@ -20,11 +25,11 @@ POSTGRES_PASSWORD = "{random}"
 PGPORT = "{port+1}"
 SYNC_KEY = "{random}"
 SYNC_DATABASE = "postgres://postgres:{POSTGRES_PASSWORD}@127.0.0.1:{port+1}/garden"
-SYNC_HOST = "{host}"
+SYNC_HOST = "{bind}"
 SYNC_PORT = "{port}"
 # Where people sign in. Its administrator is `admin`, with the password that was made here.
 SYNC_LOGIN = "http://{host}:{port+2}/realms/garden"
-KC_HTTP_HOST = "{host}"
+KC_HTTP_HOST = "{bind}"
 KC_HTTP_PORT = "{port+2}"
 KC_HOSTNAME = "http://{host}:{port+2}"
 KC_DB_URL = "jdbc:postgresql://127.0.0.1:{port+1}/garden"

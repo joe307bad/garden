@@ -1,13 +1,14 @@
 #!/bin/sh
 # Signing in: a hub on Marrow with its own Keycloak, two teams, and a script instead of a browser.
-# usage: login.sh   (needs docker, curl, `garden` on PATH, and target/{bin/marrow,sync-service,marrow-init})
+# usage: login.sh [vm]   (needs docker, curl, `garden` on PATH, and target/{bin/marrow,sync-service,marrow-init})
 set -eu
+kind=${1:-container}
 root=$(cd "$(dirname "$0")/../.." && pwd); work=$(mktemp -d); export MARROW_DIR="$work/state"
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
-M="garden-login-$$"; port=$((10000 + $$ % 10900 * 2)); hub="127.0.0.1:$port"; kc="http://127.0.0.1:$((port + 2))"
-trap 'docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-backups" >/dev/null 2>&1; docker rmi "$M" >/dev/null 2>&1; rm -rf "$work"' EXIT
+M="garden-login-$$"; port=$((10000 + $$ % 2700 * 8)); hub="127.0.0.1:$port"; kc="http://127.0.0.1:$((port + 2))"
+trap 'docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
 fail() { echo "FAILED: $1"; docker logs --tail 15 "$M" 2>&1 | cut -c1-200 || true; exit 1; }
-sed "s|garden-hub-marrow|$M|g; s|^root = .*|root = \"$root\"|; s|^listen = .*|listen = \"$hub\"|" "$root/garden/hub/hub.toml" > "$work/hub.toml"
+sed "s|garden-hub-marrow|$M|g; s|^kind = .*|kind = \"$kind\"|; s|^root = .*|root = \"$root\"|; s|^listen = .*|listen = \"$hub\"|" "$root/garden/hub/hub.toml" > "$work/hub.toml"
 marrow up "$work/hub.toml" >/dev/null || fail "it didn't start"
 n=0; until curl -fs -o /dev/null "$kc/realms/garden"; do n=$((n+1)); [ $n -lt 120 ] || fail "Keycloak didn't start"; sleep 1; done
 
