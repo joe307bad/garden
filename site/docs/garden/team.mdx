@@ -23,6 +23,16 @@ The hub speaks plain HTTP, so give it an address on a private, encrypted network
 
 </Note>
 
+## On Marrow and Vessel
+
+The same hub runs on our own system, in one container:
+
+```sh
+sh garden/hub/hub.sh marrow 100.64.0.1:8447
+```
+
+[Marrow](/docs/marrow/) is the first program in it. It starts Postgres, Sync and a daily backup, each in a container of [Vessel's](/docs/vessel/) runtime. Docker holds only the outermost container, which isn't privileged. It takes the same key and links as the other hub, and has data of its own, so both can run side by side on different ports.
+
 ## Add a device
 
 Make a link for each device, on the hub's machine:
