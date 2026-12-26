@@ -1,1 +1,9 @@
-Workspace { members: ["sys", "oci", "runtime", "vessel/runc", "plasma/probe", "layer"], toolchain: "0.0.23" }
+Workspace {
+    members: ["sys", "oci", "runtime", "vessel/runc", "plasma/probe", "layer", "distribution", "store", "vessel/cli"]
+    toolchain: "0.0.23"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
