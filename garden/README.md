@@ -12,12 +12,85 @@ Why the name: a garden is many different plants tended into one healthy whole, a
 
 ## What exists
 
-- **`garden run -f garden.toml`** runs a product's scenarios, then its benchmarks, taking turns between contenders, and answers "ready to release" or not. A guardrail *holds* only if the whole 95% interval is on the right side; otherwise it is broken or *unsure*, and neither lets a release through.
-- **`garden list`, `import`, `sync`** keep runs in a local SQLite database, and share them with a team through [Sync](../sync/README.md), offline first.
-- **Garden for Mac** and **Garden for iPhone** show the runs. The Mac app reads the same database.
-- Products so far: [`plasma`](../plasma/garden.toml), [`sync`](../sync/garden.toml), [`vessel`](../vessel/garden.toml), [`marrow`](../marrow/garden.toml).
+The apps have three main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
 
-Not yet: the load generator, environments, fixtures, comparing with our own last release, milestones, starting runs from the app, and notifications. A command and what it prints is all a scenario can check. The examples below show the full design, not today's file format; the linked files show that.
+- **Tickets**, without a sidebar: every ticket and the gates it has passed.
+- **Tests**, with a sidebar grouped by application, scenario and use case, and a Run button on the Mac.
+- **Releases**: which applications are ready, with their benchmarks and guardrails.
+
+What must work has three levels, in the sidebar and in the data:
+
+| Level | Meaning | Example |
+|---|---|---|
+| **Application** | Something we ship. It can be built on others | Marrow, built on Vessel |
+| **Scenario** | One of its overarching features | Contain a program |
+| **Use case** | One thing that must work, with the command that proves it | A container can't mount |
+
+A use case is *passing*, *failing*, *not run yet* or *without a test*. An application is **feature complete** when every use case passes, and so do those of everything it is built on. So a missing test holds back an application just as a failing one does, and what we know is missing is in the list rather than in someone's head.
+
+**Ready to release** is the stricter question for one run: every test passed and every performance guardrail held. A guardrail holds only if its whole 95% interval is on the right side.
+
+[`catalog.toml`](../catalog.toml) holds all of it. Benchmarks and guardrails are in each application's own file, such as [`vessel/garden.toml`](../vessel/garden.toml).
+
+### Tickets and gates
+
+A **ticket** holds one or more use cases, from any application. It is ready to merge when it has passed every **gate**. An application that names none of its own gets five:
+
+| Gate | Passes when |
+|---|---|
+| Ticket AC defined | The ticket has acceptance criteria |
+| E2E test written | Every use case has a test |
+| E2E test passed | The newest run of every use case passed |
+| Screenshots in ticket | It lists at least one screenshot |
+| Screenshots in PR | The pull request shows a picture |
+
+Garden works all of them out; there is no way to tick one. An application's own `[[app.gate]]`s replace these, and a gate can be any command. `garden ticket ID` ends with 0 only if the ticket is ready, but GitHub doesn't ask by itself yet.
+
+### For agents
+
+Garden is meant to be driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to any agent that opens this folder; elsewhere, run `garden mcp` in a folder with a `catalog.toml`.
+
+| Tool | Does |
+|---|---|
+| `status`, `show` | How far everything is, and why something isn't finished |
+| `save_app`, `save_scenario` | Adds or changes applications, scenarios and use cases. What a call leaves out stays |
+| `tickets`, `show_ticket`, `save_ticket` | Tickets, and what is left before each may be merged |
+| `check_ticket` | Looks at the pull request and runs an application's own gates |
+| `rename`, `remove` | Gives anything another name or id, or takes it out |
+| `run` | Runs one use case, a scenario or an application, and records the result |
+| `history` | Past runs: when, where, which version and what failed |
+
+A change that would break the catalogue, such as applications that need each other, is refused with the reason. Several agents can work at once. `run` starts the commands in the catalogue, so only connect agents you would let use a shell.
+
+### For people
+
+```sh
+garden status                      # how far every application is
+garden show vessel/isolate         # one scenario and its use cases
+garden run vessel/isolate/mount    # one test
+garden run vessel                  # everything, with its benchmarks
+garden tickets                     # what may be merged, and what is left
+garden work                        # runs what the Mac app asks for
+```
+
+The Mac app shows the same database, `~/.garden/garden.db`. Its Run button leaves a request that `garden work`, started in the project's folder, carries out: a sandboxed app may not start programs. The iPhone app only shows.
+
+An application whose tests need a special place names a `runner`, such as `sh vessel/bench.sh`. It prepares the place, runs `garden run --here` in it with the arguments it was given, and leaves the record in `target/records/ID.json`.
+
+### Changing names
+
+| To change | Do |
+|---|---|
+| What people read | The MCP's `rename`, with a `name` |
+| An id | The same, with an `id`. The old id is remembered, so history and old paths still work |
+| The app's own name | One line in [`app/name.blood`](app/name.blood) |
+| Folders, packages, programs and docs too | `sh tools/rename.sh sync relay`, then read the diff |
+
+`sh tools/rename.sh --check` renames all five applications in a copy and compiles the result. CI runs it, so this keeps working. The bundle identifier, `dev.blood.garden`, is the one name that is fixed once the app is on TestFlight; nobody sees it.
+
+### Not yet
+
+The load generator, environments, fixtures, comparing with our own last release, milestones, starting runs from an iPhone, and notifications. The rest of this page is the original design. Its examples show that design, not today's file format.
 
 ## Concepts
 

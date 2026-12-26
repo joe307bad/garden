@@ -5,6 +5,7 @@ const WHERE: str = "catalog.toml"
 const RUNNER_NS: u64 = 7200_000_000_000
 
 /// A catalogue and the folder it describes. Every command runs in that folder.
+@derive(Eq, Show)
 struct Home { dir: str, file: str, catalog: garden.core.Catalog }
 
 fn Home.find(argv: Vec<str>) -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {

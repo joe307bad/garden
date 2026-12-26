@@ -17,10 +17,21 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
         defer book.close()
         let catalog = book.catalog()?
         let runs = book.all()?
-        if catalog.apps.len() + runs.len() > 0 { return garden.app.Model.new(catalog, runs) }
+        let asked = book.asked()?
+        if catalog.apps.len() + runs.len() > 0 {
+            let m = garden.app.Model.new(catalog, runs)
+            m.runs_here = true
+            for a in asked { m.asked.push((a.path.clone(), a.running)) }
+            return m
+        }
     } catch { e => std.sys.Stdio.eprintln("can't read $path: ${e.why}") }
     let (catalog, runs) = garden.records.bundled("${plasma.mac.app_folder()}/records")
     garden.app.Model.new(catalog, runs)
+}
+
+/// Leaves a request for `garden work`: a sandboxed app may not start programs.
+fn ask(path: str, what: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try { let book = garden.records.Book.open(path)?; defer book.close(); book.ask(what)? } catch { e => std.sys.Stdio.eprintln("can't ask for $what: ${e.why}") }
 }
 
 pub fn main() {
@@ -31,7 +42,8 @@ pub fn main() {
         let argv = std.os.args()
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
-            if msg.kind == garden.app.REFRESH {
+            if msg.kind == garden.app.RUN { ask(path, m.path()) }
+            if msg.kind == garden.app.REFRESH || msg.kind == garden.app.RUN {
                 let at = m.path()
                 m = load(path)
                 m.go(at)

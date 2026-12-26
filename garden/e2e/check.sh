@@ -53,6 +53,32 @@ case $1 in
     shop; garden run car --candidate one >/dev/null; garden run car --candidate two --json run.json >/dev/null
     out=$(agent 'history {"app":"car"}'); has "$out" "two on test"; has "$out" "one on test"
     export GARDEN_DB="$work/other.db"; garden import run.json; has "$(garden list)" "two" ;;
+  ticket) # A ticket passes its gates one by one, and is ready only after the last.
+    shop; touch shot.png; mkdir bin; PATH="$work/bin:$PATH"
+    gh() { printf '#!/bin/sh\necho '"'"'%s'"'"'\n' "$1" > bin/gh; chmod +x bin/gh; }
+    has "$(agent 'save_ticket {"id":"go","name":"It goes","cases":["engine/start/cold","car/drive/road"]}' 'show_ticket {"ticket":"go"}')" "not yet: Ticket AC defined"
+    agent 'save_ticket {"id":"go","criteria":["It goes"],"shots":["shot.png"],"pr":"https://example.org/pull/1"}' >/dev/null
+    out=$(garden ticket go) && fail "ready too early"; has "$out" "not yet: E2E test passed"; has "$out" "not checked yet: Screenshots in PR"
+    garden run car --with-needs >/dev/null
+    gh '{"body":"words only","comments":[]}'; out=$(garden ticket go --check) && fail "ready without pictures"; has "$out" "failed: Screenshots in PR"
+    gh '{"body":"![look](https://example.org/a.png)","comments":[]}'; has "$(agent 'check_ticket {"ticket":"go"}')" "ready to merge"
+    garden ticket go >/dev/null || fail "not ready"; has "$(garden tickets)" "5 of 5 gates; ready to merge"
+    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/2"}' >/dev/null; garden ticket go >/dev/null && fail "another pull request kept the old answer"; : ;;
+  gates) # An application's own gates replace the usual ones, and a command can be one.
+    shop; agent 'save_app {"id":"car","gates":[{"id":"tests","name":"Tests pass","check":"tests-passed"},{"id":"signed","name":"Signed off","run":"test -f signed-$GARDEN_TICKET"}]}' 'save_ticket {"id":"go","name":"It goes","cases":["car/drive/road"]}' >/dev/null
+    garden run car >/dev/null; out=$(garden ticket go --check) && fail "ready unsigned"; has "$out" "failed: Signed off"
+    case "$out" in *"Ticket AC"*) fail "the usual gates are still asked" ;; esac
+    touch signed-go; garden ticket go --check >/dev/null || fail "not ready though signed" ;;
+  ticket-refuse) # What a ticket may not hold is refused, and renaming a use case takes tickets along.
+    shop; agent 'save_ticket {"id":"go","name":"It goes","cases":["car/drive/road"]}' >/dev/null; before=$(cat catalog.toml)
+    out=$(agent 'save_ticket {"id":"go","cases":["car/drive/sea"]}' 'save_ticket {"id":"go","shots":["none.png"]}' 'save_ticket {"id":"go","pr":"https://x.org/1;id"}' 'save_ticket {"id":"go","ready":true}' 'remove {}')
+    has "$out" "no use case"; has "$out" "there is no such file"; has "$out" "https address"; has "$out" "don't fit"; has "$out" "either"
+    [ "$before" = "$(cat catalog.toml)" ] || fail "a refused change was written"
+    agent 'rename {"path":"car/drive","id":"ride"}' 'rename {"ticket":"go","id":"gone"}' >/dev/null; has "$(garden ticket gone || true)" "car/ride/road" ;;
+  ask) # What the app asks for is run once, by one worker, and recorded.
+    shop; garden ask car/drive; garden ask car/drive; (garden work --once > a) & (garden work --once > b) & wait
+    n=$(garden list | grep -c ' car '); [ "$n" = 1 ] || fail "$n runs instead of one: $(cat a b)"
+    garden work --once; [ "$(garden list | grep -c ' car ')" = 1 ] || fail "it ran again" ;;
   *) fail "there is no test $1" ;;
 esac
 echo "$1: ok"

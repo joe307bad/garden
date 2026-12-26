@@ -39,6 +39,7 @@ fn open_once(path: str) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
     let _ = db.exec(TABLE) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS catalogs (source TEXT PRIMARY KEY, catalog TEXT NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS asked (id INTEGER PRIMARY KEY, path TEXT NOT NULL, running INTEGER NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
     sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
     Book { db }
 }
@@ -78,9 +79,41 @@ pub fn Book.catalog(mut b: Book) -> garden.core.Catalog needs { std.sys.Fs } fai
         if rows.cell(i, 0) is .Some(.Text(t)) {
             let one = try { std.json.decode_bytes<garden.core.Catalog>(t)? } catch { std.json.Bad { .. } => garden.core.Catalog {} }
             for a in one.apps { if out.app(a.id) is .None { out.apps.push(a.clone()) } }
+            for t in one.tickets { if out.ticket(t.id) is .None { out.tickets.push(t.clone()) } }
         }
     }
     out
+}
+
+/// Tests the app was asked to run. The app is sandboxed and starts nothing itself: it leaves the
+/// path here, and `garden work` picks it up.
+@derive(Eq, Show)
+pub struct Asked { pub id: i64, pub path: str, pub running: bool }
+
+pub fn Book.ask(mut b: Book, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let row: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(path), bsqlite.OwnedVal.text(path)]
+    let _ = b.change("INSERT INTO asked (path, running) SELECT ?, 0 WHERE NOT EXISTS (SELECT 1 FROM asked WHERE path = ?)", row)?
+}
+pub fn Book.asked(mut b: Book) -> Vec<Asked> needs { std.sys.Fs } fails { Error } {
+    let rows = b.db.query("SELECT id, path, running FROM asked ORDER BY id") catch { e => fail from_db(e) }
+    let out: Vec<Asked> = []
+    for i in 0..rows.len() {
+        if rows.cell(i, 0) is .Some(.Int(id)) { if rows.cell(i, 1) is .Some(.Text(t)) { out.push(Asked { id, path: std.text.from_utf8_lossy(t), running: rows.cell(i, 2) is .Some(.Int(1)) }) } }
+    }
+    out
+}
+/// Answers whether it was still there to take: two workers never run the same request.
+pub fn Book.take(mut b: Book, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.change("UPDATE asked SET running = 1 WHERE id = ? AND running = 0", [bsqlite.OwnedVal.Int(id)])? > 0 }
+pub fn Book.done(mut b: Book, id: i64) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM asked WHERE id = ?", [bsqlite.OwnedVal.Int(id)])? }
+
+fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.begin()?
+    let done = false
+    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    let n = b.db.exec_params(sql, row) catch { e => fail from_db(e) }
+    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
+    done = true
+    n.to_u64()
 }
 
 /// What came with an app: the catalogue it was built with, and for each application

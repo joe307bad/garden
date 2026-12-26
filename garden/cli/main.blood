@@ -4,6 +4,10 @@ const USAGE: str = """
 usage: garden status                      how far every application is
        garden show PATH                   an application, a scenario or a use case
        garden run PATH [options]          runs its tests, and an application's benchmarks
+       garden tickets                     every ticket, and what is left before it may be merged
+       garden ticket ID [--check]         one ticket; --check looks at its pull request first
+       garden ask PATH                    leaves tests for `garden work` to run, as the Mac app does
+       garden work [--once]               runs what the Mac app asks for, until stopped
        garden mcp                         serves all of this to agents, over standard input
        garden import FILE.json...
        garden list
@@ -14,6 +18,7 @@ run:   --no-benchmarks  --only BENCHMARK  --samples N  --candidate NAME  --json 
        --here           don't use the application's runner; for the runner itself
 all:   --catalog FILE, or the nearest catalog.toml at or above this folder
        --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
+`ticket` exits 0 only if the ticket is ready to merge.
 `run` exits 0 only if everything it ran passed and, for a whole application, every guardrail holds.
 `sync` shares runs with the team at $$GARDEN_SYNC_URL, as the holder of $$GARDEN_SYNC_TOKEN.
 """
@@ -101,6 +106,48 @@ fn import(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     if keep(argv, runs) { 0 } else { 2 }
 }
 
+/// Runs what the app asked for, one at a time: its tests, never its benchmarks. Requests about
+/// applications of another catalogue are left for whoever works there.
+fn work(argv: Vec<str>, file: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let once = has(argv, "--once")
+    if !once { std.sys.Stdio.eprintln("garden: running what the app asks for; stop with Ctrl-C") }
+    let first = true
+    loop {
+        try {
+            let next: Option<garden.records.Asked> = .None
+            let h = Home.read(file)?
+            {
+                let book = garden.records.Book.open(book_path(argv))?
+                defer book.close()
+                for a in book.asked()? {
+                    let ours = try { let _ = h.catalog.find(garden.core.Path.parse(a.path)?)?; true } catch { _ => false }
+                    if !ours { continue }
+                    // Begun by a worker that has since stopped.
+                    if a.running { if first { book.done(a.id)? }; continue }
+                    if next is .None { if book.take(a.id)? { next = .Some(a.clone()) } }
+                }
+            }
+            first = false
+            if next is .Some(a) {
+                try {
+                    let runs = perform(h, garden.core.Path.parse(a.path)?, Options { benchmarks: false })?
+                    for r in runs { std.sys.Stdio.write_out(r.text()) ?? () }
+                    let _ = keep(argv, runs)
+                } catch { e => std.sys.Stdio.eprintln("garden: ${e.text()}") }
+                let book = garden.records.Book.open(book_path(argv))?
+                defer book.close()
+                book.done(a.id)?
+                continue
+            }
+        } catch {
+            garden.core.Invalid { at, why } => std.sys.Stdio.eprintln("garden: $at: $why")
+            garden.records.Error { why } => std.sys.Stdio.eprintln("garden: $why")
+        }
+        if once { return 0 }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+}
+
 fn list(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     try {
         let book = garden.records.Book.open(book_path(argv))?
@@ -132,13 +179,31 @@ pub fn main() -> u8 {
             "list" => return list(argv)
             "sync" => return share(argv)
             "mcp" => return serve(argv)
-            "status" | "show" | "run" => {}
+            "status" | "show" | "run" | "tickets" | "ticket" | "work" | "ask" => {}
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
         let home = Home.find(argv) catch { e => return complain(e.text()) }
         home.remember(argv)
         if argv[0] == "status" { std.sys.Stdio.write_out(home.catalog.status(history(argv))) ?? (); return 0 }
+        if argv[0] == "tickets" { std.sys.Stdio.write_out(home.catalog.describe_tickets(history(argv))) ?? (); return 0 }
+        if argv[0] == "work" { return work(argv, home.file) }
         if argv.len() < 2 || argv[1].starts_with("-") { return complain("which one? `garden ${argv[0]} PATH`") }
+        if argv[0] == "ask" {
+            return try {
+                let _ = home.catalog.find(garden.core.Path.parse(argv[1])?)?
+                let book = garden.records.Book.open(book_path(argv))?
+                defer book.close()
+                book.ask(argv[1])?
+                0
+            } catch { garden.core.Invalid { at, why } => complain("$at: $why"), garden.records.Error { why } => complain(why) }
+        }
+        if argv[0] == "ticket" {
+            if has(argv, "--check") { let _ = look(argv, home, argv[1]) catch { garden.core.Invalid { at, why } => return complain("$at: $why"), std.json.Bad { .. } => return complain("bad arguments") }; home = Home.read(home.file) catch { e => return complain(e.text()) } }
+            let i = home.catalog.ticket(argv[1]) ?? return complain("there is no ticket ${argv[1]}")
+            let runs = history(argv)
+            std.sys.Stdio.write_out(home.catalog.describe_ticket(runs, i)) ?? ()
+            return if garden.core.may_merge(home.catalog.tickets[i], home.catalog.gates_of(runs, home.catalog.tickets[i])) { 0 } else { 1 }
+        }
         let path = garden.core.Path.parse(argv[1]) catch { e => return complain(e.text()) }
         if argv[0] == "show" {
             std.sys.Stdio.write_out(home.catalog.describe(history(argv), path) catch { e => return complain(e.text()) }) ?? ()

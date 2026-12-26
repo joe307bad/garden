@@ -7,7 +7,7 @@ namespace garden.cli
 struct Where { path: str }
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-struct Rename { path: str, name: str = "", id: str = "" }
+struct Rename { path: str = "", ticket: str = "", name: str = "", id: str = "" }
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 struct Go { path: str, benchmarks: bool = false, with_needs: bool = false }
@@ -15,6 +15,7 @@ struct Go { path: str, benchmarks: bool = false, with_needs: bool = false }
 @std.Json(deny_unknown_fields)
 struct Past { app: str, limit: u64 = 10 }
 
+const TICKET: str = r#""ticket":{"type":"string","description":"a ticket's id"}"#
 const PATH: str = r#""path":{"type":"string","description":"app, app/scenario or app/scenario/case"}"#
 
 fn tool(name: str, title: str, about: str, properties: str, required: str) -> mcp.Tool fails { mcp.Error } {
@@ -27,15 +28,27 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("status", "How far everything is", "Every application, how many of its use cases pass, and what keeps it from being feature complete.", "", "")?
         tool("show", "Look at one thing", "An application, scenario or use case: what is in it, and how each use case's newest run went. A single use case also shows its test command.", PATH, "\"path\"")?
         tool("save_app", "Add or change an application", "Adds an application, or changes the one with this id. What you leave out stays as it was.",
-            r#""id":{"type":"string","description":"lower-case letters, digits and hyphens"},"name":{"type":"string"},"about":{"type":"string"},"symbol":{"type":"string","enum":["container","cycle","server","drop","leaf","cube"]},"needs":{"type":"array","items":{"type":"string"},"description":"ids of the applications it is built on"},"on":{"type":"string","enum":["","mac","linux"],"description":"the system its tests need"},"runner":{"type":"string","description":"a command that prepares a place for the tests and runs `garden run --here` there"},"bench":{"type":"string","description":"file with its benchmarks and guardrails"}"#, "\"id\"")?
+            r#""id":{"type":"string","description":"lower-case letters, digits and hyphens"},"name":{"type":"string"},"about":{"type":"string"},"symbol":{"type":"string","enum":["container","cycle","server","drop","leaf","cube"]},"needs":{"type":"array","items":{"type":"string"},"description":"ids of the applications it is built on"},"on":{"type":"string","enum":["","mac","linux"],"description":"the system its tests need"},"runner":{"type":"string","description":"a command that prepares a place for the tests and runs `garden run --here` there"},"bench":{"type":"string","description":"file with its benchmarks and guardrails"},"gates":{"type":"array","description":"what its tickets must pass, instead of the usual five; an empty list brings those back","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"check":{"type":"string","enum":["criteria","tests-written","tests-passed","screenshots","pr-screenshots","command"]},"run":{"type":"string","description":"for `command`: passes when this ends with 0; it gets $GARDEN_TICKET and $GARDEN_PR"}},"required":["id","name"],"additionalProperties":false}}"#, "\"id\"")?
         tool("save_scenario", "Add or change a scenario", "Adds an overarching feature to an application, or changes it, together with any of its use cases. A use case with `run` is tested by that command, from the catalogue's folder; one without is planned, and keeps the application from being complete. What you leave out stays; use `remove` to take something away.",
             r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"run":{"type":"string"},"expect_output":{"type":"string","description":"text its output must contain"},"expect_code":{"type":"integer","description":"exit code, 0 unless given"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
-        tool("rename", "Rename anything", "Gives an application, scenario or use case a new name, a new id, or both. History and dependencies follow it, and its old path keeps working.", "$PATH,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "\"path\"")?
-        tool("remove", "Remove something", "Takes an application, scenario or use case out of the catalogue. Its past runs are kept.", PATH, "\"path\"")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
+        tool("tickets", "All tickets", "Every ticket, how many gates it has passed, and what is left before it may be merged.", "", "")?
+        tool("show_ticket", "Look at one ticket", "A ticket's gates, acceptance criteria, use cases and screenshots.", TICKET, "\"ticket\"")?
+        tool("save_ticket", "Add or change a ticket", "Adds a ticket, or changes the one with this id. Its use cases must already be in the catalogue. What you leave out stays; a list you give replaces the old one.",
+            r#""id":{"type":"string","description":"lower-case letters, digits and hyphens"},"name":{"type":"string"},"about":{"type":"string"},"criteria":{"type":"array","items":{"type":"string"},"description":"acceptance criteria"},"cases":{"type":"array","items":{"type":"string"},"description":"use cases, as app/scenario/case"},"shots":{"type":"array","items":{"type":"string"},"description":"screenshots: image files in the project, or https addresses"},"pr":{"type":"string","description":"the pull request's https address"}"#, "\"id\"")?
+        tool("check_ticket", "Check a ticket", "Finds out what Garden can't know by itself: whether the pull request shows screenshots, and what an application's own gates answer. Then shows the ticket. Use `run` for its tests.", TICKET, "\"ticket\"")?
+        tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. History, dependencies and tickets follow it, and an old path keeps working.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
+        tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), out of the catalogue. Past runs are kept.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("run", "Run tests", "Runs the tests at a path and records the result. An application can take minutes, and with benchmarks much longer.", "$PATH,\"benchmarks\":{\"type\":\"boolean\",\"description\":\"also measure and judge a whole application's guardrails\"},\"with_needs\":{\"type\":\"boolean\",\"description\":\"first run the applications it is built on\"}", "\"path\"")?
         tool("history", "Past runs", "An application's runs, newest first: when, where, which version, and what failed.", r#""app":{"type":"string"},"limit":{"type":"integer"}"#, "\"app\"")?
     ]
 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Which { ticket: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Drop { path: str = "", ticket: str = "" }
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
 fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
@@ -62,6 +75,9 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
             }
             return if out == "" { "${a.name} has never run" } else { out }
         }
+        "tickets" => { h.remember(argv); return c.describe_tickets(history(argv)) }
+        "show_ticket" => { let id = call.decode<Which>()?.ticket; return c.describe_ticket(history(argv), c.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }) }
+        "check_ticket" => return look(argv, h, call.decode<Which>()?.ticket)?
         "run" => {
             let go = call.decode<Go>()?
             let p = garden.core.Path.parse(go.path)?
@@ -75,7 +91,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
             out.push("${c.apps[i].name} is ${if left.is_empty() { "feature complete" } else { "not feature complete: ${garden.core.joined(left, ", ")}" }}.")
             return out
         }
-        "save_app" | "save_scenario" | "rename" | "remove" => return change(argv, h.file, call)?
+        "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => return change(argv, h.file, call)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
 }
@@ -83,20 +99,62 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
 /// Changes the catalogue. Only one agent at a time may, and each starts from what the last one
 /// left. The lock goes with its process, so an agent that dies blocks nobody.
 fn change(argv: Vec<str>, file: str, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
-    let lock = std.sys.Fs.lock_path_within(file, std.time.seconds(10)) catch { e => fail garden.core.Invalid { at: file.clone(), why: "another agent is changing it: $e" } }
+    let lock = std.sys.Fs.lock_path_within(file, std.time.seconds(10)) catch { e => fail busy(file, "$e") }
     defer lock.release()
     let h = Home.read(file)?
-    let c = h.catalog.clone()
-    let (next, said): (garden.core.Catalog, str) = match call.name {
-        "save_app" => { let x = call.decode<garden.core.AppChange>()?; (c.save_app(x)?, "Saved ${x.id}.") }
-        "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; (c.save_scenario(x)?, "Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.") }
-        "rename" => { let x = call.decode<Rename>()?; (c.rename(garden.core.Path.parse(x.path)?, x.name, x.id)?, "Renamed ${x.path}.") }
-        _ => { let x = call.decode<Where>()?; (c.remove(garden.core.Path.parse(x.path)?)?, "Removed ${x.path}.") }
+    let c = h.catalog
+    let (said, now): (str, garden.core.Catalog) = match call.name {
+        "save_app" => { let x = call.decode<garden.core.AppChange>()?; ("Saved ${x.id}.", c.save_app(x)?) }
+        "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; ("Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.", c.save_scenario(x)?) }
+        "save_ticket" => { let x = call.decode<garden.core.TicketChange>()?; h.has_shots(x.shots ?? [])?; ("Saved ${x.id}.", c.save_ticket(x)?) }
+        "rename" => { let x = call.decode<Rename>()?; one_of(x.path, x.ticket)?; ("Renamed ${x.path}${x.ticket}.", if x.ticket != "" { c.rename_ticket(x.ticket, x.name, x.id)? } else { c.rename(garden.core.Path.parse(x.path)?, x.name, x.id)? }) }
+        _ => { let x = call.decode<Drop>()?; one_of(x.path, x.ticket)?; ("Removed ${x.path}${x.ticket}.", if x.ticket != "" { c.remove_ticket(x.ticket)? } else { c.remove(garden.core.Path.parse(x.path)?)? }) }
     }
-    let changed = Home { dir: h.dir.clone(), file: h.file.clone(), catalog: next }
-    changed.write()?
-    changed.remember(argv)
+    let _ = h.becomes(argv, now)?
     said
+}
+fn busy(file: str, why: str) -> garden.core.Invalid { garden.core.Invalid { at: file.clone(), why: "another agent is changing it: $why" } }
+fn one_of(path: str, ticket: str) fails { garden.core.Invalid } { if (path == "") == (ticket == "") { fail garden.core.Invalid { at: "arguments", why: "give either `path` or `ticket`" } } }
+
+/// Writes the changed catalogue down. Only while holding the lock.
+fn Home.becomes(h: Home, argv: Vec<str>, c: garden.core.Catalog) -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { garden.core.Invalid } {
+    let now = Home { dir: h.dir.clone(), file: h.file.clone(), catalog: c.clone() }
+    now.write()?
+    now.remember(argv)
+    now
+}
+
+/// Every screenshot must be there: an image in the project, or an address.
+fn Home.has_shots(h: Home, all: Vec<str>) needs { std.sys.Fs } fails { garden.core.Invalid } {
+    for x in all {
+        if garden.core.is_address(x) { continue }
+        let image = false
+        for end in [".png", ".jpg", ".jpeg", ".gif", ".webp"] { if x.lower().ends_with(end) { image = true } }
+        if !image || x.starts_with("/") || x.contains("..") { fail garden.core.Invalid { at: x.clone(), why: "isn't an image in the project or an https address" } }
+        if !(std.sys.Fs.exists("${h.dir}/$x") ?? false) { fail garden.core.Invalid { at: x.clone(), why: "there is no such file" } }
+    }
+}
+
+/// Goes and looks: at the pull request, and at whatever an application's own gates ask for. The
+/// looking happens before the catalogue is locked, since it can take a while.
+fn look(argv: Vec<str>, h: Home, id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
+    let t = h.catalog.tickets[h.catalog.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }].clone()
+    let found: Vec<garden.core.Check> = []
+    for x in h.catalog.gates_of([], t) {
+        if !x.gate.is_errand() { continue }
+        let shown = x.gate.check == "pr-screenshots"
+        if shown && t.pr == "" { continue }
+        let r = run(if shown { "gh pr view ${t.pr} --json body,comments" } else { "GARDEN_TICKET=${t.id} GARDEN_PR='${t.pr}'; export GARDEN_TICKET GARDEN_PR; ${x.gate.run}" }, h.dir)
+        let pictures = r.output.contains("![") || r.output.contains("<img ") || r.output.contains("\\u003cimg ")
+        let (passed, why): (bool, str) = if r.code != 0 { (false, "exit code ${r.code}: ${last_line(r.error)}") } else if !shown { (true, last_line(r.output)) } else if pictures { (true, "found on the pull request") } else { (false, "the pull request shows no picture") }
+        found.push(garden.core.Check { gate: x.gate.id.clone(), passed, why, at: std.time.format_rfc3339(std.sys.Clock.wall()), pr: t.pr.clone() })
+    }
+    if found.is_empty() { return h.catalog.describe_ticket(history(argv), h.catalog.ticket(id) ?? 0) }
+    let lock = std.sys.Fs.lock_path_within(h.file, std.time.seconds(10)) catch { e => fail busy(h.file, "$e") }
+    defer lock.release()
+    let newest = Home.read(h.file)?
+    let now = newest.becomes(argv, newest.catalog.keep_checks(id, found)?)?
+    now.catalog.describe_ticket(history(argv), now.catalog.ticket(id) ?? 0)
 }
 
 fn serve(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {

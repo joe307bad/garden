@@ -15,15 +15,16 @@ pub struct Scenario { pub id: str, pub name: str = "", pub about: str = "", pub 
 
 /// `needs`: ids of the applications this one is built on. `on`: the system its tests need, "mac"
 /// or "linux", if it matters. `runner`: a command that prepares a place for the tests and runs
-/// Garden there. `bench`: the file with its benchmarks and guardrails.
+/// Garden there. `bench`: the file with its benchmarks and guardrails. `gates`: what a ticket about
+/// it must pass to be merged; none means the usual ones.
 @derive(Eq, Show, std.Json)
 pub struct App {
     pub id: str, pub name: str = "", pub about: str = "", pub symbol: str = "", pub needs: Vec<str> = []
-    pub on: str = "", pub runner: str = "", pub bench: str = "", pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
+    pub on: str = "", pub runner: str = "", pub bench: str = "", pub gates: Vec<Gate> = [], pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Catalog { pub apps: Vec<App> = [] }
+pub struct Catalog { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [] }
 
 /// Which part of the catalogue is meant: `app`, `app/scenario` or `app/scenario/case`.
 @derive(Eq, Show)
@@ -110,6 +111,8 @@ pub fn Catalog.check(c: Catalog) fails { Invalid } {
     for i in 0..c.apps.len() {
         let a = c.apps[i]
         if a.name == "" { fail bad(a.id, "needs a name") }
+        if a.id == "tickets" || a.id == "tests" || a.id == "releases" { fail bad(a.id, "is what one of Garden's own views is called") }
+        check_gates(a.gates, a.id)?
         if a.on != "" && a.on != "mac" && a.on != "linux" { fail bad(a.id, "`on` is mac, linux or nothing") }
         let _ = c.order(i)?
         let inner: Vec<str> = []
@@ -124,6 +127,7 @@ pub fn Catalog.check(c: Catalog) fails { Invalid } {
             for k in s.cases { if k.name == "" { fail bad("$at/${k.id}", "needs a name") } }
         }
     }
+    check_tickets(c)?
 }
 
 // Reading and writing.
@@ -136,14 +140,19 @@ fn strings(v: toml.Value, key: str, at: str) -> Vec<str> fails { Invalid } {
 
 pub fn Catalog.parse(text: str) -> Catalog fails { Invalid } {
     let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
-    only(doc, ["app"], "catalogue")?
+    only(doc, ["app", "ticket"], "catalogue")?
     let c = Catalog {}
     for a in doc.get_array("app") ?? [] {
         let id = need(a, "id", "app")?
-        only(a, ["id", "name", "about", "symbol", "needs", "on", "runner", "bench", "was", "scenario"], id)?
+        only(a, ["id", "name", "about", "symbol", "needs", "on", "runner", "bench", "was", "gate", "scenario"], id)?
         let app = App {
             name: need(a, "name", id)?, about: a.get_str("about") ?? "", symbol: a.get_str("symbol") ?? "", needs: strings(a, "needs", id)?, on: a.get_str("on") ?? ""
             runner: a.get_str("runner") ?? "", bench: a.get_str("bench") ?? "", was: strings(a, "was", id)?, id
+        }
+        for g in a.get_array("gate") ?? [] {
+            let gid = need(g, "id", app.id)?
+            only(g, ["id", "name", "check", "run"], gid)?
+            app.gates.push(Gate { name: need(g, "name", gid)?, check: g.get_str("check") ?? "command", run: g.get_str("run") ?? "", id: gid })
         }
         for s in a.get_array("scenario") ?? [] {
             let sid = need(s, "id", app.id)?
@@ -157,6 +166,16 @@ pub fn Catalog.parse(text: str) -> Catalog fails { Invalid } {
             app.scenarios.push(one)
         }
         c.apps.push(app)
+    }
+    for t in doc.get_array("ticket") ?? [] {
+        let id = need(t, "id", "ticket")?
+        only(t, ["id", "name", "about", "criteria", "cases", "shots", "pr", "check"], id)?
+        let one = Ticket { name: need(t, "name", id)?, about: t.get_str("about") ?? "", criteria: strings(t, "criteria", id)?, cases: strings(t, "cases", id)?, shots: strings(t, "shots", id)?, pr: t.get_str("pr") ?? "", id }
+        for k in t.get_array("check") ?? [] {
+            only(k, ["gate", "passed", "why", "at", "pr"], one.id)?
+            one.checks.push(Check { gate: need(k, "gate", one.id)?, passed: k.get_bool("passed") ?? false, why: k.get_str("why") ?? "", at: k.get_str("at") ?? "", pr: k.get_str("pr") ?? "" })
+        }
+        c.tickets.push(one)
     }
     c.check()?
     c
@@ -197,6 +216,13 @@ pub fn Catalog.text(c: Catalog) -> str {
         line(mut out, "runner", a.runner)
         line(mut out, "bench", a.bench)
         lines(mut out, "was", a.was)
+        for g in a.gates {
+            out.push("\n[[app.gate]]\n")
+            line(mut out, "id", g.id)
+            line(mut out, "name", g.name)
+            line(mut out, "check", g.check)
+            line(mut out, "run", g.run)
+        }
         for s in a.scenarios {
             out.push("\n[[app.scenario]]\n")
             line(mut out, "id", s.id)
@@ -214,6 +240,24 @@ pub fn Catalog.text(c: Catalog) -> str {
             }
         }
     }
+    for t in c.tickets {
+        out.push("\n[[ticket]]\n")
+        line(mut out, "id", t.id)
+        line(mut out, "name", t.name)
+        line(mut out, "about", t.about)
+        lines(mut out, "criteria", t.criteria)
+        lines(mut out, "cases", t.cases)
+        lines(mut out, "shots", t.shots)
+        line(mut out, "pr", t.pr)
+        for k in t.checks {
+            out.push("\n[[ticket.check]]\n")
+            line(mut out, "gate", k.gate)
+            out.push("passed = ${k.passed}\n")
+            line(mut out, "why", k.why)
+            line(mut out, "at", k.at)
+            line(mut out, "pr", k.pr)
+        }
+    }
     out
 }
 
@@ -223,7 +267,7 @@ pub fn Catalog.text(c: Catalog) -> str {
 @std.Json(deny_unknown_fields)
 pub struct AppChange {
     pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub symbol: Option<str> = .None, pub needs: Option<Vec<str>> = .None
-    pub on: Option<str> = .None, pub runner: Option<str> = .None, pub bench: Option<str> = .None
+    pub on: Option<str> = .None, pub runner: Option<str> = .None, pub bench: Option<str> = .None, pub gates: Option<Vec<Gate>> = .None
 }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
@@ -242,6 +286,7 @@ pub fn Catalog.save_app(c: Catalog, a: AppChange) -> Catalog fails { Invalid } {
     if a.on is .Some(x) { out.apps[i].on = x.clone() }
     if a.runner is .Some(x) { out.apps[i].runner = x.clone() }
     if a.bench is .Some(x) { out.apps[i].bench = x.clone() }
+    if a.gates is .Some(x) { out.apps[i].gates = x.clone() }
     out.check()?
     out
 }
@@ -295,6 +340,7 @@ pub fn Catalog.rename(c: Catalog, p: Path, name: str, id: str) -> Catalog fails 
             for i in 0..out.apps.len() { for j in 0..out.apps[i].needs.len() { if out.apps[i].needs[j] == old.id { out.apps[i].needs[j] = id.clone() } } }
         }
     }
+    out.follow(c)
     out.check()?
     out
 }
@@ -305,6 +351,7 @@ pub fn Catalog.remove(c: Catalog, p: Path) -> Catalog fails { Invalid } {
     if at.scenario is .Some(s) {
         if at.case is .Some(k) { let _ = try out.apps[at.app].scenarios[s].cases.remove(k) } else { let _ = try out.apps[at.app].scenarios.remove(s) }
     } else { let _ = try out.apps.remove(at.app) }
+    out.follow(c)
     out.check()?
     out
 }

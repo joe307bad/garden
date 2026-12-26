@@ -31,11 +31,15 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, _options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
-        plasma.phone.open(this, scene, garden.app.NAME, screen(.None))
+        let first: Vec<plasma.Screen> = []
+        for i in 0..3u64 { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
+        plasma.phone.open(this, scene, garden.app.NAME, first)
         if plasma.phone.asked_for() is .Some(path) {
             let m = load()
             m.go(path)
-            go(this, plasma.Msg { kind: garden.app.SHOW, arg: m.showing }, false)
+            plasma.phone.turn(this, m.view)
+            // `tests` is the list itself, not its first application.
+            if path != "tests" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         }
         if plasma.phone.auditing() { audit(this) }
     }
@@ -45,15 +49,16 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 fn audit(this: plasma.phone.Obj) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
     let m = load()
     let found: u64 = 0
-    plasma.phone.home(this)
-    for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: the first screen: $p") }
-    for i in 0..m.spots.len() {
-        m.showing = i
-        plasma.phone.enter(this, plasma.Msg { kind: garden.app.SHOW, arg: i }, garden.app.draw(m), false)
+    let all = m.everywhere()
+    for x in all {
+        garden.app.on(mut m, x)
+        plasma.phone.turn(this, m.view)
+        plasma.phone.home(this)
+        if x.kind != garden.app.VIEW { plasma.phone.enter(this, x, garden.app.draw(m), false) }
         for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
         plasma.phone.home(this)
     }
-    std.sys.Stdio.eprintln("audit: finished, ${m.spots.len() + 1} screens, $found problems")
+    std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems")
 }
 
 fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
@@ -62,7 +67,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let left = plasma.phone.chosen_row(table, path)
-        for p in screen(.None).places {
+        for p in screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 1 })).places {
             if p.level > 0 { continue }
             if left == 0 { go(this, p.message, true); return }
             left -= 1
