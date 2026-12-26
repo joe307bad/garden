@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd);
 work=$(mktemp -d); export MARROW_DIR="$work/state" GARDEN_INSTANCE=test
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
 M="garden-test-$$-marrow"; port=$((10000 + $$ % 2700 * 8)); url="http://127.0.0.1:$port"; mkdir -p "$work/away"; cd "$work/away"
-trap 'docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
+trap 'set +e; docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
 fail() { echo "FAILED: $1"; docker logs --tail 15 "$M" 2>&1 || true; exit 1; }
 printf '[[app]]\nid = "shop"\nname = "Shop"\n[[app.scenario]]\nid = "buy"\nname = "Buy"\n[[app.scenario.case]]\nid = "pay"\nname = "Pay"\nrun = "true"\n' > "$work/catalog.toml"
 # The hub's own file, under another name and address.
