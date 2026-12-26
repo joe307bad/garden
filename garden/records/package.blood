@@ -3,5 +3,5 @@ Package {
     name: "garden.records"
     src: "."
     caps: [.Clock, .Fs, .Stdio]
-    deps: [Dep { name: "garden.core" }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    deps: [Dep { name: "garden.core" }, Dep { name: "sync.local", caps: [.Clock, .Fs, .Stdio] }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
 }

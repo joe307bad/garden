@@ -6,24 +6,35 @@ pub struct Error { pub why: str }
 /// The table is the same shape in the team's Postgres, so Sync can carry its rows as they are.
 const TABLE: str = "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, product TEXT NOT NULL, candidate TEXT NOT NULL, instance TEXT NOT NULL, started TEXT NOT NULL, ready INTEGER NOT NULL, record TEXT NOT NULL)"
 
-pub linear struct Book { db: bsqlite.Database }
+pub linear struct Book { pub db: bsqlite.Database }
 
+/// The table as Sync sees it.
+pub fn synced() -> Vec<sync.local.Table> { [sync.local.Table { name: "runs", columns: ["id", "product", "candidate", "instance", "started", "ready", "record"] }] }
+
+fn from_sync(e: sync.local.Error) -> Error { Error { why: e.why.clone() } }
 fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
 
 pub fn Book.open(path: str) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
     let _ = db.exec(TABLE) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
+    sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
     Book { db }
 }
 pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db } = b; bsqlite.Database.close(move db) }
 
-/// Adds a run. Adding the same run again changes nothing, since its id is its contents' digest.
+/// Adds a run and queues it for the team. Adding the same run again changes nothing, since its id is its contents' digest.
 pub fn Book.add(mut b: Book, r: garden.core.Record) needs { std.sys.Fs } fails { Error } {
     let row: Vec<bsqlite.OwnedVal> = []
     for t in [r.id.clone(), r.product.clone(), r.candidate.clone(), r.place.instance.clone(), r.started.clone()] { row.push(bsqlite.OwnedVal.text(t)) }
     row.push(bsqlite.OwnedVal.Int(if r.ready { 1 } else { 0 }))
     row.push(bsqlite.OwnedVal.text(std.json.encode(r)))
-    let _ = b.db.exec_params("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", row) catch { e => fail from_db(e) }
+    let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => fail from_db(e) }
+    let done = false
+    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    let n = b.db.exec_params("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", row) catch { e => fail from_db(e) }
+    if n > 0 { sync.local.changed(mut b.db, "runs", r.id) catch { e => fail from_sync(e) } }
+    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
+    done = true
 }
 
 /// Every run, newest first. A row this version can't read is skipped, not fatal.

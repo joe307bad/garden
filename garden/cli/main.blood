@@ -4,7 +4,9 @@ const USAGE: str = """
 usage: garden run [-f garden.toml] [--only NAME] [--samples N] [--json FILE] [--db FILE]
        garden import FILE.json... [--db FILE]
        garden list [--db FILE]
+       garden sync [--watch] [--insecure] [--db FILE]
 Runs the product's scenarios and benchmarks, and exits 0 only if it is ready to release.
+`sync` shares runs with the team at $$GARDEN_SYNC_URL, as the holder of $$GARDEN_SYNC_TOKEN.
 Records go to --db, or $$GARDEN_DB, or ~/.garden/garden.db.
 """
 
@@ -50,6 +52,35 @@ fn keep(argv: Vec<str>, runs: Vec<garden.core.Record>) -> bool needs { std.sys.E
     } catch { e => { std.sys.Stdio.eprintln("garden: can't record in $path: ${e.why}"); false } }
 }
 
+fn has(argv: Vec<str>, name: str) -> bool { for a in argv { if a == name { return true } }; false }
+
+/// Sends this machine's runs and fetches the team's. With --watch it goes on until stopped; what
+/// can't be sent now stays queued.
+fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let s = sync.client.Service { url: std.os.env("GARDEN_SYNC_URL") ?? "", token: std.os.env("GARDEN_SYNC_TOKEN") ?? "", insecure: has(argv, "--insecure") }
+    if s.url == "" || s.token == "" { std.sys.Stdio.eprintln("garden: set GARDEN_SYNC_URL and GARDEN_SYNC_TOKEN first"); return 2 }
+    let watch = has(argv, "--watch")
+    let path = book_path(argv)
+    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
+    let said = ""
+    loop {
+        let now: str = try {
+            let book = garden.records.Book.open(path)?
+            defer book.close()
+            let r = provide { http.DnsLookup, http.tls.Live } { sync.client.follow(mut book.db, garden.records.synced(), s, if watch { 5000 } else { 0 })? }
+            if r.sent + r.shown > 0 || !watch { "sent ${r.sent}, received ${r.shown}" } else { "" }
+        } catch {
+            garden.records.Error { why } => "not synced: $why"
+            sync.local.Error { why } => "not synced: $why"
+        }
+        if now != "" && now != said { std.sys.Stdio.write_out("$now\n") ?? () }
+        if !watch { return if now.starts_with("not") { 1 } else { 0 } }
+        if now.starts_with("not") { std.sys.Clock.sleep(std.time.millis(3000)) }
+        said = now
+        continue
+    }
+}
+
 fn import(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let runs: Vec<garden.core.Record> = []
     let i: u64 = 1
@@ -76,6 +107,7 @@ pub fn main() -> u8 {
         let argv = std.os.args()
         if argv.len() > 0 && argv[0] == "import" { return import(argv) }
         if argv.len() > 0 && argv[0] == "list" { return list(argv) }
+        if argv.len() > 0 && argv[0] == "sync" { return share(argv) }
         if argv.is_empty() || argv[0] != "run" { std.sys.Stdio.eprintln(USAGE); return 2 }
         let file = option(argv, "-f", "garden.toml")
         let text = std.sys.Fs.read_text(file) catch { _ => { std.sys.Stdio.eprintln("garden: can't read $file as text"); return 2 } }
