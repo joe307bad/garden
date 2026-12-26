@@ -4,18 +4,22 @@ order: 8
 description: "A hub in containers keeps every Mac, iPhone and server on the same tickets, runs and catalogue."
 ---
 
-A **hub** is [Sync](/docs/sync/) and a Postgres database, in two containers on a machine that is always on. Every Garden that joins shares its runs, its catalogue and its requests for tests. Each keeps working without the hub, and catches up later.
+A **hub** is [Sync](/docs/sync/), a Postgres database and a daily backup, on a machine that is always on. Every Garden that joins shares its runs, its catalogue and its requests for tests. Each keeps working without the hub, and catches up later.
+
+[Run Garden on Marrow](/blog/garden-on-marrow/) goes through all of it step by step.
 
 ## Start a hub
 
-It needs Linux, Docker, and an address that only your devices can reach, such as the machine's Tailscale address:
+It needs Linux, Docker, and an address that only your devices can reach, such as the machine's Tailscale address. Put that address in `listen` in `garden/hub/hub.toml`, then:
 
 ```sh
+blood build marrow.init.main --target x86_64-unknown-linux-musl -o target/marrow-init
+blood build marrow.cli.main --target x86_64-unknown-linux-musl -o target/bin/marrow
 blood build sync.service.main --target x86_64-unknown-linux-musl -o target/sync-service
-sh garden/hub/hub.sh up 100.64.0.1:8437
+target/bin/marrow up garden/hub/hub.toml
 ```
 
-Both containers start again with the machine, and wait for the address if a VPN is slower than they are. Postgres listens on the next port, for this machine only. Run `up` again to update the service; the data stays.
+[Marrow](/docs/marrow/) is the first program in the container. It starts each service in a container of [Vessel's](/docs/vessel/) runtime. The container starts again with the machine. Run `up` again after a change; the data stays. [The file's reference](/docs/marrow/up/) has every key.
 
 <Note>
 
@@ -23,36 +27,18 @@ The hub speaks plain HTTP, so give it an address on a private, encrypted network
 
 </Note>
 
-## On Marrow and Vessel
-
-The same hub runs on our own system, in one container. [`garden/hub/hub.toml`](/docs/marrow/up/) says what is in it: the address, the services, their files and their settings. Put your address in `listen`, then:
-
-```sh
-blood build marrow.init.main --target x86_64-unknown-linux-musl -o target/marrow-init
-blood build marrow.cli.main --target x86_64-unknown-linux-musl -o target/bin/marrow
-target/bin/marrow up garden/hub/hub.toml
-```
-
-[Marrow](/docs/marrow/) is the first program in the container. It starts Postgres, Sync and a daily backup, each in a container of [Vessel's](/docs/vessel/) runtime. This makes a key for a device; its link is `http://ADDRESS/#KEY`:
-
-```sh
-target/bin/marrow run garden/hub/hub.toml sync /sync-service token my-phone 365 team=home
-```
-
-It can run beside the other hub on another port, with data of its own.
-
 ## Add a device
 
 Make a link for each device, on the hub's machine:
 
 ```sh
-sh garden/hub/hub.sh link my-phone
+sh garden/hub/link.sh my-phone
 ```
 
 - **iPhone or Mac:** install Garden, open the link on that device, press Open in Garden, and agree to join. The Team button shows how it goes from then on.
 - **Command line:** `garden join 'LINK'`.
 
-The link holds a key that works for a year. Whoever has it can read and change what the team shares, so send it as you would a password. One key can't be taken back alone: deleting `~/.garden-hub/key` and running `up` ends all of them.
+The link holds a key that works for a year. Whoever has it can read and change what the team shares, so send it as you would a password. One key can't be taken back alone: deleting the `SYNC_KEY` line from `~/.marrow/garden-hub-marrow/settings` and running `up` ends all of them.
 
 ## Change the hub's address
 
@@ -86,9 +72,10 @@ The worker controls Docker, which makes it as powerful as root on that machine. 
 
 | Command | Does |
 |---|---|
-| `hub.sh status` | Whether it is up, and how much it holds |
-| `hub.sh logs` | The service's last words |
-| `hub.sh backup FILE` | Copies everything the team shares |
-| `hub.sh backups FOLDER` | Does so every day, and keeps the newest 14 |
-| `hub.sh worker` | Runs the tests that the team asks for |
-| `hub.sh down` | Stops it. The data stays |
+| `marrow status FILE`, `marrow logs FILE` | Whether it is up, and its last words |
+| `marrow up FILE` | Updates it. The data stays |
+| `marrow down FILE` | Stops it. The data stays |
+
+A backup is made every day into the volume `garden-hub-marrow-backups`, and the newest 14 are kept. To have them on another disk, name a folder there in `folders`.
+
+`garden/hub/hub.sh up ADDRESS:PORT` starts the same hub in Docker containers, without Marrow. It has data and links of its own.

@@ -13,7 +13,7 @@ printf '[[app]]\nid = "shop"\nname = "Shop"\n[[app.scenario]]\nid = "buy"\nname 
 # The hub's own file, under another name and address.
 at() { sed "s|garden-hub-marrow|$M|g; s|^root = .*|root = \"$root\"|; s|^listen = .*|listen = \"127.0.0.1:$1\"|" "$root/garden/hub/hub.toml" > "$work/hub.toml"; }
 at $port; marrow up "$work/hub.toml" >/dev/null || fail "it didn't start"
-token() { marrow run "$work/hub.toml" sync /sync-service token "$1" 1 team=home; }
+token() { MARROW="$root/target/bin/marrow" HUB_FILE="$work/hub.toml" sh "$root/garden/hub/link.sh" "$1" 1 | sed "s/.*#//"; }
 on() { d=$1; shift; GARDEN_DB="$work/$d.db" garden "$@"; }
 # sends a run from one device, and waits until the other has it
 crosses() {
