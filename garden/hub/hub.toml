@@ -29,6 +29,7 @@ SYNC_HOST = "{bind}"
 SYNC_PORT = "{port}"
 # Where people sign in. Its administrator is `admin`, with the password that was made here.
 SYNC_LOGIN = "http://{host}:{port+2}/realms/garden"
+SYNC_LOGIN_KEYS = "http://{inside}:{port+2}/realms/garden/protocol/openid-connect/certs"
 KC_HTTP_HOST = "{bind}"
 KC_HTTP_PORT = "{port+2}"
 KC_HOSTNAME = "http://{host}:{port+2}"

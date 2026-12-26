@@ -1,12 +1,12 @@
 ---
 title: Run Garden on Marrow
 date: "2026-12-26"
-description: How to deploy Garden's hub on Marrow and Vessel, connect your devices, run tests from your phone, and boot Marrow in a virtual machine.
+description: How to deploy Garden's hub on Marrow and Vessel, connect your devices, run tests from your phone, and run the same hub in a virtual machine.
 ---
 
 Garden tracks whether your software is finished: which tests pass, and which tickets are ready to merge. To show the same thing on every device, it needs a **hub**, a small server that keeps them in sync.
 
-This post deploys that hub on our own stack, connects devices to it and runs a test from a phone. It ends with how we host ours, and how to boot the same system in a virtual machine.
+This post deploys that hub on our own stack, connects devices to it and runs a test from a phone. It ends with how we host ours, and how to run the same hub in a virtual machine.
 
 ## How it fits together
 
@@ -187,49 +187,56 @@ Before switching, we tested the hub with two connected devices:
 | Kill the whole container, like a power cut | Postgres recovered; no runs were lost |
 | Move to another port | Both devices reconnected with the same keys |
 
-## Run Marrow in a virtual machine
+## Run the hub in a virtual machine
 
-In a container, Marrow shares the server's kernel. In a virtual machine it has its own kernel and disks, with Vessel inside for running containers. `marrow up` doesn't support this yet, so what you get here is a general system without the hub.
-
-QEMU runs in a container too, so there is nothing to install. Build the two extra programs, pack the image, download a kernel and create a data disk:
+In a container, Marrow shares the server's kernel. In a virtual machine it has its own kernel and disks, and `marrow up` boots the same hub there. Build two more programs:
 
 ```sh
 build marrow.net.main target/marrow-net
-build vessel.cli.main target/vessel
-
-docker build -t marrow-tools marrow/image
-[ ! -e /dev/kvm ] || KVM="--device /dev/kvm"
-tools() { docker run --rm -it $KVM -v "$PWD:/src" -w /src marrow-tools "$@"; }
-
-tools sh marrow/image/build.sh target/vm
-sudo curl -fLo target/vm/vmlinuz https://github.com/burmilla/os/releases/download/v3.0.0-beta5/vmlinuz
-tools sh -c 'truncate -s 2G target/vm/data.img && mkfs.ext4 -q target/vm/data.img'
+build marrow.machine.main target/marrow-machine
 ```
 
-Boot it:
+Then change one line in `hub.toml`, and run the same command as before:
+
+```toml
+kind = "vm"
+```
 
 ```sh
-tools qemu-system-x86_64 -M q35 -accel kvm -accel tcg -cpu max -m 2048 -smp 2 -nographic -no-reboot \
-  -kernel target/vm/vmlinuz -initrd target/vm/initrd -append "console=ttyS0 quiet" \
-  -drive file=target/vm/system.img,if=virtio,format=raw,readonly=on \
-  -drive file=target/vm/data.img,if=virtio,format=raw \
-  -nic user,model=virtio-net-pci
+target/bin/marrow up garden/hub/hub.toml
 ```
 
-You land in Marrow's console, where you can run a container with Vessel and shut down:
+There is no QEMU or kernel to install. `marrow up` downloads BurmillaOS's kernel, checks it, and packs everything into one image:
 
-```sh
-vessel run --rm alpine:3.22 echo hello from a container
-poweroff
+```text
+Linux server
+└─ Docker container       no extra rights; runs QEMU
+   └─ Virtual machine     its own Linux kernel
+      └─ Marrow           the first program, as before
+         └─ Postgres, Sync, Keycloak, Backup
 ```
 
-Files under `/var` are kept in `data.img`. Without `/dev/kvm` the machine is emulated and much slower.
+| Part | Where it is |
+|---|---|
+| The system | A read-only disk, made again by every `marrow up` |
+| Data | A disk of its own, in the volume `garden-hub-marrow-disk`. It grows up to `disk` |
+| Passwords and keys | Handed over at boot, never in the image |
+| Backups | In `folders`, outside the virtual machine |
+| Network | Only the `ports` in the file are let in. Postgres isn't one of them |
+
+Devices, links and logins work the same way. `docker stop` shuts the machine down properly, so Postgres closes its files first.
+
+Two things to know first:
+
+- **Speed.** With `/dev/kvm` on the server, it runs on the real processor. Without it the machine is emulated. It works, but Keycloak took almost six minutes to start the first time on our server, which has no `/dev/kvm`.
+- **Data doesn't move by itself.** A hub that ran in a container keeps its data in another volume. `marrow up` refuses to switch it, so that you don't end up with an empty hub. Give the virtual machine another `name`.
 
 ## Current limits
 
-- The hub runs in a container, not yet in a virtual machine.
+- Our own hub still runs in a container, because our server has no `/dev/kvm`.
+- Moving a hub's data from a container to a virtual machine is done by hand.
 - Docker is still needed, because Vessel can't build images yet.
-- The outer container isn't privileged, but it has more rights than a normal one. Only run services you trust in it.
+- As a container, the hub isn't privileged but has more rights than a normal one. Only run services you trust in it, or use a virtual machine.
 - You can disable one person's login, but not one device's link: only all links at once.
 - Signing in with Google isn't set up yet. It needs a public address with HTTPS.
 - By default, backups are on the same disk as the hub. Put a folder on another disk in `folders` to change that.
