@@ -16,11 +16,13 @@ Linux server
    └─ Marrow             the first program; starts and restarts the rest
       ├─ Postgres        stores runs, tickets and requests
       ├─ Sync            the devices connect to this
+      ├─ Keycloak        people sign in here
       └─ Backup          one copy of the database a day
 ```
 
 - [**Marrow**](/docs/marrow/) is a small operating system. Its init process reads a list of services, starts them in order and restarts any that stop.
 - [**Vessel**](/docs/vessel/) is our container runtime. It's built into Marrow, and each service above runs in its own Vessel container.
+- [**Keycloak**](https://www.keycloak.org) handles logins and says which team each person is in.
 - [**Sync**](/docs/sync/) copies changes between Postgres and a small database on each device, so the apps also work offline.
 
 Docker does two jobs here: it builds the image, and it runs the outer container.
@@ -48,7 +50,7 @@ export PATH="$PWD/target:$PATH"
 name = "garden-hub-marrow"
 root = "../.."
 listen = "100.64.0.1:8447"
-memory = "768m"
+memory = "1536m"
 cpus = "2"
 folders = ["garden-hub-marrow-backups:/backups"]
 ```
@@ -83,7 +85,15 @@ The hub uses plain HTTP, so keep it on a private, encrypted network. Garden refu
 
 ## Connect a device
 
-Make one link per device, on the server:
+**With a login.** In Garden, press the Team button, type the hub's address and port, and press **Sign In** (version 0.0.2 and later). A page opens in the browser, where you sign in and allow Garden. On the command line:
+
+```sh
+garden login 100.64.0.1:8447
+```
+
+A new hub has one user, `dev` with the password `dev`, in the team `home`. Change it before anyone else is on your network. [Sign in](/docs/garden/team/#sign-in) explains how to add people and teams. Each team sees only its own data.
+
+**With a link**, for a server that nobody signs in to. Make one per device, on the server:
 
 ```sh
 sh garden/hub/link.sh my-phone
@@ -101,7 +111,7 @@ garden join 'LINK'
 
 The link contains a key that is valid for a year and gives full access to the team's data. Treat it like a password.
 
-If the hub's address changes, enter the new one in the app under **Team > Hub Address** (version 0.0.2 and later), or run `garden join 100.64.0.1:9000`. The device keeps its key.
+If the hub's address changes, a device that joined with a link needs only the new address. Enter the new one in the app under **Team > Hub Address** (version 0.0.2 and later), or run `garden join 100.64.0.1:9000`.
 
 ## Use it
 
@@ -149,13 +159,14 @@ Our hub runs on a home server that also does other work.
 
 | Part | Runs in | Network |
 |---|---|---|
-| Marrow | One Docker container, limited to 2 CPUs and 768 MB | |
+| Marrow | One Docker container, limited to 2 CPUs and 1.5 GB | |
 | Postgres | Vessel, inside Marrow | Only reachable from the server |
 | Sync | Vessel, inside Marrow | The server's Tailscale address, port 8447 |
+| Keycloak | Vessel, inside Marrow | The same address, port 8449 |
 | Backup | Vessel, inside Marrow | Writes to a folder on the server |
 | Test worker | A Docker container next to Marrow | Accepts no connections |
 
-We use the `hub.toml` above with our own `root`, `listen` and `folders`. It used 24 MB of memory after starting and 31 MB an hour later, about the same as the plain Docker version it replaced.
+We use the `hub.toml` above with our own `root`, `listen` and `folders`. Without Keycloak it used 31 MB of memory after an hour, about the same as the plain Docker version it replaced. Keycloak is a Java program and changes that: the whole hub now uses about 600 MB.
 
 The worker is `garden work` in a container, so tests run without anyone's laptop being on. It isn't inside Marrow because our tests start Docker containers. To run one:
 
@@ -219,7 +230,8 @@ Files under `/var` are kept in `data.img`. Without `/dev/kvm` the machine is emu
 - The hub runs in a container, not yet in a virtual machine.
 - Docker is still needed, because Vessel can't build images yet.
 - The outer container isn't privileged, but it has more rights than a normal one. Only run services you trust in it.
-- You can't revoke one device's key, only all of them at once.
+- You can disable one person's login, but not one device's link: only all links at once.
+- Signing in with Google isn't set up yet. It needs a public address with HTTPS.
 - By default, backups are on the same disk as the hub. Put a folder on another disk in `folders` to change that.
 
 See the [`marrow up` reference](/docs/marrow/up/) for every option, and [Share with a team](/docs/garden/team/) for more on hubs.

@@ -37,21 +37,24 @@ pub fn main() {
         let argv = std.os.args()
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
-            let ours = match msg.kind { garden.app.RUN | garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB => true, _ => false }
+            let ours = match msg.kind { garden.app.RUN | garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => true, _ => false }
             if !ours { garden.app.on(mut m, msg); return }
             let now = std.sys.Clock.now()
             // A test that somebody waits for is worth asking about often; otherwise news can wait,
             // and a hub that didn't answer gets a minute's peace.
             if msg.kind == garden.app.TICK && now < m.rest_until { return }
-            let typed = if msg.kind == garden.app.HUB { plasma.mac.typed() } else { "" }
-            let done = garden.team.act(path, msg.kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if msg.kind == garden.app.HUB { typed } else { m.path() })
-            if msg.kind == garden.app.HUB && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
+            let types = msg.kind == garden.app.HUB || msg.kind == garden.app.SIGNIN
+            let typed = if types { plasma.mac.typed() } else { "" }
+            let done = garden.team.act(path, msg.kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else { m.path() })
+            if done.page != "" { plasma.mac.browse(done.page) }
+            if msg.kind == garden.app.PAGE { return }
+            if (types || msg.kind == garden.app.SIGNOUT) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-            let rest = now + (if !done.reached { 60 } else if m.asked.len() > 0 { 1 } else { 10 }) * SECOND
+            let rest = now + (if !done.reached { 60 } else if m.asked.len() > 0 { 1 } else if m.team.page != "" || done.page != "" { 5 } else { 10 }) * SECOND
             let local = msg.kind == garden.app.TICK && m.asked.len() > 0
             // Drawing again would take away what somebody is typing.
-            if msg.kind == garden.app.TICK && m.team_open && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }
-            if done.changed || local || done.reached != (m.team.trouble == "") {
+            if msg.kind == garden.app.TICK && m.team_open && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }
+            if done.changed || local || done.reached != (m.team.trouble == "") || m.team.page != "" && done.why != "" {
                 let at = m.path()
                 m = load(path)
                 m.go(at)

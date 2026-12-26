@@ -1,0 +1,58 @@
+#!/bin/sh
+# Signing in: a hub on Marrow with its own Keycloak, two teams, and a script instead of a browser.
+# usage: login.sh   (needs docker, curl, `garden` on PATH, and target/{bin/marrow,sync-service,marrow-init})
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd); work=$(mktemp -d); export MARROW_DIR="$work/state"
+marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
+M="garden-login-$$"; port=$((10000 + $$ % 10900 * 2)); hub="127.0.0.1:$port"; kc="http://127.0.0.1:$((port + 2))"
+trap 'docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-backups" >/dev/null 2>&1; docker rmi "$M" >/dev/null 2>&1; rm -rf "$work"' EXIT
+fail() { echo "FAILED: $1"; docker logs --tail 15 "$M" 2>&1 | cut -c1-200 || true; exit 1; }
+sed "s|garden-hub-marrow|$M|g; s|^root = .*|root = \"$root\"|; s|^listen = .*|listen = \"$hub\"|" "$root/garden/hub/hub.toml" > "$work/hub.toml"
+marrow up "$work/hub.toml" >/dev/null || fail "it didn't start"
+n=0; until curl -fs -o /dev/null "$kc/realms/garden"; do n=$((n+1)); [ $n -lt 120 ] || fail "Keycloak didn't start"; sleep 1; done
+
+# A second team, as whoever looks after the hub would add it.
+. "$MARROW_DIR/$M/settings"
+json() { sed -n "s/.*\"$1\" *: *\"\\([^\"]*\\)\".*/\\1/p" | head -1; }
+admin() { t=$(curl -fsS -d client_id=admin-cli -d username=admin --data-urlencode "password=$KC_BOOTSTRAP_ADMIN_PASSWORD" -d grant_type=password "$kc/realms/master/protocol/openid-connect/token" | json access_token)
+  m=$1; at=$2; shift 2; curl -fsS -X "$m" -H "Authorization: Bearer $t" -H 'Content-Type: application/json' "$kc/admin/realms/garden$at" "$@"; }
+person() { admin POST /users -d "{\"username\":\"$1\",\"enabled\":true,\"email\":\"$1@example.com\",\"firstName\":\"$1\",\"lastName\":\"$1\",\"attributes\":{$2},\"credentials\":[{\"type\":\"password\",\"value\":\"$1\",\"temporary\":false}]}"; }
+person rival '"team":["rivals"]'; person nobody ''
+
+# `on DEVICE COMMAND...`; each device has a project of the same name, `shop`.
+on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_INSTANCE=$d GARDEN_DB="$work/$d.db" "$@" ); }
+login() { # DEVICE USER PASSWORD
+  mkdir -p "$work/$1/shop"; on "$1" garden login "$hub" > "$work/$1.log" 2>&1 & p=$!
+  n=0; until grep -q user_code "$work/$1.log"; do n=$((n+1)); [ $n -lt 40 ] || fail "$1 got no page: $(cat "$work/$1.log")"; sleep 0.25; done
+  sh "$root/garden/e2e/browser.sh" "$(sed -n 's/^ *\(http.*\)/\1/p' "$work/$1.log")" "$2" "$3" || { kill $p; return 1; }
+  wait $p; }
+has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
+hasnt() { case "$1" in *"$2"*) fail "did not expect \"$2\" in: $1" ;; esac; }
+project() { mkdir -p "$work/$1/shop"; printf '[[app]]\nid = "shop"\nname = "%s"\n[[app.scenario]]\nid = "buy"\nname = "Buy"\n[[app.scenario.case]]\nid = "pay"\nname = "Pay"\nrun = "true"\n' "$2" > "$work/$1/shop/catalog.toml"; }
+
+login desk dev dev || fail "dev can't sign in"; has "$(cat "$work/desk.log")" "signed in as dev, in the team home"
+project desk "Our Shop"; on desk garden run shop --candidate ours >/dev/null
+login phone dev dev || fail "dev can't sign in twice"; has "$(on phone garden list)" ours; echo "one login, two devices: ok"
+if login wrong dev guess 2>/dev/null; then fail "a wrong password was good enough"; fi; echo "a wrong password: ok"
+
+login spy rival rival || fail "the other team can't sign in"; [ -z "$(on spy garden list)" ] || fail "another team sees our runs"
+# The same project name and the same request in both teams: neither may touch the other's.
+project spy "Their Shop"; on spy garden run shop --candidate theirs >/dev/null; on spy garden ask shop/buy/pay; on spy garden sync >/dev/null || fail "the other team can't write"
+on desk garden ask shop/buy/pay; on desk garden sync >/dev/null || fail "two teams can't ask for the same test"
+on phone garden sync >/dev/null; hasnt "$(on phone garden list)" theirs; hasnt "$(on spy garden list)" ours
+on desk garden work --once >/dev/null; on phone garden sync >/dev/null; on spy garden sync >/dev/null
+echo "two teams with the same names: ok"
+
+# A device that changes teams takes nothing along.
+login phone rival rival || fail "the phone can't change teams"; hasnt "$(on phone garden list)" ours; has "$(on phone garden list)" theirs
+on phone garden sync >/dev/null; on spy garden sync >/dev/null; hasnt "$(on spy garden list)" ours; echo "changing teams: ok"
+on phone garden logout >/dev/null; [ -z "$(on phone garden list)" ] || fail "signing out left the team's runs here"; echo "signing out: ok"
+
+if login lost nobody nobody; then fail "a login without a team got in"; fi; has "$(cat "$work/lost.log")" "isn't in a team yet"; echo "a login without a team: ok"
+
+# Tokens are renewed, until the person is taken out.
+admin PUT "" -d '{"accessTokenLifespan":33}'; login late dev dev || fail "dev can't sign in"; sleep 40
+on late garden sync >/dev/null || fail "the login wasn't renewed"; echo "renewing a login: ok"
+id=$(admin GET "/users?username=dev&exact=true" | json id); admin PUT "/users/$id" -d '{"enabled":false}'; sleep 5
+if on late garden sync > "$work/out" 2>&1; then fail "somebody who was taken out still gets in"; fi; has "$(cat "$work/out")" "sign in again"; echo "taking somebody out: ok"
+echo "login: ok"

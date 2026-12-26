@@ -16,7 +16,7 @@ pub struct Model {
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
 @derive(Eq, Show)
-pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "" }
+pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = "" }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -36,6 +36,10 @@ pub const TICK: u32 = 10
 pub const LINK: u32 = 11
 /// Shares through the hub that was typed.
 pub const HUB: u32 = 12
+/// Signs in at the hub that was typed, opens the page for it again, and signs out.
+pub const SIGNIN: u32 = 13
+pub const PAGE: u32 = 14
+pub const SIGNOUT: u32 = 15
 
 const TICKETS: u64 = 0
 const TESTS: u64 = 1
@@ -425,14 +429,29 @@ fn team_page(m: Model, mut s: plasma.Screen) {
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
         ] })
     }
+    if t.page != "" {
+        let at = t.page.find("user_code=") ?? t.page.len()
+        s.body.push(.Group { title: "Finish in the Browser", items: [
+            plasma.text(if at < t.page.len() { t.page[at + 10..].clone() } else { "Waiting" }, .Title2)
+            plasma.text("Sign in on the page that opened, check that it shows this code, and allow Garden. This device joins your team by itself then.", .Body)
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Open the Page", plasma.Msg { kind: PAGE }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+        return
+    }
     if t.hub == "" {
         s.body.push(plasma.text("Not in a team", .Title2))
-        s.body.push(plasma.note("This device shows only what it has itself. To share, open a link that the hub made for this device, or paste it here."))
+        s.body.push(plasma.note("This device shows only what it has itself. To share, sign in at your team's hub, or paste a link that it made for this device."))
         hub_setting(t, mut s)
         return
     }
     let good = t.trouble == ""
     s.body.push(verdict(good, if good { "In step with the team" } else { "Can't reach the team now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    if t.team != "" {
+        let who: Vec<plasma.View> = [plasma.text(t.team, .Headline), plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" })]
+        who.push(.Press { button: plasma.Button.new(if t.who == "" { "Leave Team" } else { "Sign Out" }, plasma.Msg { kind: SIGNOUT }) })
+        who.push(plasma.note("This takes the team's tickets and runs off this device. The team keeps them."))
+        s.body.push(.Group { title: "Team", items: who })
+    }
     let items: Vec<plasma.View> = [plasma.text(t.hub, .Body), plasma.note(if t.waiting == 0 { "Nothing is waiting to be sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
     if !good { items.push(plasma.note(titled(t.trouble))) }
     s.body.push(.Group { title: "Hub", items })
@@ -440,9 +459,10 @@ fn team_page(m: Model, mut s: plasma.Screen) {
 }
 
 fn hub_setting(t: Team, mut s: plasma.Screen) {
-    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "Link" } else { "Address and port, or a new link" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "100.64.0.1:8437" }]
+    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "Address and port, or a link" } else { "Address and port, or a new link" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "100.64.0.1:8437" }]
     if t.refused != "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
-    items.push(.Press { button: plasma.Button.new(if t.hub == "" { "Join" } else { "Use This Hub" }, plasma.Msg { kind: HUB }) })
+    items.push(.Press { button: if t.hub == "" { plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) } else { plasma.Button.new("Use This Hub", plasma.Msg { kind: HUB }) } })
+    if t.hub != "" && t.who == "" { items.push(.Press { button: plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) }) }
     s.body.push(.Group { title: "Hub Address", items })
 }
 
@@ -515,7 +535,7 @@ test "every screen Garden can show passes Plasma's audit" {
     for m in mut all {
         for here in [false, true] {
             m.runs_here = here
-            if here { m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it" } }
+            if here { m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" } }
             if here { m.asked = [("engine/start", true), ("engine", false)] }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }

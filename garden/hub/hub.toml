@@ -1,4 +1,4 @@
-# Garden's hub: Postgres, Sync and a daily backup, on Marrow and Vessel in one container.
+# Garden's hub: Postgres, Sync, Keycloak for signing in and a daily backup, on Marrow and Vessel in one container.
 #   marrow up garden/hub/hub.toml       builds it and boots it, or updates it
 #   marrow run garden/hub/hub.toml sync /sync-service token NAME 365 team=home    a key for a device
 # Needs target/marrow-init and target/sync-service. In the app, Team > Hub Address says which hub
@@ -6,9 +6,10 @@
 [machine]
 name = "garden-hub-marrow"
 root = "../.."
-# Only this address is listened on. Postgres is on the port after it, for this machine alone.
+# Only this address is listened on. Postgres is on the port after it, for this
+# machine alone, and Keycloak on the one after that.
 listen = "127.0.0.1:8447"
-memory = "768m"
+memory = "1536m"
 cpus = "2"
 # Data is in the volume garden-hub-marrow. To have the backups in a folder: "/some/folder:/backups"
 folders = ["garden-hub-marrow-backups:/backups"]
@@ -21,11 +22,19 @@ SYNC_KEY = "{random}"
 SYNC_DATABASE = "postgres://postgres:{POSTGRES_PASSWORD}@127.0.0.1:{port+1}/garden"
 SYNC_HOST = "{host}"
 SYNC_PORT = "{port}"
+# Where people sign in. Its administrator is `admin`, with the password that was made here.
+SYNC_LOGIN = "http://{host}:{port+2}/realms/garden"
+KC_HTTP_HOST = "{host}"
+KC_HTTP_PORT = "{port+2}"
+KC_HOSTNAME = "http://{host}:{port+2}"
+KC_DB_URL = "jdbc:postgresql://127.0.0.1:{port+1}/garden"
+KC_DB_PASSWORD = "{POSTGRES_PASSWORD}"
+KC_BOOTSTRAP_ADMIN_PASSWORD = "{random}"
 
 [[service]]
 name = "postgres"
 from = "postgres:17-alpine"
-files = ["garden/hub/schema.sql:/docker-entrypoint-initdb.d/schema.sql", "garden/hub/backup.sh:/backup.sh"]
+files = ["garden/hub/schema.sql:/docker-entrypoint-initdb.d/schema.sql", "garden/hub/backup.sh:/backup.sh", "garden/hub/migrate.sh:/migrate.sh"]
 run = ["docker-entrypoint.sh", "postgres", "-c", "wal_level=logical", "-c", "listen_addresses=127.0.0.1"]
 env = ["POSTGRES_DB=garden", "PGDATA=/data/postgres", "LANG=en_US.utf8"]
 settings = true
@@ -33,13 +42,35 @@ caps = ["CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_FOWNER", "CAP_SETGID", "CAP_SETUID
 mounts = ["/var/lib/hub:/data"]
 stop = 60
 
+# Brings a database that an older hub made up to date, and then ends.
+[[service]]
+name = "migrate"
+image = "postgres"
+run = ["/bin/sh", "/migrate.sh"]
+settings = true
+after = ["postgres"]
+keep = "once"
+
+# People sign in here. garden/hub/realm.json is read once, when there is no realm yet: it makes the
+# user `dev` with the password `dev`, in the team `home`. Change that before others can reach it.
+[[service]]
+name = "keycloak"
+from = "quay.io/keycloak/keycloak:26.7"
+prepare = ["/opt/keycloak/bin/kc.sh", "build", "--db=postgres"]
+files = ["garden/hub/realm.json:/opt/keycloak/data/import/garden-realm.json"]
+run = ["/opt/keycloak/bin/kc.sh", "start", "--optimized", "--import-realm"]
+env = ["KC_HTTP_ENABLED=true", "KC_DB_USERNAME=postgres", "KC_DB_SCHEMA=keycloak", "KC_DB_POOL_MAX_SIZE=10", "KC_CACHE=local", "KC_BOOTSTRAP_ADMIN_USERNAME=admin", "JAVA_OPTS_KC_HEAP=-Xms64m -Xmx384m", "KC_RUN_IN_CONTAINER=true", "LANG=en_US.UTF-8"]
+settings = true
+after = ["migrate"]
+stop = 20
+
 [[service]]
 name = "sync"
 files = ["target/sync-service:/sync-service", "garden/hub/rules.yaml:/rules.yaml", "garden/hub/join.html:/join.html"]
 run = ["/sync-service"]
-env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_AUDIENCE=garden"]
+env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_AUDIENCE=garden", "SYNC_LOGIN_CLIENT=garden"]
 settings = true
-after = ["postgres"]
+after = ["migrate"]
 
 [[service]]
 name = "backup"

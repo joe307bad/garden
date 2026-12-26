@@ -11,6 +11,8 @@ usage: garden status                      how far every application is
        garden mcp                         serves all of this to agents, over standard input
        garden import FILE.json...
        garden list
+       garden login ADDRESS               signs in at a hub, on a page in the browser
+       garden logout                      leaves the team, and takes its data off this machine
        garden join LINK                   shares with a team from now on; its hub gives the link
        garden sync [--watch]              sends and fetches now, or until stopped
 PATH is app, app/scenario or app/scenario/case, as in catalog.toml.
@@ -82,6 +84,31 @@ fn tell(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.
 }
 
 /// `join LINK`: from now on this machine shares with that team.
+/// Prints the page to open, and waits until somebody has signed in there.
+fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    if argv.len() < 2 { return complain("usage: garden login ADDRESS:PORT") }
+    let path = book_path(argv)
+    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
+    try {
+        let book = garden.records.Book.open(path)?
+        defer book.close()
+        let page = garden.team.sign_in(mut book, argv[1])?
+        std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
+        // Keycloak wants five seconds between questions.
+        loop { std.sys.Clock.sleep(std.time.millis(5000)); if garden.team.finish(mut book, 10000)? { break }; continue }
+        let news = garden.team.meet(mut book, 10000, 0)?
+        let h = (book.team()? ?? return complain("it didn't join")).team.holder()
+        std.sys.Stdio.write_out("signed in as ${h.preferred_username ?? "?"}, in the team ${h.team ?? "?"}: sent ${news.sent}, received ${news.received}\n") ?? ()
+        if news.trouble != "" { return complain(news.trouble) }
+        0
+    } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
+}
+
+fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
+    if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain(done.why) }
+}
+
 fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if argv.len() < 2 { return complain("usage: garden join LINK") }
     let path = book_path(argv)
@@ -212,6 +239,8 @@ pub fn main() -> u8 {
             "list" => return list(argv)
             "sync" => return share(argv)
             "join" => return join(argv)
+            "login" => return login(argv)
+            "logout" => return logout(argv)
             "mcp" => return serve(argv)
             "status" | "show" | "run" | "tickets" | "ticket" | "work" | "ask" => {}
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }

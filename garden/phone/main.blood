@@ -93,7 +93,7 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 /// and above that how many problems there were.
 const AUDIT: u32 = 100
 fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
-    let (i, found) = (at & 0xffff, at >> 16)
+    let (i, again, found) = (at & 0x7fff, at & 0x8000 != 0, at >> 16)
     if at == 0 { std.sys.Stdio.eprintln("audit: begins") }
     let m = load()
     let all = m.everywhere()
@@ -102,7 +102,10 @@ fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std
     plasma.phone.home(this)
     plasma.phone.turn(this, m.view)
     if all[i].kind != garden.app.VIEW { plasma.phone.enter(this, all[i], garden.app.draw(m), false) }
-    for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
+    let problems = plasma.phone.audit(this)
+    // UIKit finishes a change of tabs in its next round, so a screen that seems empty gets another.
+    if !again && problems == ["there was nothing to check"] { plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: at | 0x8000 }); return }
+    for p in problems { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
     if i % 25 == 0 { std.sys.Stdio.eprintln("audit: at screen $i of ${all.len()}") }
     plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: found << 16 | i + 1 })
 }
@@ -127,15 +130,18 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
         match m.kind {
             garden.app.REFRESH | garden.app.TICK | garden.app.RUN | garden.app.JOIN | garden.app.DECLINE => {
                 let at = place(this)
+                let busy = load().team.page != ""
                 let done = garden.team.act(book_path(), m.kind, at)
                 // Drawing again would take away what somebody is typing.
-                if m.kind == garden.app.TICK && at == "team" && plasma.phone.typed(this) != load().team.hub { return }
+                if m.kind == garden.app.TICK && at == "team" && !busy && plasma.phone.typed(this) != load().team.hub { return }
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-                if done.changed || !done.reached { redraw(this, at) }
+                if done.changed || !done.reached || busy && done.why != "" { redraw(this, at, "", if busy { done.why } else { "" }) }
             }
-            garden.app.HUB => {
+            garden.app.PAGE => plasma.phone.browse(garden.team.act(book_path(), m.kind, "").page)
+            garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {
                 let typed = plasma.phone.typed(this)
                 let done = garden.team.act(book_path(), m.kind, typed)
+                if done.page != "" { plasma.phone.browse(done.page) }
                 if done.changed { redraw(this, "team") } else { redraw(this, "team", typed, done.why) }
             }
             AUDIT => audit(this, m.arg)

@@ -32,6 +32,24 @@ pub fn Team.choose(typed: str, now: Option<Team>) -> Team fails { Invalid } {
     Team.parse("${if url.contains("://") { url } else { "http://$url" }}/#${old.token}")?
 }
 
+/// What a key or a login says about itself. Only the hub can check it; here it decides what to show,
+/// and whether two of them are for the same team.
+@derive(Eq, Show, std.Json)
+pub struct Holder { pub team: Option<str> = .None, pub preferred_username: Option<str> = .None }
+pub fn Team.holder(t: Team) -> Holder {
+    let parts = t.token.split(".")
+    if parts.len() != 3 { return Holder {} }
+    let raw = std.enc.base64_decode_vec(parts[1].replace("=", ""), .UrlNoPad) catch { _ => return Holder {} }
+    std.json.decode_bytes<Holder>(raw.view_of()) catch { _ => Holder {} }
+}
+
+/// The address somebody typed, as the start of a URL, if it is one a key may travel to.
+pub fn hub_url(typed: str) -> str fails { Invalid } {
+    // Any key will do: this only borrows the checks.
+    Team.choose(typed, .Some(Team { url: "", token: "aaaaaaaaaaaaaaaaaaaaaaaa" }))?.url
+}
+pub fn is_link(typed: str) -> bool { typed.contains("#") || typed.contains("://join?") }
+
 /// What people call the hub: its address without the rest.
 pub fn Team.host(t: Team) -> str { let at = t.url.find("://") ?? return t.url.clone(); t.url[at + 3..].clone() }
 

@@ -8,7 +8,10 @@ pub struct News { pub joined: bool, pub sent: u64 = 0, pub received: u64 = 0, pu
 /// listening for `idle` milliseconds. Nothing is lost when the hub can't be reached: it stays queued.
 /// `patience` is how long, in milliseconds, one request may take.
 pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+    let _ = b.team()? ?? return News { joined: false }
+    let stuck = try { renew(mut b, patience)?; "" } catch { garden.records.Error { why } => why }
     let t = b.team()? ?? return News { joined: false }
+    if stuck != "" { if stuck != t.trouble { b.heard(stuck)? }; return News { joined: true, trouble: stuck } }
     let s = sync.client.Service { url: t.team.url.clone(), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience }
     let news = try {
         let r = provide { http.DnsLookup, http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
@@ -23,7 +26,8 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 pub fn model(mut b: garden.records.Book) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
     let m = garden.app.Model.new(b.catalog()?, b.all()?)
     for a in b.asked()? { m.asked.push((a.path.clone(), a.running)) }
-    if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone() } }
+    if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? "", who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
+    if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
     if b.offer()? is .Some(t) { m.team.offer = t.host() }
     m
 }
@@ -32,19 +36,33 @@ pub fn model(mut b: garden.records.Book) -> garden.app.Model needs { std.sys.Fs 
 /// matter of what to show. `what` is the path that is showing, or the link that was opened. Answers
 /// whether there is something new to draw, and whether the hub could be reached.
 @derive(Eq, Show)
-pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "" }
+pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "" }
 
 pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
         defer b.close()
+        let has_login = b.login()? is .Some(_)
         match kind {
             garden.app.LINK => { b.offered(garden.core.Team.parse(what)?)?; return Done { changed: true, reached: true } }
-            garden.app.DECLINE => { b.decline()?; return Done { changed: true, reached: true } }
+            garden.app.DECLINE => { b.decline()?; b.begin_login(.None)?; return Done { changed: true, reached: true } }
             garden.app.JOIN => if b.offer()? is .Some(t) { b.join(t)? }
-            garden.app.HUB => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
+            // `page` is for the browser. A login belongs to its hub, so another address needs a new one.
+            garden.app.SIGNIN if !garden.core.is_link(what) => return Done { changed: true, reached: true, page: sign_in(mut b, what)? }
+            garden.app.HUB if !garden.core.is_link(what) && has_login => return Done { changed: true, reached: true, page: sign_in(mut b, what)? }
+            garden.app.PAGE => return Done { changed: false, reached: true, page: if b.signing_in()? is .Some(l) { l.page.clone() } else { "" } }
+            garden.app.SIGNOUT => {
+                let _ = meet(mut b, 4000, 0)?
+                b.leave()?
+                return Done { changed: true, reached: true }
+            }
+            garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             garden.app.RUN => b.ask(what)?
             _ => {}
+        }
+        if b.signing_in()? is .Some(_) {
+            if finish(mut b, 4000)? { let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
+            if kind == garden.app.TICK { return Done { changed: false, reached: true } }
         }
         // Someone who pressed can wait a little; nobody should wait for a look at the clock.
         let news = meet(mut b, if kind == garden.app.JOIN || kind == garden.app.HUB { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?

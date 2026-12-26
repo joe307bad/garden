@@ -53,9 +53,11 @@ on run argv
     set frontmost to true
     set theBox to missing value
     set theButton to missing value
-    repeat with e in (entire contents of window 1)
-      if role of e is "AXTextField" then set theBox to contents of e
-      if role of e is "AXButton" then if title of e is "Use This Hub" then set theButton to contents of e
+    set everything to entire contents of window 1
+    repeat with i from 1 to count of everything
+      set e to item i of everything
+      if role of e is "AXTextField" then set theBox to e
+      if role of e is "AXButton" then if title of e is "Use This Hub" then set theButton to e
     end repeat
     set value of theBox to "127.0.0.1:18439"
     click theButton
