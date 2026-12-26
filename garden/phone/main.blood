@@ -19,7 +19,7 @@ fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit 
     } catch { _ => [] }
     if runs.is_empty() {
         let app = plasma.phone.app_folder()
-        for name in ["vessel", "plasma"] {
+        for name in ["marrow", "plasma", "sync", "vessel"] {
             try { runs.push(std.json.decode<garden.core.Record>(std.sys.Fs.read_text("$app/records/$name.json")?)?) } catch { _ => () }
         }
     }
@@ -37,6 +37,7 @@ fn screen(messages: Vec<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sy
     provide { std.sys.Host, plasma.phone.Kit } {
         plasma.phone.open(this, scene, "Garden", screen([]))
         if plasma.phone.asked_for() is .Some(i) { choose(this, i, false) }
+        if plasma.phone.audit(this) is .Some(found) { std.sys.Stdio.eprintln(found) }
     }
 }
 
