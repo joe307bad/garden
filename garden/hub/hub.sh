@@ -4,6 +4,10 @@
 #        hub.sh link NAME [DAYS]   a link that lets one more device join (a year unless told)
 #        hub.sh status | logs | down
 #        hub.sh backup FILE        a copy of everything the team shares
+#        hub.sh backups FOLDER     one every day, in a container; the newest 14 are kept
+#        hub.sh worker             runs the tests that the team asks for, in a container
+# The worker controls Docker, so it is as powerful as root here. It only starts what this folder's
+# catalog.toml says. SRC, DATA and FOLDER are paths as Docker sees them, if that isn't as you do.
 # Sync binds the address itself, on the host's network: after a restart the machine may not have a
 # VPN's address yet, and then Docker tries again, which it wouldn't do for a port it has to publish.
 # Postgres can be reached from this machine only, on the port after the hub's.
@@ -41,6 +45,24 @@ case ${1:-} in
   status) docker ps -a --filter "name=^$HUB-" --format '{{.Names}}: {{.Status}} {{.Ports}}'; docker exec "$HUB-db" psql -qAt -U postgres garden -c "select count(*)||' runs' from runs" -c "select count(*)||' catalogues' from catalogues" -c "select count(*)||' requests' from asks" ;;
   logs) docker logs --tail 50 "$HUB-sync" ;;
   backup) docker exec "$HUB-db" pg_dump -U postgres garden > "${2:?give a file}" ;;
+  backups)
+    docker rm -f "$HUB-backup" >/dev/null 2>&1 || true
+    docker run -d --name "$HUB-backup" --network "$HUB" --restart unless-stopped --cpus 1 -m 256m --cap-drop ALL --security-opt no-new-privileges -u "$(id -u):$(id -g)" \
+      --env-file "$dir/postgres.env" -e DB="$HUB-db" -v "${2:?give a folder}:/backups" --entrypoint sh postgres:17-alpine -c '
+        export PGPASSWORD=$POSTGRES_PASSWORD; umask 077
+        while :; do
+          f=/backups/garden-$(date -u +%Y-%m-%d).sql
+          if pg_dump -h "$DB" -U postgres garden > "$f.part" && mv "$f.part" "$f"; then echo "kept $f"; ls /backups/garden-*.sql | head -n -14 | xargs -r rm; sleep 86400 & wait; else sleep 60; fi
+        done' >/dev/null ;;
+  worker)
+    src=${SRC:-$root}; docker build -q -t "$HUB-worker" -f "$here/worker.Dockerfile" "$here" >/dev/null
+    kvm=; [ ! -e /dev/kvm ] || kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"
+    docker rm -f "$HUB-worker" >/dev/null 2>&1 || true
+    # The same path inside as outside: the tests start containers too, and name folders to Docker.
+    docker run -d --init --name "$HUB-worker" --network host --restart unless-stopped --log-opt max-size=5m $kvm \
+      -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -v /var/run/docker.sock:/var/run/docker.sock \
+      -v "$src:$src" -w "$src" -v "${DATA:-$HOME/.garden}:/garden" -e GARDEN_DB=/garden/garden.db -e GARDEN_INSTANCE="${GARDEN_INSTANCE:-$(hostname)}" \
+      -e SRC="$src" -e CPUS="${CPUS:-2}" -e PATH="$src/target:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$HUB-worker" >/dev/null ;;
   down) docker stop "$HUB-sync" "$HUB-db" ;;
-  *) sed -n 2,12p "$0"; exit 2 ;;
+  *) sed -n 2,17p "$0"; exit 2 ;;
 esac

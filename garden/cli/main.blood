@@ -133,7 +133,8 @@ fn import(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
 
 /// Runs what was asked for in an app on any of the team's devices, one at a time: its tests, never
 /// its benchmarks. Only what this folder's catalogue says is ever started, whatever the request;
-/// requests about applications of another catalogue are left for whoever works there.
+/// requests about applications of another catalogue, or that need another system, are left for
+/// whoever works there.
 fn work(argv: Vec<str>, file: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     let once = has(argv, "--once")
     if !once { std.sys.Stdio.eprintln("garden: running what the app asks for; stop with Ctrl-C") }
@@ -150,7 +151,7 @@ fn work(argv: Vec<str>, file: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.s
                 let news = garden.team.meet(mut book, 5000, if once { 0 } else { 2000 })?
                 heard = news.joined && news.trouble == ""
                 for a in book.asked()? {
-                    let ours = try { let _ = h.catalog.find(garden.core.Path.parse(a.path)?)?; true } catch { _ => false }
+                    let ours = try { let on = h.catalog.apps[h.catalog.find(garden.core.Path.parse(a.path)?)?.app].on; on == "" || on == system() } catch { _ => false }
                     if !ours { continue }
                     // Begun by a worker that has since stopped.
                     if a.running { if first { book.done(a.path)? }; continue }

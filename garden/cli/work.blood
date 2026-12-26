@@ -41,6 +41,9 @@ fn Home.remember(h: Home, argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.s
     } catch { e => std.sys.Stdio.eprintln("garden: the app won't see this catalogue: ${e.why}") }
 }
 
+/// What an application's `on` calls this machine.
+fn system() -> str needs { std.sys.Process, std.sys.Clock } { if last_line(run("uname -s").output) == "Darwin" { "mac" } else { "linux" } }
+
 /// A project is called after its folder, so it is the same one on every machine.
 fn project(source: str) -> str {
     let parts = source.split("/")
@@ -66,7 +69,7 @@ fn perform(h: Home, p: garden.core.Path, how: Options) -> Vec<garden.core.Record
 
 fn one(h: Home, at: garden.core.Spot, how: Options) -> garden.core.Record needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { garden.core.Invalid } {
     let a = h.catalog.apps[at.app]
-    let system = if last_line(run("uname -s").output) == "Darwin" { "mac" } else { "linux" }
+    let system = system()
     if a.on != "" && a.on != system { fail garden.core.Invalid { at: a.id.clone(), why: "its tests need ${a.on}, and this is $system" } }
     if a.runner != "" && !how.here { return away(h, at, how)? }
 

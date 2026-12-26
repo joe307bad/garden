@@ -44,7 +44,19 @@ On one machine that has the project's folder, keep this running:
 garden work
 ```
 
-**Run** in the app on any device then runs the tests there, and the result appears everywhere. Only commands in that folder's own catalogue are ever started; a request just names one.
+Or let the hub's machine do it, in a container that starts again with it. This needs the project's folder there, `target/garden` and the `blood-toolchain` image:
+
+```sh
+sh garden/hub/hub.sh worker
+```
+
+<Note>
+
+The worker controls Docker, which makes it as powerful as root on that machine. Anyone with a join link can have it start the tests in the catalogue.
+
+</Note>
+
+**Run** in the app on any device then runs the tests there, and the result appears everywhere. Only commands in that folder's own catalogue are ever started; a request just names one. A test that needs a Mac waits for a Mac that runs `garden work`.
 
 ## Look after the hub
 
@@ -53,4 +65,6 @@ garden work
 | `hub.sh status` | Whether it is up, and how much it holds |
 | `hub.sh logs` | The service's last words |
 | `hub.sh backup FILE` | Copies everything the team shares |
+| `hub.sh backups FOLDER` | Does so every day, and keeps the newest 14 |
+| `hub.sh worker` | Runs the tests that the team asks for |
 | `hub.sh down` | Stops it. The data stays |

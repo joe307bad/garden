@@ -1,0 +1,4 @@
+#!/bin/sh
+# `blood`, from the blood-toolchain image. Works in $SRC and the folders below it.
+case $PWD in "$SRC"*) ;; *) echo "blood works only below $SRC" >&2; exit 1 ;; esac
+exec docker run --rm --cpus "${CPUS:-2}" -u "$(id -u):$(id -g)" -e HOME=/cache -e XDG_CACHE_HOME=/cache -v "$SRC/target/worker-cache:/cache" -v "$SRC:$SRC" -w "$PWD" blood-toolchain blood "$@"
