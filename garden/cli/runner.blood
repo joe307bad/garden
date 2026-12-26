@@ -1,0 +1,68 @@
+namespace garden.cli
+
+/// How one command went.
+struct Ran { ms: f64, code: i64, output: str, error: str }
+
+const LIMIT_NS: u64 = 600_000_000_000
+
+fn words(line: str) -> Vec<str> { let out: Vec<str> = []; for w in line.split(" ") { if w != "" { out.push(w.clone()) } }; out }
+
+/// Anything a shell would treat specially runs under one; plain commands run directly, so a
+/// shell's own start time isn't added to what is measured.
+fn needs_shell(line: str) -> bool {
+    let raw: [u8] = line
+    for b in raw { for s in b"\"'$`|&;<>()*?\\~\n" { if b == s { return true } } }
+    false
+}
+
+fn run(line: str) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let cmd = if needs_shell(line) { let c = std.sys.command("/bin/sh"); c.args.push("-c"); c.args.push(line.clone()); c } else {
+        let w = words(line)
+        if w.is_empty() { return Ran { ms: 0.0, code: 0, output: "", error: "" } }
+        let c = std.sys.command(w[0])
+        c.args = w.slice(1, w.len())
+        c
+    }
+    cmd.timeout_ns = LIMIT_NS
+    let from = std.sys.Clock.now()
+    let done = std.sys.Process.run_status(cmd) catch { e => return Ran { ms: 0.0, code: -1, output: "", error: "$e" } }
+    let ms = (std.sys.Clock.now() - from).to_f64() / 1000000.0
+    let code: i64 = match done.status { .Code { code } => code.to_i64(), .Signal { number } => 128 + number.to_i64(), .Unknown => -1 }
+    Ran { ms, code, output: done.stdout, error: done.stderr }
+}
+
+fn check(s: garden.core.Scenario) -> garden.core.ScenarioResult needs { std.sys.Process, std.sys.Clock } {
+    let r = run(s.run)
+    let why = if r.code != s.expect_code { "exit code ${r.code}, expected ${s.expect_code}: ${last_line(r.error)}" } else if s.expect_output != "" && !r.output.contains(s.expect_output) { "its output lacks \"${s.expect_output}\"" } else { "" }
+    garden.core.ScenarioResult { name: s.name.clone(), passed: why == "", why, ms: r.ms }
+}
+
+fn last_line(text: str) -> str { let last: str = ""; for l in text.split("\n") { if l.trim() != "" { last = l.trim().clone() } }; last }
+
+/// Runs every contender in shuffled rounds. Warm-up rounds are run and thrown away.
+fn measure(b: garden.core.Benchmark, samples: u64, seed: u64) -> garden.core.Measured needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let all: Vec<garden.core.Samples> = []
+    for c in b.contenders { all.push(garden.core.Samples { name: c.name.clone() }) }
+    let order = garden.core.schedule(b.contenders.len(), b.warmup + samples, seed)
+    for i in 0..order.len() {
+        let who = order[i]
+        if b.contenders[who].before != "" {
+            let r = run(b.contenders[who].before)
+            if r.code != 0 { std.sys.Stdio.eprintln("${b.name}: preparing ${b.contenders[who].name} failed: ${last_line(r.error)}") }
+        }
+        if b.settle_ms > 0 { std.sys.Clock.sleep(std.time.millis(b.settle_ms.to_i64())) }
+        let r = run(b.contenders[who].run)
+        if i < b.warmup * b.contenders.len() { continue }
+        let value: Option<f64> = if r.code != 0 { .None } else {
+            match b.metric { .Wall => .Some(r.ms), .Printed => try { .Some(std.num.parse_f64(last_line(r.output))?) } catch { _ => .None } }
+        }
+        match value {
+            .Some(v) => all[who].values.push(v)
+            .None => {
+                all[who].failures += 1
+                if all[who].failures == 1 { std.sys.Stdio.eprintln("${b.name}: ${b.contenders[who].name} failed (${r.code}): ${last_line(r.error)}") }
+            }
+        }
+    }
+    garden.core.Measured { benchmark: b.name.clone(), unit: b.unit.clone(), contenders: all }
+}

@@ -1,0 +1,80 @@
+namespace garden.core
+
+/// A small, seeded generator: the same record always gives the same interval.
+@derive(Copy)
+pub struct Dice { priv state: u64 }
+pub fn Dice.new(seed: u64) -> Dice { Dice { state: seed } }
+@overflow(wrap)
+pub fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state + 0x9e3779b97f4a7c15
+    let z = d.state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z ^ (z >> 31)
+}
+pub fn Dice.below(mut d: Dice, n: u64) -> u64 requires n > 0 { d.next() % n }
+
+fn sorted(xs: Vec<f64>) -> Vec<f64> { let out = xs.clone(); out.sort_by(|a: f64, b: f64| -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }); out }
+
+/// The value below which `p` percent of sorted `xs` lie, between neighbours where needed.
+fn at_percent(xs: Vec<f64>, p: f64) -> f64 requires xs.len() > 0 {
+    let spot = p / 100.0 * (xs.len() - 1).to_f64()
+    let low = spot.to_u64()
+    let high = std.num.min(low + 1, xs.len() - 1)
+    xs[low] + (xs[high] - xs[low]) * (spot - low.to_f64())
+}
+
+pub fn percentile(xs: Vec<f64>, p: f64) -> f64 requires xs.len() > 0 { at_percent(sorted(xs), p) }
+pub fn median(xs: Vec<f64>) -> f64 requires xs.len() > 0 { percentile(xs, 50.0) }
+
+/// A 95% interval.
+@derive(Copy, Eq, Show)
+pub struct Interval { pub low: f64, pub mid: f64, pub high: f64 }
+
+const RESAMPLES: u64 = 2000
+
+fn resampled(xs: Vec<f64>, mut dice: Dice) -> f64 requires xs.len() > 0 {
+    let pick: Vec<f64> = Vec.with_capacity<f64>(xs.len())
+    for _ in 0..xs.len() { pick.push(xs[dice.below(xs.len())]) }
+    median(pick)
+}
+
+/// How sure we are of the median, by the bootstrap: draw the samples again, many times.
+pub fn median_interval(xs: Vec<f64>) -> Interval requires xs.len() > 0 {
+    let dice = Dice.new(1)
+    let all: Vec<f64> = []
+    for _ in 0..RESAMPLES { all.push(resampled(xs, mut dice)) }
+    Interval { low: percentile(all, 2.5), mid: median(xs), high: percentile(all, 97.5) }
+}
+
+/// The candidate's median as a multiple of the baseline's: below 1 is better.
+pub fn ratio_interval(candidate: Vec<f64>, baseline: Vec<f64>) -> Interval requires candidate.len() > 0 && baseline.len() > 0 {
+    let dice = Dice.new(2)
+    let all: Vec<f64> = []
+    for _ in 0..RESAMPLES {
+        let (a, b) = (resampled(candidate, mut dice), resampled(baseline, mut dice))
+        all.push(a / b)
+    }
+    Interval { low: percentile(all, 2.5), mid: median(candidate) / median(baseline), high: percentile(all, 97.5) }
+}
+
+/// The order to run in: every contender once per round, each round shuffled, so drift hits all of
+/// them alike and none always follows the same neighbour.
+pub fn schedule(contenders: u64, rounds: u64, seed: u64) -> Vec<u64> {
+    let dice = Dice.new(seed)
+    let out: Vec<u64> = []
+    for _ in 0..rounds {
+        let round: Vec<u64> = []
+        for i in 0..contenders { round.push(i) }
+        let i = contenders
+        while i > 1 {
+            i -= 1
+            let j = dice.below(i + 1)
+            let (a, b) = (round[i], round[j])
+            round[i] = b
+            round[j] = a
+        }
+        for x in round { out.push(x) }
+    }
+    out
+}

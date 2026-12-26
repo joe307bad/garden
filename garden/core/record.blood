@@ -1,0 +1,62 @@
+namespace garden.core
+
+/// Everything about one run of Garden, never edited after it is written.
+@derive(std.Json)
+pub struct Record {
+    pub id: str
+    pub product: str
+    pub candidate: str
+    pub started: str
+    pub ready: bool
+    pub place: Place
+    pub scenarios: Vec<ScenarioResult> = []
+    pub benchmarks: Vec<BenchmarkResult> = []
+    pub guardrails: Vec<GuardrailResult> = []
+}
+
+/// Where a run happened. Performance is only compared between runs whose `machine` matches.
+@derive(std.Json)
+pub struct Place { pub instance: str, pub machine: str, pub os: str, pub cores: u64 = 0, pub memory_mb: u64 = 0, pub load: str = "", pub toolchain: str = "" }
+
+@derive(std.Json)
+pub struct ScenarioResult { pub name: str, pub passed: bool, pub why: str = "", pub ms: f64 = 0.0 }
+
+@derive(std.Json)
+pub struct BenchmarkResult { pub name: str, pub unit: str, pub contenders: Vec<ContenderResult> }
+
+@derive(std.Json)
+pub struct ContenderResult { pub name: str, pub run: str, pub low: f64 = 0.0, pub median: f64 = 0.0, pub high: f64 = 0.0, pub p95: f64 = 0.0, pub failures: u64 = 0, pub samples: Vec<f64> = [] }
+
+@derive(std.Json)
+pub struct GuardrailResult { pub what: str, pub verdict: str, pub why: str }
+
+pub fn summarize(s: Samples, run: str) -> ContenderResult {
+    let out = ContenderResult { name: s.name.clone(), run: run.clone(), failures: s.failures, samples: s.values.clone() }
+    if s.values.len() > 0 {
+        let i = median_interval(s.values)
+        out.low = i.low
+        out.median = i.mid
+        out.high = i.high
+        out.p95 = percentile(s.values, 95.0)
+    }
+    out
+}
+
+fn pad(text: str, width: u64) -> str { let out: str = text.clone(); while out.len() < width { out.push(" ") }; out }
+fn left(text: str, width: u64) -> str { let out: str = ""; while out.len() + text.len() < width { out.push(" ") }; out.push(text); out }
+
+/// The record as people read it in a terminal.
+pub fn Record.text(r: Record) -> str {
+    let out: str = "${r.product} ${r.candidate} on ${r.place.instance} (${r.place.machine}, ${r.place.cores} threads, load ${r.place.load})\n"
+    for s in r.scenarios { out.push("  ${if s.passed { "pass" } else { "FAIL" }}  ${s.name}${if s.why == "" { "" } else { ": ${s.why}" }}\n") }
+    for b in r.benchmarks {
+        out.push("\n  ${pad(b.name, 24)}${left("median", 10)}${left("95% interval", 22)}${left("p95", 10)}${left("runs", 6)}${left("failed", 8)}\n")
+        for c in b.contenders {
+            out.push("    ${pad(c.name, 22)}${left(fixed(c.median, 2), 10)}${left("${fixed(c.low, 2)} to ${fixed(c.high, 2)}", 22)}${left(fixed(c.p95, 2), 10)}${left("${c.samples.len()}", 6)}${left("${c.failures}", 8)}  ${b.unit}\n")
+        }
+    }
+    if r.guardrails.len() > 0 { out.push("\n") }
+    for g in r.guardrails { out.push("  ${pad(g.verdict, 7)} ${g.what}: ${g.why}\n") }
+    out.push(if r.ready { "\nready to release\n" } else { "\nNOT ready to release\n" })
+    out
+}

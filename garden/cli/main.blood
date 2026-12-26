@@ -1,0 +1,75 @@
+namespace garden.cli
+
+const USAGE: str = """
+usage: garden run [-f garden.toml] [--only NAME] [--samples N] [--json FILE]
+Runs the product's scenarios and benchmarks, and exits 0 only if it is ready to release.
+"""
+
+fn option(argv: Vec<str>, name: str, usual: str) -> str {
+    for i in 0..argv.len() { if argv[i] == name && i + 1 < argv.len() { return argv[i + 1].clone() } }
+    usual.clone()
+}
+
+/// The first line of `text` starting with `key`, after its colon.
+fn field(text: str, key: str) -> str {
+    for l in text.split("\n") { if l.starts_with(key) { let at = l.find(":") ?? return ""; return l[at + 1..].trim().clone() } }
+    ""
+}
+
+fn place(who: str) -> garden.core.Place needs { std.sys.Process, std.sys.Clock } {
+    let mac = last_line(run("uname -s").output) == "Darwin"
+    let machine = if mac { last_line(run("sysctl -n machdep.cpu.brand_string").output) } else { field(run("cat /proc/cpuinfo").output, "model name") }
+    let cores = last_line(run(if mac { "sysctl -n hw.logicalcpu" } else { "nproc" }).output)
+    let memory: u64 = if mac { (std.num.parse_u64(last_line(run("sysctl -n hw.memsize").output)) ?? 0) / 1048576 } else {
+        let kb = words(field(run("cat /proc/meminfo").output, "MemTotal"))
+        if kb.is_empty() { 0 } else { (std.num.parse_u64(kb[0]) ?? 0) / 1024 }
+    }
+    let load = words(last_line(run(if mac { "sysctl -n vm.loadavg" } else { "cat /proc/loadavg" }).output))
+    garden.core.Place {
+        instance: who.clone(), machine, os: last_line(run("uname -sr").output), cores: std.num.parse_u64(cores) ?? 0, memory_mb: memory
+        load: if load.is_empty() { "" } else if load[0] == "{" && load.len() > 1 { load[1].clone() } else { load[0].clone() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let argv = std.os.args()
+        if argv.is_empty() || argv[0] != "run" { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let file = option(argv, "-f", "garden.toml")
+        let text = std.sys.Fs.read_text(file) catch { _ => { std.sys.Stdio.eprintln("garden: can't read $file as text"); return 2 } }
+        let product = garden.core.Product.parse(text) catch { e => { std.sys.Stdio.eprintln("garden: $file: ${e.text()}"); return 2 } }
+        let only = option(argv, "--only", "")
+        let samples = std.num.parse_u64(option(argv, "--samples", "0")) ?? 0
+        let commit = last_line(run("git rev-parse --short HEAD").output)
+        let candidate = option(argv, "--candidate", if commit == "" { "working-copy" } else { commit })
+        let started = std.sys.Clock.wall()
+        let seed = started.ns.to_u64()
+        let r = garden.core.Record { id: "", product: product.name.clone(), candidate, started: std.time.format_rfc3339(started), ready: false, place: place(std.os.env("GARDEN_INSTANCE") ?? "unnamed") }
+        let failed: u64 = 0
+        for s in product.scenarios {
+            if only != "" && only != s.name { continue }
+            let done = check(s)
+            if !done.passed { failed += 1 }
+            r.scenarios.push(done)
+        }
+        let judged: Vec<garden.core.Judged> = []
+        for b in product.benchmarks {
+            if only != "" && only != b.name { continue }
+            let m = measure(b, if samples > 0 { samples } else { b.samples }, seed)
+            let shown: Vec<garden.core.ContenderResult> = []
+            for i in 0..m.contenders.len() { shown.push(garden.core.summarize(m.contenders[i], b.contenders[i].run)) }
+            r.benchmarks.push(garden.core.BenchmarkResult { name: b.name.clone(), unit: b.unit.clone(), contenders: shown })
+            for g in product.guardrails { if g.benchmark == b.name { judged.push(garden.core.judge(g, m)) } }
+        }
+        for j in judged { r.guardrails.push(garden.core.GuardrailResult { what: j.what.clone(), verdict: j.verdict.text(), why: j.why.clone() }) }
+        // A partial run can't clear a release.
+        r.ready = only == "" && garden.core.ready(failed, judged)
+        let h = std.crypto.Sha256.new()
+        h.update(std.json.encode(r))
+        r.id = std.enc.hex_32(h.finish())
+        std.sys.Stdio.write_out(r.text()) ?? ()
+        let out = option(argv, "--json", "")
+        if out != "" { std.sys.write_text(out, std.json.encode(r)) catch { e => { std.sys.Stdio.eprintln("garden: $e"); return 2 } } }
+        if r.ready { 0 } else { 1 }
+    }
+}

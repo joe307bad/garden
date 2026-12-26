@@ -1,0 +1,8 @@
+/// `garden`: runs a product's scenarios and benchmarks, judges its guardrails and keeps a record.
+Package {
+    name: "garden.cli"
+    src: "."
+    entry: "garden.cli.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "garden.core" }]
+}

@@ -1,0 +1,8 @@
+/// `garden.core`: products, guardrails, statistics and release decisions. `caps: []`: it reads
+/// untrusted files and output, and can do nothing else.
+Package {
+    name: "garden.core"
+    src: "."
+    caps: []
+    deps: [Dep { name: "toml", source: .Blood }]
+}
