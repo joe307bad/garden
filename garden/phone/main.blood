@@ -91,6 +91,7 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 const AUDIT: u32 = 100
 fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
     let (i, found) = (at & 0xffff, at >> 16)
+    if at == 0 { std.sys.Stdio.eprintln("audit: begins") }
     let m = load()
     let all = m.everywhere()
     if i >= all.len() { std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems"); return }

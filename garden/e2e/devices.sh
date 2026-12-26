@@ -49,6 +49,8 @@ screencapture -x "$out/garden-mac-team.png"; pkill -x "$name"
 runtime=$(xcrun simctl list runtimes ios | awk '/^iOS 26/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
 launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
+# iOS asks whether to open a link in the app; this simulator is told yes beforehand.
+xcrun simctl spawn "$phone" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->${id##*.}" -string "$id"
 launch; sleep 4; phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"
 xcrun simctl openurl "$phone" "garden://join?http://127.0.0.1:18437&$(key phone)"; sleep 4; xcrun simctl io "$phone" screenshot "$out/garden-phone-join.png"
 wait_for "a link opens the iPhone app and is offered" "$phonedb" "$offer" 1 20
