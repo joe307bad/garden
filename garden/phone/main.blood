@@ -82,8 +82,9 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
             // `tests` is the list itself, not its first application.
             if path != "tests" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         }
-        if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
         if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
+        plasma.phone.act_as_asked(this)
+        if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
     }
 }
 
