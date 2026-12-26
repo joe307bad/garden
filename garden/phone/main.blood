@@ -90,13 +90,16 @@ fn audit(this: plasma.phone.Obj) needs { std.sys.Fs, std.sys.Clock, std.sys.Env,
     let m = load()
     let found: u64 = 0
     let all = m.everywhere()
+    let view = m.view
+    let seen: u64 = 0
     for x in all {
         garden.app.on(mut m, x)
-        plasma.phone.turn(this, m.view)
-        plasma.phone.home(this)
+        if m.view != view || seen == 0 { view = m.view; plasma.phone.turn(this, view); plasma.phone.home(this) }
+        seen += 1
+        if seen % 25 == 0 { std.sys.Stdio.eprintln("audit: at screen $seen of ${all.len()}") }
         if x.kind != garden.app.VIEW { plasma.phone.enter(this, x, garden.app.draw(m), false) }
         for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
-        plasma.phone.home(this)
+        if x.kind != garden.app.VIEW { plasma.phone.home(this) }
     }
     std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems")
 }

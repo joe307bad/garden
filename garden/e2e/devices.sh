@@ -3,7 +3,9 @@
 # A Mac and a simulated iPhone against a real Sync and Postgres, all on this Mac.
 # usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR   (needs garden and sync-service on PATH, and brew)
 set -eu
-mac=$1 app=$2 id=$3; mkdir -p "$4"; out=$(cd "$4" && pwd); root=$(cd "$(dirname "$0")/../.." && pwd)
+id=$3; mkdir -p "$4"; out=$(cd "$4" && pwd)
+# `open` takes a path without a / at the start for the name of an app.
+mac=$(cd "$1" && pwd) app=$(cd "$2" && pwd); root=$(cd "$(dirname "$0")/../.." && pwd)
 name=$(basename "$mac" .app) work=$(mktemp -d) phone= service= macdb="$HOME/.garden/devices-test.db"; umask 077
 pg=$(brew --prefix postgresql@17 2>/dev/null)/bin; [ -x "$pg/initdb" ] || { brew install -q postgresql@17 >/dev/null 2>&1; pg=$(brew --prefix postgresql@17)/bin; }
 stop() { pkill -x "$name" || true; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service"; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work" "$macdb"*; }

@@ -405,7 +405,7 @@ fn screen(m: Model, title: str, pressed: Option<plasma.Button>) -> plasma.Screen
     let refresh = plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH })
     let name = if title == "" { NAME } else { titled(title) }
     let s = if pressed is .Some(b) { let s = plasma.Screen.new(name, plasma.Primary.action(b.clone())); s.tools.push(refresh); s } else { plasma.Screen.new(name, plasma.Primary.action(refresh)) }
-    if !m.team_open { s.tools.push(plasma.Button.icon(.Cycle, "Team", plasma.Msg { kind: TEAM })) }
+    if !m.team_open { s.tools.push(plasma.Button.icon(.People, "Team", plasma.Msg { kind: TEAM })) }
     s.tabs = tabs()
     s.tab = m.view
     s
