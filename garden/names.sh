@@ -2,5 +2,5 @@
 # workspace's root. APP_ID can't change once the app is on TestFlight, so it is only an identifier.
 APP_NAME=$(sed -n 's/^pub const NAME: str = "\(.*\)"$/\1/p' garden/app/name.blood)
 APP_VERSION=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' garden/app/name.blood)
-APP_ID=${APP_ID:-dev.blood.garden}
+APP_ID=${APP_ID:-com.joebad.garden}
 APP_FILES="catalog.toml $(ls docs/records/*.json | tr '\n' ' ')"

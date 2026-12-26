@@ -86,7 +86,7 @@ An application whose tests need a special place names a `runner`, such as `sh ve
 | The app's own name | One line in [`app/name.blood`](app/name.blood) |
 | Folders, packages, programs and docs too | `sh tools/rename.sh sync relay`, then read the diff |
 
-`sh tools/rename.sh --check` renames all five applications in a copy and compiles the result. CI runs it, so this keeps working. The bundle identifier, `dev.blood.garden`, is the one name that is fixed once the app is on TestFlight; nobody sees it.
+`sh tools/rename.sh --check` renames all five applications in a copy and compiles the result. CI runs it, so this keeps working. The bundle identifier, `com.joebad.garden`, is the one name that is fixed once the app is on TestFlight; nobody sees it.
 
 ### Not yet
 
