@@ -8,6 +8,17 @@ Garden is **step 2** of the [workspace plan](../README.md).
 
 Why the name: a garden is many different plants tended into one healthy whole, as good software is many parts tested and tuned together.
 
+![Garden for Mac](../docs/shots/garden-mac-dark.png)
+
+## What exists
+
+- **`garden run -f garden.toml`** runs a product's scenarios, then its benchmarks, taking turns between contenders, and answers "ready to release" or not. A guardrail *holds* only if the whole 95% interval is on the right side; otherwise it is broken or *unsure*, and neither lets a release through.
+- **`garden list`, `import`, `sync`** keep runs in a local SQLite database, and share them with a team through [Sync](../sync/README.md), offline first.
+- **Garden for Mac** and **Garden for iPhone** show the runs. The Mac app reads the same database.
+- Products so far: [`plasma`](../plasma/garden.toml), [`sync`](../sync/garden.toml), [`vessel`](../vessel/garden.toml), [`marrow`](../marrow/garden.toml).
+
+Not yet: the load generator, environments, fixtures, comparing with our own last release, milestones, starting runs from the app, and notifications. A command and what it prints is all a scenario can check. The examples below show the full design, not today's file format; the linked files show that.
+
 ## Concepts
 
 | Term | Meaning |
