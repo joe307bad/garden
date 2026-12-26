@@ -18,7 +18,11 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Stdio } {
 pub fn main() {
     provide { std.sys.Host, plasma.mac.Kit } {
         let path = book_path()
-        plasma.mac.run<garden.app.Model>("Garden", load(path), |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
+        let first = load(path)
+        // `--show NAME` opens at a product.
+        let argv = std.os.args()
+        if argv.len() == 2 && argv[0] == "--show" { for i in 0..first.products.len() { if first.products[i] == argv[1] { first.showing = i } } }
+        plasma.mac.run<garden.app.Model>("Garden", first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
             if msg.kind == garden.app.REFRESH {
                 let showing = m.showing
                 m = load(path)
