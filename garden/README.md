@@ -125,6 +125,73 @@ A guardrail is only useful if it doesn't fail on noise or pass on luck. Garden's
 - **Numbers with receipts.** Every figure a README quotes links to the Garden run that produced it.
 - **Milestones.** Remaining work shown as open GitHub issues plus guardrails that don't hold yet, per milestone. GitHub stays the source of truth.
 
+## Dependencies and isolation
+
+Garden depends on as little as possible, and only on code we control or Blood ships:
+
+| Garden uses | From |
+|---|---|
+| The interface | [Plasma](../plasma/README.md) (this workspace) |
+| Content-addressed storage for run records and artifacts | `store` (this workspace, shared with Vessel and Bank) |
+| Sync between instances, later | `distribution` (this workspace, shared with Vessel and Bank) |
+| HTTP, JSON, TOML, SQLite, key-value storage, model checking | Blood's first-party packages: `http`, `std.json`, `toml`, `bsqlite`, `kv`, `verify` |
+
+No third-party Blood packages and no linked C libraries beyond what Plasma's renderer needs on Apple platforms. The tools Garden orchestrates (Lima, QEMU, Xcode, Playwright, k6) run as separate processes inside environments; Garden never links them.
+
+Runs are isolated from each other and from the machine:
+
+- **A fresh environment per run.** Each scenario or benchmark gets a new container or VM, torn down afterwards, so one run can't leave state behind for the next.
+- **Garden itself runs in a container** (except the Mac and iOS apps), with only the access it needs: the container runtime socket, the VM tool and its own data directory.
+- **Package capabilities split the risky parts.** Parsing `garden.toml`, test output and other instances' records happens in `caps: []` code. Only `garden.runner` can start processes, and only `garden.sync` and `garden.server` can use the network.
+
+## Many instances, shared results
+
+Every developer machine can run its own Garden. Instances share their results with each other, and every result says exactly where and how it was produced.
+
+### Run records
+
+Each run produces one **run record**: an immutable bundle identified by the SHA-256 digest of its contents.
+
+| Part | Contents |
+|---|---|
+| **What ran** | Product, candidate commit, the digest of the `garden.toml` used, scenario or load profile, baseline |
+| **Result** | Pass or fail per scenario, every metric with its raw samples and confidence intervals, guardrail verdicts |
+| **Where it ran** | Instance ID and name ("joe-mbp"), who started it, machine fingerprint: CPU model and core count, memory, OS and kernel version, power source, thermal state |
+| **Environment** | Kind (container, Lima VM, QEMU, simulator), its image digest, its CPU and memory limits, the measured noise floor |
+| **Tools** | Versions of Blood, Garden, Xcode, Lima, QEMU and anything else involved |
+| **Artifacts** | Logs, screenshots, traces, replay tokens, stored as separate blobs and referenced by digest |
+
+Records are never edited. A re-run is a new record pointing at the same candidate, so history can't be rewritten by accident.
+
+### Sharing
+
+Because records are immutable and named by their digest, sharing them never conflicts: two instances simply exchange the records the other is missing, like git exchanging objects.
+
+```
+   joe-mbp ◀──────▶ joe-mini ◀──────▶ bench-01 (dedicated benchmark machine)
+      ▲                                   ▲
+      └───────────── ci-runner ───────────┘
+
+   every instance: local store + full or partial copy of everyone's records
+```
+
+- **Any instance can sync with any other.** There's no special server: an always-on machine can act as a hub simply by running Garden and being in everyone's peer list.
+- **Each instance keeps a local copy**, so the app works offline and queries are fast. The searchable history in `bsqlite` is built from the records and can be rebuilt at any time.
+- **Partial copies are fine.** A laptop can keep every record's summary but fetch large artifacts, such as raw samples and screenshots, only when someone opens them.
+- **Later, Bank becomes a hub too.** Run records can be stored in Bank as OCI artifacts attached to the image they tested, so a container image and the evidence that it's good live side by side.
+
+### Comparing results across machines
+
+- **Pass or fail counts from anywhere.** An end-to-end scenario that fails on any instance fails.
+- **Performance only compares like with like.** Garden groups metrics by machine fingerprint and environment. A guardrail names which machines count for release gates, such as "only `bench-01`", so a laptop on battery can't fail or pass a release.
+- **Every chart shows where its numbers came from**, and mixing machines in one comparison is refused unless you ask for it explicitly.
+
+### Trust and privacy
+
+- **Peers connect over a private network** (the local network, or a VPN such as Tailscale), not the open internet, because Blood's TLS is unaudited.
+- **Records will be signed by the instance that produced them**, so a record can't be passed off as coming from another machine. Blood's cryptography is also unaudited, so until it is, signatures catch mistakes, not attackers.
+- **Instance names are chosen, not detected**, and hostnames, user names and paths are left out of records unless an instance opts in.
+
 ## Architecture
 
 ```
@@ -134,24 +201,27 @@ A guardrail is only useful if it doesn't fail on noise or pass on luck. Garden's
           │                                 │
           └──────────┬──────────────────────┘
                      ▼ API defined once with @derive(http.Api)
-            container image `garden`
-   garden.server · garden.runner · garden.load (load generator)
-                     │
-    ┌────────────────┼──────────────────┬───────────────────┐
-    ▼                ▼                  ▼                   ▼
- containers     Lima VMs (Linux)    QEMU               Xcode + simulators
-                                                       (on the Mac host)
+   ┌───────────────────────────────────────────────────────────┐
+   │ Garden instance (container image `garden`)                │
+   │ garden.server · garden.runner · garden.load · garden.sync │
+   │ local store: run records + artifacts (`store`)            │
+   └───────────────────────────────────────────────────────────┘
+          │                                 ▲
+          ▼ runs in                         │ syncs records with
+ containers · Lima VMs · QEMU ·        other Garden instances
+ Xcode + simulators (Mac host)
 ```
 
 | Package | `caps` | Job |
 |---|---|---|
-| `garden.core` | `[]` | Products, scenarios, load profiles, guardrails, the statistics and release-gate decisions. Pure, so all the logic is testable |
+| `garden.core` | `[]` | Products, scenarios, load profiles, guardrails, run records, the statistics and release-gate decisions. Pure, so all the logic is testable |
 | `garden.runner` | `.Process`, `.Fs`, `.Clock` | Prepares environments and runs scenarios and benchmarks. Its scheduler is model-checked with `pkg/verify`: no run is counted twice, cancelled runs clean up, and a release gate never passes on partial results |
 | `garden.load` | `.Net`, `.Clock` | The open-loop load generator, on io_uring where the kernel allows it |
-| `garden.server` | `.Net`, `.Db` | The API and the run history (in `bsqlite`) |
+| `garden.sync` | `.Net` | Exchanges missing run records and artifacts with peers. Model-checked: syncing in any order, with any peer going offline mid-transfer, ends with every peer holding the same records |
+| `garden.server` | `.Net`, `.Db` | The API the apps use, and the searchable history (in `bsqlite`) |
 | `garden.app` | via Plasma | The macOS and iOS apps, written only in Blood |
 
-**Credentials stay out of Blood's TLS.** Blood's TLS is unaudited, so Garden talks to GitHub through the `gh` command-line tool, and the iOS app reaches the server over the local network or a private VPN such as Tailscale, not the open internet.
+Garden talks to GitHub (for milestones) only through the `gh` command-line tool, so no credentials pass through Blood's TLS.
 
 ## Bootstrapping
 
@@ -159,10 +229,12 @@ Garden needs Plasma for its interface, and Plasma needs testing. So Garden start
 
 ## Milestones
 
-1. `garden` command-line tool: runs `blood check`, `blood lint` and `blood test` in `blood-toolchain` and records history.
+1. `garden` command-line tool: runs `blood check`, `blood lint` and `blood test` in `blood-toolchain` and records each run.
 2. `garden.toml` and the runner: scenarios and guardrails for Plasma and Garden itself.
 3. The benchmark engine: interleaved runs, noise floors, confidence intervals, baselines.
 4. `garden.load`, the open-loop load generator.
-5. Garden for macOS, then Garden for iOS.
-6. A sample online store with an API, verified end to end with guardrails, to prove Garden works beyond this workspace.
-7. Lima, QEMU and conformance environments as Vessel, Marrow and Bank start.
+5. Run records in the shared `store` package, with full provenance.
+6. `garden.sync`: two instances on different machines share records; a dedicated benchmark machine joins.
+7. Garden for macOS, then Garden for iOS.
+8. A sample online store with an API, verified end to end with guardrails, to prove Garden works beyond this workspace.
+9. Lima, QEMU and conformance environments as Vessel, Marrow and Bank start.
