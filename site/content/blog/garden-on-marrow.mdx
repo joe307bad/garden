@@ -228,8 +228,14 @@ Devices, links and logins work the same way. `docker stop` shuts the machine dow
 
 Two things to know first:
 
-- **Speed.** With `/dev/kvm` on the server, it runs on the real processor. Without it the machine is emulated. It works, but Keycloak took almost six minutes to start the first time on our server, which has no `/dev/kvm`.
+- **Speed.** This needs `/dev/kvm` on the server, which the table below was measured with. Without it the machine is emulated. It works, but Keycloak took almost six minutes to start the first time on our server, which has no `/dev/kvm`.
 - **Data doesn't move by itself.** A hub that ran in a container keeps its data in another volume. `marrow up` refuses to switch it, so that you don't end up with an empty hub. Give the virtual machine another `name`.
+
+| On the same GitHub Linux machine | Container | Virtual machine |
+|---|---|---|
+| Hub answers after a restart | 0.7 s | 3.3 s |
+| People can sign in | 29 s | 39 s |
+| Memory, everything included | 539 MB | 914 MB |
 
 ## Current limits
 
