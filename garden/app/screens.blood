@@ -1,0 +1,143 @@
+namespace garden.app
+
+/// What the app knows: the runs on this machine, newest first, and which product is showing.
+pub struct Model { pub runs: Vec<garden.core.Record>, pub products: Vec<str>, pub showing: u64 = 0, pub team: str = "" }
+
+pub const SHOW: u32 = 1
+pub const REFRESH: u32 = 2
+
+pub fn Model.new(move runs: Vec<garden.core.Record>) -> Model {
+    let products: Vec<str> = []
+    for r in runs {
+        let known = false
+        for p in products { if p == r.product { known = true } }
+        if !known { products.push(r.product.clone()) }
+    }
+    products.sort()
+    Model { runs, products }
+}
+
+/// Runs of the product on screen, newest first, by index.
+fn shown(m: Model) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if m.products.is_empty() { return out }
+    for i in 0..m.runs.len() { if m.runs[i].product == m.products[m.showing] { out.push(i) } }
+    out
+}
+
+fn icon(product: str) -> plasma.Symbol { match product { "vessel" => .Container, "sync" => .Sync, "marrow" => .Server, "plasma" => .Drop, "garden" => .Leaf, _ => .Cube } }
+
+fn titled(name: str) -> str { if name.starts_with("oci ") { "OCI ${name[4..]}" } else if name == "" { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
+
+fn plural(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+fn reading(value: f64, unit: str) -> str { "${garden.core.fixed(value, if value < 100.0 { 1 } else { 0 })} $unit" }
+
+fn verdict(r: garden.core.Record) -> plasma.View {
+    let (holding, passing): (u64, u64) = (0, 0)
+    for g in r.guardrails { if g.verdict == "holds" { holding += 1 } }
+    for s in r.scenarios { if s.passed { passing += 1 } }
+    let (mark, tone, head) = if r.ready { (plasma.Symbol.SealFill, plasma.Color.Good, "Ready to release") } else { (plasma.Symbol.Warning, plasma.Color.Caution, "Not ready to release") }
+    .Row { space: .Regular, items: [
+        .Image { symbol: mark, color: tone, spoken: .Decorative }
+        .Column { space: .Tight, items: [
+            plasma.text(head, .Title2)
+            plasma.note("$holding of ${plural(r.guardrails.len(), "guardrail")} hold, $passing of ${plural(r.scenarios.len(), "scenario")} pass")
+        ] }
+    ] }
+}
+
+fn bench(b: garden.core.BenchmarkResult) -> plasma.View {
+    let most = 0.0
+    for c in b.contenders { if c.median > most { most = c.median } }
+    let items: Vec<plasma.View> = []
+    for i in 0..b.contenders.len() {
+        let c = b.contenders[i]
+        if c.samples.is_empty() { items.push(plasma.note("${c.name}: every run failed")); continue }
+        items.push(.Meter { label: c.name.clone(), value: c.median, most, color: if i == 0 { .Accent } else { .Secondary }, reads: reading(c.median, b.unit) })
+    }
+    .Group { title: titled(b.name), items }
+}
+
+/// Unlike machines can't be compared, so history only shows runs from the same one.
+fn history(m: Model, runs: Vec<u64>) -> plasma.View {
+    let latest = m.runs[runs[0]]
+    let items: Vec<plasma.View> = []
+    for i in runs {
+        let r = m.runs[i]
+        if items.len() >= 8 { break }
+        let (mark, tone, said) = if r.ready { (plasma.Symbol.Check, plasma.Color.Good, "Ready") } else { (plasma.Symbol.Warning, plasma.Color.Caution, "Not ready") }
+        let other = if r.place.machine == latest.place.machine { "" } else { ", a different machine" }
+        items.push(.Row { space: .Snug, items: [
+            .Image { symbol: mark, color: tone, spoken: .Says { text: said } }
+            plasma.text(r.candidate, .Body)
+            plasma.note("${r.started[..std.num.min(16, r.started.len())].clone().replace("T", " ")} on ${r.place.instance}$other")
+        ] })
+    }
+    .Group { title: "History", items }
+}
+
+pub fn draw(m: Model) -> plasma.Screen {
+    let refresh = plasma.Primary.action(plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH }))
+    let runs = shown(m)
+    if runs.is_empty() {
+        let s = plasma.Screen.new("Garden", refresh)
+        s.body.push(plasma.text("No runs yet", .Title2))
+        s.body.push(plasma.note("Run `garden run` in a project with a garden.toml, then refresh."))
+        return s
+    }
+    let r = m.runs[runs[0]]
+    let s = plasma.Screen.new(titled(r.product), refresh)
+    s.subtitle = "${r.candidate} on ${r.place.instance}"
+    s.selected = m.showing
+    for i in 0..m.products.len() { s.places.push(plasma.Place { title: titled(m.products[i]), symbol: icon(m.products[i]), message: plasma.Msg { kind: SHOW, arg: i } }) }
+    s.body.push(verdict(r))
+    for b in r.benchmarks { s.body.push(bench(b)) }
+    if r.guardrails.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for g in r.guardrails {
+            let (mark, tone) = match g.verdict { "holds" => (plasma.Symbol.Check, plasma.Color.Good), "unsure" => (plasma.Symbol.Warning, plasma.Color.Caution), _ => (plasma.Symbol.Failed, plasma.Color.Bad) }
+            items.push(.Row { space: .Snug, items: [.Image { symbol: mark, color: tone, spoken: .Says { text: g.verdict.clone() } }, plasma.text(titled(g.what), .Body), plasma.note(g.why)] })
+        }
+        s.body.push(.Group { title: "Guardrails", items })
+    }
+    if r.scenarios.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for c in r.scenarios {
+            let (mark, tone, said) = if c.passed { (plasma.Symbol.Check, plasma.Color.Good, "Passed") } else { (plasma.Symbol.Failed, plasma.Color.Bad, "Failed") }
+            items.push(.Row { space: .Snug, items: [.Image { symbol: mark, color: tone, spoken: .Says { text: said } }, plasma.text(titled(c.name), .Body)] })
+        }
+        s.body.push(.Group { title: "Scenarios", items })
+    }
+    s.body.push(history(m, runs))
+    s.body.push(plasma.note("Measured on ${r.place.machine}, ${r.place.cores} threads, ${r.place.os}"))
+    s
+}
+
+/// What a message changes. Refreshing needs the disk, so the app does that itself.
+pub fn on(mut m: Model, msg: plasma.Msg) { if msg.kind == SHOW && msg.arg < m.products.len() { m.showing = msg.arg } }
+
+fn sample(product: str, ready: bool) -> garden.core.Record {
+    garden.core.Record {
+        id: "1", product: product.clone(), candidate: "abc123", started: "2026-12-26T00:00:00Z", ready
+        place: garden.core.Place { instance: "a", machine: "m", os: "Linux", cores: 8 }
+        scenarios: [garden.core.ScenarioResult { name: "it runs", passed: ready }]
+        benchmarks: [garden.core.BenchmarkResult { name: "start", unit: "ms", contenders: [garden.core.ContenderResult { name: "us", run: "x", median: 1.0, samples: [1.0] }, garden.core.ContenderResult { name: "them", run: "y", median: 2.0, samples: [2.0] }] }]
+        guardrails: [garden.core.GuardrailResult { what: "start beats them", verdict: "holds", why: "0.5x" }]
+    }
+}
+
+test "every screen Garden can show passes Plasma's audit" {
+    let all = [Model.new([]), Model.new([sample("vessel", true), sample("sync", false), sample("vessel", false)])]
+    for m in mut all {
+        for i in 0..std.num.max(1, m.products.len()) { on(mut m, plasma.Msg { kind: SHOW, arg: i }); assert plasma.audit(draw(m)) == [] }
+    }
+}
+
+test "choosing a product shows its newest run, and a bad choice changes nothing" {
+    let m = Model.new([sample("vessel", true), sample("sync", false)])
+    assert draw(m).title == "Sync"
+    on(mut m, plasma.Msg { kind: SHOW, arg: 1 })
+    on(mut m, plasma.Msg { kind: SHOW, arg: 99 })
+    assert draw(m).title == "Vessel"
+}

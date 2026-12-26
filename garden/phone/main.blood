@@ -1,0 +1,67 @@
+namespace garden.phone
+
+@target(os: "macos")
+priv extern service Hooks {
+    @c_symbol("garden_opened") fn opened_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj, plasma.phone.Obj)>
+    @c_symbol("garden_pressed") fn pressed_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj)>
+    @c_symbol("garden_chosen") fn chosen_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj)>
+}
+
+/// This phone's runs, or, before it has any, the measurements that came with the app.
+fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
+    let home = std.os.env("HOME") ?? "."
+    let folder = "$home/Library/Application Support"
+    std.sys.Fs.create_dir(folder) ?? ()
+    let runs: Vec<garden.core.Record> = try {
+        let book = garden.records.Book.open("$folder/garden.db")?
+        defer book.close()
+        book.all()?
+    } catch { _ => [] }
+    if runs.is_empty() {
+        let app = plasma.phone.app_folder()
+        for name in ["marrow", "plasma", "sync", "vessel"] {
+            try { runs.push(std.json.decode<garden.core.Record>(std.sys.Fs.read_text("$app/records/$name.json")?)?) } catch { _ => () }
+        }
+    }
+    garden.app.Model.new(runs)
+}
+
+/// The app's state is its runs and every message since it opened.
+fn screen(messages: Vec<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
+    let m = load()
+    for x in messages { garden.app.on(mut m, x) }
+    garden.app.draw(m)
+}
+
+@c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, _options: plasma.phone.Obj) {
+    provide { std.sys.Host, plasma.phone.Kit } {
+        plasma.phone.open(this, scene, "Garden", screen([]))
+        if plasma.phone.asked_for() is .Some(i) { choose(this, i, false) }
+        if plasma.phone.audit(this) is .Some(found) { std.sys.Stdio.eprintln(found) }
+    }
+}
+
+fn choose(this: plasma.phone.Obj, i: u64, animated: bool) needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
+    plasma.phone.remember(this, plasma.Msg { kind: garden.app.SHOW, arg: i })
+    plasma.phone.enter(this, screen(plasma.phone.history(this)), animated)
+}
+
+@c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
+    provide { std.sys.Host, plasma.phone.Kit } { choose(this, plasma.phone.chosen_row(table, path), true) }
+}
+
+@c_fn("garden_pressed") pub fn pressed(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, control: plasma.phone.Obj) {
+    provide { std.sys.Host, plasma.phone.Kit } {
+        let m = plasma.phone.message_of(this, control) ?? return
+        // Runs are read afresh for every screen, so refreshing needs no memory of it.
+        if m.kind != garden.app.REFRESH { plasma.phone.remember(this, m) }
+        plasma.phone.update(this, screen(plasma.phone.history(this)))
+    }
+}
+
+/// Where the app begins: the linker is told so with `-e`.
+@export("garden_main") pub fn begin(_count: i32, _words: u64) -> i32 {
+    provide { plasma.phone.Kit, Hooks } {
+        plasma.phone.start(plasma.phone.Callbacks { opened: Hooks.opened_cb(), pressed: Hooks.pressed_cb(), chosen: Hooks.chosen_cb() })
+    }
+}

@@ -1,0 +1,106 @@
+/// `garden.toml`: what a product is, how to exercise it, and the limits it must hold.
+namespace garden.core
+
+@derive(Eq, Show)
+pub struct BadProduct { pub at: str, pub why: str }
+pub fn BadProduct.text(e: BadProduct) -> str { "${e.at}: ${e.why}" }
+
+/// What a benchmark's number is: how long the command took, or a number it printed.
+@derive(Copy, Eq, Show)
+pub enum Metric { Wall, Printed }
+
+/// One contender in a benchmark: the product itself, or a baseline.
+@derive(Eq, Show)
+pub struct Contender { pub name: str, pub run: str, pub before: str = "" }
+
+@derive(Eq, Show)
+pub struct Scenario { pub name: str, pub run: str, pub expect_output: str = "", pub expect_code: i64 = 0 }
+
+/// Contender 0 is the candidate. Smaller numbers are better.
+@derive(Eq, Show)
+pub struct Benchmark {
+    pub name: str
+    pub metric: Metric
+    pub unit: str
+    pub samples: u64
+    pub warmup: u64
+    pub settle_ms: u64
+    pub contenders: Vec<Contender>
+}
+
+/// `under`: a limit on the metric itself. `of`: a limit relative to a baseline, `within` percent.
+@derive(Eq, Show)
+pub struct Guardrail { pub benchmark: str, pub under: Option<f64> = .None, pub of: str = "", pub within: f64 = 0.0 }
+
+@derive(Eq, Show)
+pub struct Product { pub name: str, pub scenarios: Vec<Scenario> = [], pub benchmarks: Vec<Benchmark> = [], pub guardrails: Vec<Guardrail> = [] }
+
+fn need(v: toml.Value, key: str, at: str) -> str fails { BadProduct } {
+    match v.get_str(key) { .Some(s) => s, .None => fail BadProduct { at: at.clone(), why: "needs a string `$key`" } }
+}
+/// A misspelt key would silently drop a limit, so unknown ones are refused.
+fn only(v: toml.Value, keys: [str], at: str) fails { BadProduct } {
+    let toml.Value.Table { entries } = v else { fail BadProduct { at: at.clone(), why: "must be a table" } }
+    for e in entries {
+        let known = false
+        for k in keys { if k == e.key { known = true } }
+        if !known { fail BadProduct { at: at.clone(), why: "unknown key `${e.key}`" } }
+    }
+}
+fn count(v: toml.Value, key: str, usual: i64, at: str) -> u64 fails { BadProduct } {
+    let n = v.get_int(key) ?? usual
+    if n < 0 || n > 1000000 { fail BadProduct { at: at.clone(), why: "`$key` is out of range" } }
+    n.to_u64()
+}
+fn number(v: toml.Value, key: str) -> Option<f64> {
+    if v.get_float(key) is .Some(f) { return .Some(f) }
+    if v.get_int(key) is .Some(i) { return .Some(i.to_f64()) }
+    .None
+}
+
+pub fn Product.parse(text: str) -> Product fails { BadProduct } {
+    let doc = toml.parse(text) catch { e => fail BadProduct { at: "line ${e.line}", why: e.msg.clone() } }
+    only(doc, ["product", "scenario", "benchmark", "guardrail"], "garden.toml")?
+    let head = doc.get_table("product") ?? fail BadProduct { at: "garden.toml", why: "needs a [product] table" }
+    only(head, ["name"], "product")?
+    let p = Product { name: need(head, "name", "product")? }
+    for s in doc.get_array("scenario") ?? [] {
+        let name = need(s, "name", "scenario")?
+        only(s, ["name", "run", "expect_output", "expect_code"], "scenario $name")?
+        p.scenarios.push(Scenario { run: need(s, "run", "scenario $name")?, name, expect_output: s.get_str("expect_output") ?? "", expect_code: s.get_int("expect_code") ?? 0 })
+    }
+    for b in doc.get_array("benchmark") ?? [] {
+        let name = need(b, "name", "benchmark")?
+        let at = "benchmark $name"
+        only(b, ["name", "run", "before", "metric", "unit", "samples", "warmup", "settle_ms", "baseline"], at)?
+        let metric = match b.get_str("metric") ?? "wall" { "wall" => Metric.Wall, "printed" => Metric.Printed, _ => fail BadProduct { at, why: "`metric` is wall or printed" } }
+        let all: Vec<Contender> = [Contender { name: p.name.clone(), run: need(b, "run", at)?, before: b.get_str("before") ?? "" }]
+        for c in b.get_array("baseline") ?? [] {
+            only(c, ["name", "run", "before"], at)?
+            let who = need(c, "name", at)?
+            for x in all { if x.name == who { fail BadProduct { at, why: "two contenders are called $who" } } }
+            all.push(Contender { run: need(c, "run", at)?, name: who, before: c.get_str("before") ?? "" })
+        }
+        let samples = count(b, "samples", 30, at)?
+        if samples < 5 { fail BadProduct { at, why: "needs at least 5 samples" } }
+        p.benchmarks.push(Benchmark {
+            name, metric, samples, unit: b.get_str("unit") ?? "ms", contenders: all
+            warmup: count(b, "warmup", 3, at)?, settle_ms: count(b, "settle_ms", 0, at)?
+        })
+    }
+    for g in doc.get_array("guardrail") ?? [] {
+        let name = need(g, "benchmark", "guardrail")?
+        let at = "guardrail on $name"
+        only(g, ["benchmark", "under", "of", "within"], at)?
+        let rail = Guardrail { benchmark: name, under: number(g, "under"), of: g.get_str("of") ?? "", within: number(g, "within") ?? 0.0 }
+        if (rail.under is .None) == (rail.of == "") { fail BadProduct { at, why: "needs exactly one of `under` and `of`" } }
+        let found = false
+        for b in p.benchmarks { if b.name == rail.benchmark {
+            if rail.of == "" { found = true }
+            for c in b.contenders { if c.name == rail.of { found = true } }
+        } }
+        if !found { fail BadProduct { at, why: "names a benchmark or baseline that isn't there" } }
+        p.guardrails.push(rail)
+    }
+    p
+}

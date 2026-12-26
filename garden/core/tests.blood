@@ -1,0 +1,70 @@
+namespace garden.core
+
+const FILE: str = """
+[product]
+name = "v"
+[[scenario]]
+name = "hi"
+run = "echo hi"
+expect_output = "hi"
+[[benchmark]]
+name = "start"
+run = "v run"
+[[benchmark.baseline]]
+name = "crun"
+run = "crun run"
+[[guardrail]]
+benchmark = "start"
+of = "crun"
+[[guardrail]]
+benchmark = "start"
+under = 50
+"""
+
+test "a product file reads back" {
+    let p = Product.parse(FILE)?
+    assert p.name == "v" && p.scenarios.len() == 1 && p.benchmarks[0].contenders.len() == 2
+    assert p.guardrails[0].of == "crun" && p.guardrails[1].under == .Some(50.0)
+}
+
+test "a misspelt or dangling guardrail is refused, never dropped" {
+    for bad in ["[[guardrail]]\nbenchmark = \"start\"\nof = \"runc\"", "[[guardrail]]\nbenchmark = \"strat\"\nunder = 1", "[[guardrail]]\nbenchmark = \"start\"", "[[guardrail]]\nbenchmark = \"start\"\nunder = 1\nwithn = 2"] {
+        assert (try Product.parse("$FILE$bad\n")).is_err()
+    }
+}
+
+fn around(mid: f64, spread: f64, n: u64, seed: u64) -> Vec<f64> {
+    let d = Dice.new(seed)
+    let out: Vec<f64> = []
+    for _ in 0..n { out.push(mid + spread * (d.below(2001).to_f64() / 1000.0 - 1.0)) }
+    out
+}
+fn duel(move ours: Vec<f64>, move theirs: Vec<f64>) -> Verdict {
+    judge(Guardrail { benchmark: "b", of: "them" }, Measured { benchmark: "b", unit: "ms", contenders: [Samples { name: "us", values: ours }, Samples { name: "them", values: theirs }] }).verdict
+}
+
+test "a clear win holds, a clear loss fails, and two equals are unsure" {
+    assert duel(around(5.0, 1.0, 40, 1), around(10.0, 1.0, 40, 2)) == .Holds
+    assert duel(around(10.0, 1.0, 40, 1), around(5.0, 1.0, 40, 2)) == .Fails
+    assert duel(around(5.0, 1.0, 40, 1), around(5.0, 1.0, 40, 1)) == .Unsure
+}
+
+test "a crash is never a good time" {
+    let us = Samples { name: "us", values: [1.0], failures: 1 }
+    let them = Samples { name: "them", values: [9.0] }
+    assert judge(Guardrail { benchmark: "b", of: "them" }, Measured { benchmark: "b", unit: "ms", contenders: [us, them] }).verdict == .Fails
+    let fine = Samples { name: "us", values: [1.0] }
+    let broken = Samples { name: "them", failures: 3 }
+    assert judge(Guardrail { benchmark: "b", of: "them" }, Measured { benchmark: "b", unit: "ms", contenders: [fine, broken] }).verdict == .Unsure
+}
+
+test "medians and percentiles" {
+    assert median([3.0, 1.0, 2.0]) == 2.0 && median([1.0, 2.0, 3.0, 4.0]) == 2.5
+    assert percentile([5.0], 99.0) == 5.0 && percentile([0.0, 10.0], 90.0) == 9.0
+}
+
+test "every round of the schedule runs everyone once" (seed: u64) {
+    let s = schedule(4, 25, seed)
+    assert s.len() == 100
+    for r in 0..25u64 { let seen: u64 = 0; for i in 0..4u64 { seen |= 1 << s[r * 4 + i] }; assert seen == 15 }
+}

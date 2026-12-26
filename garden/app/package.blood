@@ -1,0 +1,7 @@
+/// `garden.app`: Garden's screens. Pure, and the same on Mac and iPhone.
+Package {
+    name: "garden.app"
+    src: "."
+    caps: []
+    deps: [Dep { name: "garden.core" }, Dep { name: "plasma" }]
+}

@@ -1,0 +1,14 @@
+/// Garden for macOS.
+Package {
+    name: "garden.mac"
+    src: "."
+    entry: "garden.mac.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "garden.app" }
+        Dep { name: "garden.core" }
+        Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "plasma" }
+        Dep { name: "plasma.mac", allow_ffi: true }
+    ]
+}
