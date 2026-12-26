@@ -13,10 +13,16 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
     let t = b.team()? ?? return News { joined: false }
     if stuck != "" { if stuck != t.trouble { b.heard(stuck)? }; return News { joined: true, trouble: stuck } }
     let s = sync.client.Service { url: t.team.url.clone(), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience }
-    let news = try {
+    let from = std.sys.Clock.now()
+    let news = loop { let n = try {
         let r = provide { http.DnsLookup, http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
         News { joined: true, sent: r.sent, received: r.shown }
     } catch { sync.local.Error { why } => News { joined: true, trouble: why } }
+        // Another Garden on this machine is writing: that is over soon, and nothing is lost by asking again.
+        if n.trouble != "Error.Busy" || std.sys.Clock.now() - from > 5_000_000_000 { break n }
+        std.sys.Clock.sleep(std.time.millis(50))
+        continue
+    }
     // Only when it says something new, so listening quietly writes nothing.
     if news.trouble != t.trouble || news.trouble == "" && (idle == 0 || news.sent + news.received > 0) { b.heard(news.trouble)? }
     news
