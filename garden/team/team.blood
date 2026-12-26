@@ -61,7 +61,8 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
             _ => {}
         }
         if b.signing_in()? is .Some(_) {
-            if finish(mut b, 4000)? { let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
+            // An answer that is given up on is lost: the login can be fetched only once.
+            if finish(mut b, 8000)? { let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
             if kind == garden.app.TICK { return Done { changed: false, reached: true } }
         }
         // Someone who pressed can wait a little; nobody should wait for a look at the clock.
