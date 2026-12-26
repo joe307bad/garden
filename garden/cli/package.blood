@@ -4,5 +4,5 @@ Package {
     src: "."
     entry: "garden.cli.main"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
-    deps: [Dep { name: "garden.core" }]
+    deps: [Dep { name: "garden.core" }, Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }]
 }

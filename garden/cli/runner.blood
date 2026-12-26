@@ -48,7 +48,7 @@ fn measure(b: garden.core.Benchmark, samples: u64, seed: u64) -> garden.core.Mea
         let who = order[i]
         if b.contenders[who].before != "" {
             let r = run(b.contenders[who].before)
-            if r.code != 0 { std.sys.Stdio.eprintln("${b.name}: preparing ${b.contenders[who].name} failed: ${last_line(r.error)}") }
+            if r.code > 1 { std.sys.Stdio.eprintln("${b.name}: preparing ${b.contenders[who].name} failed: ${last_line(r.error)}") }
         }
         if b.settle_ms > 0 { std.sys.Clock.sleep(std.time.millis(b.settle_ms.to_i64())) }
         let r = run(b.contenders[who].run)

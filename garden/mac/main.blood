@@ -1,0 +1,29 @@
+namespace garden.mac
+
+/// The same file `garden run` writes to.
+fn book_path() -> str needs { std.sys.Env } {
+    let given = std.os.env("GARDEN_DB") ?? ""
+    if given != "" { given } else { "${std.os.env("HOME") ?? "."}/.garden/garden.db" }
+}
+
+fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Stdio } {
+    let runs = try {
+        let book = garden.records.Book.open(path)?
+        defer book.close()
+        book.all()?
+    } catch { e => { std.sys.Stdio.eprintln("garden: can't read $path: ${e.why}"); [] } }
+    garden.app.Model.new(runs)
+}
+
+pub fn main() {
+    provide { std.sys.Host, plasma.mac.Kit } {
+        let path = book_path()
+        plasma.mac.run<garden.app.Model>("Garden", load(path), |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
+            if msg.kind == garden.app.REFRESH {
+                let showing = m.showing
+                m = load(path)
+                m.showing = if showing < m.products.len() { showing } else { 0 }
+            } else { garden.app.on(mut m, msg) }
+        })
+    }
+}

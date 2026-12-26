@@ -1,0 +1,7 @@
+/// `garden.records`: this machine's runs, in one SQLite file. Rows are added and never changed.
+Package {
+    name: "garden.records"
+    src: "."
+    caps: [.Clock, .Fs, .Stdio]
+    deps: [Dep { name: "garden.core" }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+}
