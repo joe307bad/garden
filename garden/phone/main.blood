@@ -81,27 +81,26 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
             if path != "tests" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         }
         if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
-        if plasma.phone.auditing() { audit(this) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
+        if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
     }
 }
 
-/// Opens every screen there is, one after another, and says what is wrong with each.
-fn audit(this: plasma.phone.Obj) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+/// Checks one screen and says what is wrong with it, then asks to be told to check the next. One
+/// at a time, because iOS ends an app that takes long to start. `at` holds which screen is next,
+/// and above that how many problems there were.
+const AUDIT: u32 = 100
+fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+    let (i, found) = (at & 0xffff, at >> 16)
     let m = load()
-    let found: u64 = 0
     let all = m.everywhere()
-    let view = m.view
-    let seen: u64 = 0
-    for x in all {
-        garden.app.on(mut m, x)
-        if m.view != view || seen == 0 { view = m.view; plasma.phone.turn(this, view); plasma.phone.home(this) }
-        seen += 1
-        if seen % 25 == 0 { std.sys.Stdio.eprintln("audit: at screen $seen of ${all.len()}") }
-        if x.kind != garden.app.VIEW { plasma.phone.enter(this, x, garden.app.draw(m), false) }
-        for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
-        if x.kind != garden.app.VIEW { plasma.phone.home(this) }
-    }
-    std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems")
+    if i >= all.len() { std.sys.Stdio.eprintln("audit: finished, ${all.len()} screens, $found problems"); return }
+    garden.app.on(mut m, all[i])
+    plasma.phone.home(this)
+    plasma.phone.turn(this, m.view)
+    if all[i].kind != garden.app.VIEW { plasma.phone.enter(this, all[i], garden.app.draw(m), false) }
+    for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
+    if i % 25 == 0 { std.sys.Stdio.eprintln("audit: at screen $i of ${all.len()}") }
+    plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: found << 16 | i + 1 })
 }
 
 fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
@@ -128,6 +127,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
                 if done.changed || !done.reached { redraw(this, at) }
             }
+            AUDIT => audit(this, m.arg)
             _ => go(this, m, true)
         }
     }
