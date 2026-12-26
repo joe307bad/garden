@@ -138,6 +138,8 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK && at == "team" && !busy && plasma.phone.typed(this) != load().team.hub { return }
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
                 if done.changed || !done.reached || busy && done.why != "" { redraw(this, at, "", if busy { done.why } else { "" }) }
+                // Back before the browser was done: look again, as nothing else would.
+                if m.kind == garden.app.TICK && busy && !done.changed && done.why == "" { plasma.phone.later(this, m, 5.0) }
             }
             garden.app.PAGE => plasma.phone.browse(garden.team.act(book_path(), m.kind, "").page)
             garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {

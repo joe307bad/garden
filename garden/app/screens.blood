@@ -469,7 +469,7 @@ fn hub_setting(t: Team, mut s: plasma.Screen) {
 pub fn draw(m: Model) -> plasma.Screen {
     let s = draw_view(m)
     // Things change by themselves while a test was asked for, or when others may have news.
-    if m.team.hub != "" || m.asked.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
+    if m.team.hub != "" || m.team.page != "" || m.asked.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
     s
 }
 
@@ -588,6 +588,10 @@ test "a test that was asked for says so, and can't be asked for twice" {
 test "a hub is only joined after a question, and the team page is always one press away" {
     let m = Model.new(two(), [])
     assert draw(m).tools.len() == 1 && draw(m).follow is .None
+    // Somebody is busy signing in in the browser: the app has to notice when they are done.
+    m.team.page = "http://127.0.0.1/device?user_code=ABCD-EFGH"
+    assert draw(m).follow is .Some(_)
+    m.team.page = ""
     m.go("team")
     assert "${draw(m).body}".contains("Not in a team") && !"${draw(m).body}".contains("kind: 8")
     m.team.offer = "100.64.0.2:8437"

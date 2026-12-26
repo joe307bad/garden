@@ -10,8 +10,8 @@ name=$(basename "$mac" .app) work=$(mktemp -d) phone= service= macdb="$HOME/.gar
 pg=$(brew --prefix postgresql@17 2>/dev/null)/bin; [ -x "$pg/initdb" ] || { brew install -q postgresql@17 >/dev/null 2>&1; pg=$(brew --prefix postgresql@17)/bin; }
 stop() { pkill -x "$name" || true; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work" "$macdb"*; }
 trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
-fail() { echo "FAILED: $1"; tail -5 "$work/sync.log" "$out"/team-*.log 2>/dev/null; exit 1; }
-wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1)"; sleep 1; done; echo "$1: ok"; }
+fail() { echo "FAILED: $1"; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
+wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1) $(sqlite3 "$2" "${state:-select 1}" 2>&1)"; sleep 1; done; echo "$1: ok"; }
 
 openssl rand -hex 24 > "$work/password"; "$pg/initdb" -D "$work/pg" -U postgres -A scram-sha-256 --pwfile "$work/password" >/dev/null
 "$pg/pg_ctl" -w -D "$work/pg" -l "$work/pg.log" -o "-p 55432 -c wal_level=logical -c listen_addresses=127.0.0.1 -k $work" start >/dev/null
@@ -68,6 +68,7 @@ allow() {
   wait_for "$2 opens a page to sign in" "$1" "select count(*) from login where id = 2" 1 30
   sh "$root/garden/e2e/browser.sh" "$(sqlite3 -cmd '.timeout 3000' "$1" 'select page from login where id = 2')" dev dev || fail "the page doesn't take the login"
 }
+state="select 'team', id, trouble, synced from team union all select 'login', id, until - unixepoch(), '' from login"
 signed_in="select count(*) from team join login using (id) where id = 1 and trouble = '' and synced <> ''"
 
 # --- the Mac app
