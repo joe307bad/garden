@@ -1,12 +1,57 @@
 ---
 title: Run Garden on Marrow
 date: "2026-12-26"
-description: How to deploy Garden's hub on Marrow and Vessel, connect your devices, run tests from your phone, and run the same hub in a virtual machine.
+description: What Garden, Plasma, Sync, Vessel and Marrow are each good for, and how to run Garden's hub on them, in a container or a virtual machine.
 ---
 
 Garden tracks whether your software is finished: which tests pass, and which tickets are ready to merge. To show the same thing on every device, it needs a **hub**, a small server that keeps them in sync.
 
-This post deploys that hub on our own stack, connects devices to it and runs a test from a phone. It ends with how we host ours, and how to run the same hub in a virtual machine.
+This post first says what each piece of our stack is good for. Then it deploys the hub on that stack, connects devices to it and runs a test from a phone. It ends with how we host ours, and how to run the same hub in a virtual machine.
+
+## What each piece is for
+
+There are five pieces. Each works without the others, and each is measured against what you would use instead.
+
+### Garden: know when software is finished
+
+An agent can write code all day. The hard part is knowing whether the result is done. In Garden, you write down what has to work, and each item has a test that proves it. A ticket is ready to merge only when all its checks have passed, and a benchmark counts only when the difference is too large to be luck.
+
+- **You get** one answer to "is it done?", the same for you, your team and your agents.
+- **Use it when** agents or several people work on a project and "it works for me" isn't enough.
+
+### Plasma: native apps that are hard to get wrong
+
+You describe a screen once, and Plasma draws it on a Mac and an iPhone with Apple's own controls. The compiler refuses some mistakes that usually turn up in review, such as an icon button that VoiceOver can't name.
+
+- **You get** real Mac and iPhone apps from one description, without Swift. Garden for Mac uses 31 MB of memory; TextEdit uses 34 MB.
+- **Not yet:** it has the controls that Garden needs, and few others. It isn't ready for apps in general.
+
+### Sync: apps that don't wait for the network
+
+Every device has its own small database, so the app opens and saves at once, online or not. Sync carries the changes to Postgres and to the other devices, and sends each team only its own data.
+
+- **You get** offline use and live updates without writing that code yourself. In our benchmark, a change reached 100 connected clients in 3 ms; PowerSync, whose design it follows, took 74 ms.
+- **Not yet:** it keeps its working data in memory and has no HTTPS of its own, so keep it on a private network.
+
+### Vessel: containers without a daemon
+
+Docker keeps a service running in the background for all your containers. Vessel is one program that starts a container and gets out of the way.
+
+- **You get** the same kind of container for less. Starting one took 14 ms, against 289 ms with Docker. Ten running containers cost 3 MB of memory on top of the programs in them, against 255 MB.
+- **Not yet:** containers use the server's network or none, and Vessel can't build images.
+
+### Marrow: a server that is only your services
+
+A normal server has an operating system to look after, and your services on top. Marrow is just enough system to start your services, restart them when they fail and stop them properly. One file describes all of it.
+
+- **You get** a server you can read in one file and make again with one command. It starts in 1.6 s as a virtual machine, against 9.4 s for BurmillaOS, and it's a 6 MB download instead of 122 MB, without the kernel.
+- **Not yet:** there is no installer for real hardware, no SSH and no automatic upgrades.
+
+### Together
+
+A phone, a Mac and a server show the same state within seconds, and we can change every layer between the button and the boot. Everything is written in one language, [Blood](https://github.com/anomalyco/blood), whose compiler checks what each part may touch. For example, the code that reads a downloaded container image can't open a file.
+
+These are first versions, and they win partly because they do less. The numbers come from [our own benchmarks](/blog/from-the-button-to-the-boot/), which you can run yourself.
 
 ## How it fits together
 
