@@ -1,32 +1,40 @@
 namespace garden.mac
 
-/// The same file `garden run` writes to.
+/// The same file `garden` writes to, in the person's own home folder, not the sandbox's.
 fn book_path() -> str needs { std.sys.Env } {
     let given = std.os.env("GARDEN_DB") ?? ""
-    if given != "" { given } else { "${std.os.env("HOME") ?? "."}/.garden/garden.db" }
+    if given != "" { return given }
+    let home = std.os.env("HOME") ?? "."
+    let end = home.find("/Library/Containers/") ?? home.len()
+    "${home[..end]}/.garden/garden.db"
 }
 
-fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Stdio } {
-    let runs = try {
+/// This Mac's catalogue and runs, or, before it has any, those the app was built with.
+fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
+    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
+    try {
         let book = garden.records.Book.open(path)?
         defer book.close()
-        book.all()?
-    } catch { e => { std.sys.Stdio.eprintln("garden: can't read $path: ${e.why}"); [] } }
-    garden.app.Model.new(runs)
+        let catalog = book.catalog()?
+        let runs = book.all()?
+        if catalog.apps.len() + runs.len() > 0 { return garden.app.Model.new(catalog, runs) }
+    } catch { e => std.sys.Stdio.eprintln("can't read $path: ${e.why}") }
+    let (catalog, runs) = garden.records.bundled("${plasma.mac.app_folder()}/records")
+    garden.app.Model.new(catalog, runs)
 }
 
 pub fn main() {
     provide { std.sys.Host, plasma.mac.Kit } {
         let path = book_path()
         let first = load(path)
-        // `--show NAME` opens at a product.
+        // `--show PATH` opens at an application, scenario or use case.
         let argv = std.os.args()
-        if argv.len() == 2 && argv[0] == "--show" { for i in 0..first.products.len() { if first.products[i] == argv[1] { first.showing = i } } }
-        plasma.mac.run<garden.app.Model>("Garden", first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
+        if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
+        plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
             if msg.kind == garden.app.REFRESH {
-                let showing = m.showing
+                let at = m.path()
                 m = load(path)
-                m.showing = if showing < m.products.len() { showing } else { 0 }
+                m.go(at)
             } else { garden.app.on(mut m, msg) }
         })
     }

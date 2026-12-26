@@ -14,27 +14,84 @@ pub fn synced() -> Vec<sync.local.Table> { [sync.local.Table { name: "runs", col
 fn from_sync(e: sync.local.Error) -> Error { Error { why: e.why.clone() } }
 fn from_db(e: bsqlite.Error) -> Error { Error { why: "$e" } }
 
-pub fn Book.open(path: str) -> Book needs { std.sys.Fs } fails { Error } {
+/// Another agent, the app or a sync may be writing. Each write is short, so wait for it.
+const PATIENCE_NS: u64 = 10_000_000_000
+
+fn wait(from: u64, e: Error) needs { std.sys.Clock } fails { Error } {
+    if e.why != "Error.Busy" || std.sys.Clock.now() - from > PATIENCE_NS { fail e.clone() }
+    // Uneven waits, so that two that collided don't collide again.
+    std.sys.Clock.sleep(std.time.millis(5 + (std.sys.Clock.now() / 1000 % 40).to_i64()))
+}
+
+pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    loop { return open_once(path) catch { e => { wait(from, e)?; continue } } }
+}
+fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    loop {
+        let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => { wait(from, from_db(e))?; continue } }
+        return
+    }
+}
+
+fn open_once(path: str) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
     let _ = db.exec(TABLE) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS catalogs (source TEXT PRIMARY KEY, catalog TEXT NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
     sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
     Book { db }
 }
 pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db } = b; bsqlite.Database.close(move db) }
 
 /// Adds a run and queues it for the team. Adding the same run again changes nothing, since its id is its contents' digest.
-pub fn Book.add(mut b: Book, r: garden.core.Record) needs { std.sys.Fs } fails { Error } {
+pub fn Book.add(mut b: Book, r: garden.core.Record) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let row: Vec<bsqlite.OwnedVal> = []
     for t in [r.id.clone(), r.product.clone(), r.candidate.clone(), r.place.instance.clone(), r.started.clone()] { row.push(bsqlite.OwnedVal.text(t)) }
     row.push(bsqlite.OwnedVal.Int(if r.ready { 1 } else { 0 }))
     row.push(bsqlite.OwnedVal.text(std.json.encode(r)))
-    let _ = b.db.exec("BEGIN IMMEDIATE") catch { e => fail from_db(e) }
+    b.begin()?
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
     let n = b.db.exec_params("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", row) catch { e => fail from_db(e) }
     if n > 0 { sync.local.changed(mut b.db, "runs", r.id) catch { e => fail from_sync(e) } }
     let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
     done = true
+}
+
+/// Keeps the newest state of the catalogue read from `source`, for the apps. It isn't synced:
+/// teams already share the file itself through git.
+pub fn Book.keep_catalog(mut b: Book, source: str, c: garden.core.Catalog) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let row: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(source), bsqlite.OwnedVal.text(std.json.encode(c))]
+    b.begin()?
+    let done = false
+    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    let _ = b.db.exec_params("INSERT OR REPLACE INTO catalogs VALUES (?, ?)", row) catch { e => fail from_db(e) }
+    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
+    done = true
+}
+/// Every catalogue on this machine as one. If two have the same application, the first counts.
+pub fn Book.catalog(mut b: Book) -> garden.core.Catalog needs { std.sys.Fs } fails { Error } {
+    let rows = b.db.query("SELECT catalog FROM catalogs ORDER BY source") catch { e => fail from_db(e) }
+    let out = garden.core.Catalog {}
+    for i in 0..rows.len() {
+        if rows.cell(i, 0) is .Some(.Text(t)) {
+            let one = try { std.json.decode_bytes<garden.core.Catalog>(t)? } catch { std.json.Bad { .. } => garden.core.Catalog {} }
+            for a in one.apps { if out.app(a.id) is .None { out.apps.push(a.clone()) } }
+        }
+    }
+    out
+}
+
+/// What came with an app: the catalogue it was built with, and for each application
+/// its newest run of the benchmarks (ID.json) and of the use cases (ID-cases.json).
+pub fn bundled(folder: str) -> (garden.core.Catalog, Vec<garden.core.Record>) needs { std.sys.Fs } {
+    let runs: Vec<garden.core.Record> = []
+    let c = try { garden.core.Catalog.parse(std.sys.Fs.read_text("$folder/catalog.toml")?)? } catch { _ => return (garden.core.Catalog {}, runs) }
+    for a in c.apps {
+        for name in ["${a.id}-cases", "${a.id}"] { try { runs.push(std.json.decode<garden.core.Record>(std.sys.Fs.read_text("$folder/$name.json")?)?) } catch { _ => () } }
+    }
+    (c, runs)
 }
 
 /// Every run, newest first. A row this version can't read is skipped, not fatal.

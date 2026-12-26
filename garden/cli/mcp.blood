@@ -1,0 +1,123 @@
+/// `garden mcp`: everything Garden does, for agents. The catalogue is read afresh for every call,
+/// so edits by hand, by git or by another agent are always seen.
+namespace garden.cli
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Where { path: str }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Rename { path: str, name: str = "", id: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Go { path: str, benchmarks: bool = false, with_needs: bool = false }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Past { app: str, limit: u64 = 10 }
+
+const PATH: str = r#""path":{"type":"string","description":"app, app/scenario or app/scenario/case"}"#
+
+fn tool(name: str, title: str, about: str, properties: str, required: str) -> mcp.Tool fails { mcp.Error } {
+    let schema = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$properties},\"required\":[$required],\"additionalProperties\":false}")?
+    mcp.Tool.new(name.clone(), about.clone(), schema).with_title(title.clone())
+}
+
+fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    [
+        tool("status", "How far everything is", "Every application, how many of its use cases pass, and what keeps it from being feature complete.", "", "")?
+        tool("show", "Look at one thing", "An application, scenario or use case: what is in it, and how each use case's newest run went. A single use case also shows its test command.", PATH, "\"path\"")?
+        tool("save_app", "Add or change an application", "Adds an application, or changes the one with this id. What you leave out stays as it was.",
+            r#""id":{"type":"string","description":"lower-case letters, digits and hyphens"},"name":{"type":"string"},"about":{"type":"string"},"symbol":{"type":"string","enum":["container","cycle","server","drop","leaf","cube"]},"needs":{"type":"array","items":{"type":"string"},"description":"ids of the applications it is built on"},"on":{"type":"string","enum":["","mac","linux"],"description":"the system its tests need"},"runner":{"type":"string","description":"a command that prepares a place for the tests and runs `garden run --here` there"},"bench":{"type":"string","description":"file with its benchmarks and guardrails"}"#, "\"id\"")?
+        tool("save_scenario", "Add or change a scenario", "Adds an overarching feature to an application, or changes it, together with any of its use cases. A use case with `run` is tested by that command, from the catalogue's folder; one without is planned, and keeps the application from being complete. What you leave out stays; use `remove` to take something away.",
+            r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"run":{"type":"string"},"expect_output":{"type":"string","description":"text its output must contain"},"expect_code":{"type":"integer","description":"exit code, 0 unless given"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
+        tool("rename", "Rename anything", "Gives an application, scenario or use case a new name, a new id, or both. History and dependencies follow it, and its old path keeps working.", "$PATH,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "\"path\"")?
+        tool("remove", "Remove something", "Takes an application, scenario or use case out of the catalogue. Its past runs are kept.", PATH, "\"path\"")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
+        tool("run", "Run tests", "Runs the tests at a path and records the result. An application can take minutes, and with benchmarks much longer.", "$PATH,\"benchmarks\":{\"type\":\"boolean\",\"description\":\"also measure and judge a whole application's guardrails\"},\"with_needs\":{\"type\":\"boolean\",\"description\":\"first run the applications it is built on\"}", "\"path\"")?
+        tool("history", "Past runs", "An application's runs, newest first: when, where, which version, and what failed.", r#""app":{"type":"string"},"limit":{"type":"integer"}"#, "\"app\"")?
+    ]
+}
+
+/// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
+fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
+    let h = Home.find(argv)?
+    let c = h.catalog.clone()
+    match call.name {
+        "status" => { h.remember(argv); return c.status(history(argv)) }
+        "show" => return c.describe(history(argv), garden.core.Path.parse(call.decode<Where>()?.path)?)?
+        "history" => {
+            let p = call.decode<Past>()?
+            let a = c.apps[c.find(garden.core.Path.parse(p.app)?)?.app]
+            let runs = history(argv)
+            let out: str = ""
+            let n: u64 = 0
+            for i in garden.core.runs_of(runs, a) {
+                if n >= p.limit { break }
+                n += 1
+                let r = runs[i]
+                let good: u64 = 0
+                for x in r.scenarios { if x.passed { good += 1 } }
+                out.push("${r.started} ${r.candidate} on ${r.place.instance}: $good of ${r.scenarios.len()} passed${if r.benchmarks.len() > 0 { ", ${r.benchmarks.len()} benchmarks" } else { "" }}${if r.ready { ", ready to release" } else { "" }}\n")
+                for x in r.scenarios { if !x.passed { out.push("  failed: ${x.name}: ${x.why}\n") } }
+                for g in r.guardrails { if g.verdict != "holds" { out.push("  ${g.verdict}: ${g.what}: ${g.why}\n") } }
+            }
+            return if out == "" { "${a.name} has never run" } else { out }
+        }
+        "run" => {
+            let go = call.decode<Go>()?
+            let p = garden.core.Path.parse(go.path)?
+            let runs = perform(h, p, Options { benchmarks: go.benchmarks, with_needs: go.with_needs })?
+            let out: str = ""
+            for r in runs { out.push(r.text()); out.push("\n") }
+            if !keep(argv, runs) { out.push("This run could not be recorded.\n") }
+            h.remember(argv)
+            let i = c.find(p)?.app
+            let left = c.missing(history(argv), i)
+            out.push("${c.apps[i].name} is ${if left.is_empty() { "feature complete" } else { "not feature complete: ${garden.core.joined(left, ", ")}" }}.")
+            return out
+        }
+        "save_app" | "save_scenario" | "rename" | "remove" => return change(argv, h.file, call)?
+        _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
+    }
+}
+
+/// Changes the catalogue. Only one agent at a time may, and each starts from what the last one
+/// left. The lock goes with its process, so an agent that dies blocks nobody.
+fn change(argv: Vec<str>, file: str, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
+    let lock = std.sys.Fs.lock_path_within(file, std.time.seconds(10)) catch { e => fail garden.core.Invalid { at: file.clone(), why: "another agent is changing it: $e" } }
+    defer lock.release()
+    let h = Home.read(file)?
+    let c = h.catalog.clone()
+    let (next, said): (garden.core.Catalog, str) = match call.name {
+        "save_app" => { let x = call.decode<garden.core.AppChange>()?; (c.save_app(x)?, "Saved ${x.id}.") }
+        "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; (c.save_scenario(x)?, "Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.") }
+        "rename" => { let x = call.decode<Rename>()?; (c.rename(garden.core.Path.parse(x.path)?, x.name, x.id)?, "Renamed ${x.path}.") }
+        _ => { let x = call.decode<Where>()?; (c.remove(garden.core.Path.parse(x.path)?)?, "Removed ${x.path}.") }
+    }
+    let changed = Home { dir: h.dir.clone(), file: h.file.clone(), catalog: next }
+    changed.write()?
+    changed.remember(argv)
+    said
+}
+
+fn serve(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    try {
+        let session = mcp.Session.new(mcp.Session.Config.new("garden", "0.2.0"), mcp.Catalog.new(tools: tools()?)?)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(call) => {
+                    let out = try { mcp.Tool.Result.text(answer(argv, call)?) } catch {
+                        garden.core.Invalid { at, why } => mcp.Tool.Result.error("$at: $why")
+                        std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
+                    }
+                    let _ = session.reply_tool(call.id, move out)
+                }
+                _ => ()
+            }
+        }
+        0
+    } catch {
+        mcp.Error { message, .. } => complain(message)
+        mcp.stdio.Error { message, .. } => complain(message)
+    }
+}

@@ -1,12 +1,6 @@
 namespace garden.core
 
 const FILE: str = """
-[product]
-name = "v"
-[[scenario]]
-name = "hi"
-run = "echo hi"
-expect_output = "hi"
 [[benchmark]]
 name = "start"
 run = "v run"
@@ -21,15 +15,15 @@ benchmark = "start"
 under = 50
 """
 
-test "a product file reads back" {
-    let p = Product.parse(FILE)?
-    assert p.name == "v" && p.scenarios.len() == 1 && p.benchmarks[0].contenders.len() == 2
+test "a benchmark file reads back" {
+    let p = Limits.parse("v", FILE)?
+    assert p.benchmarks[0].contenders[0].name == "v" && p.benchmarks[0].contenders.len() == 2
     assert p.guardrails[0].of == "crun" && p.guardrails[1].under == .Some(50.0)
 }
 
 test "a misspelt or dangling guardrail is refused, never dropped" {
     for bad in ["[[guardrail]]\nbenchmark = \"start\"\nof = \"runc\"", "[[guardrail]]\nbenchmark = \"strat\"\nunder = 1", "[[guardrail]]\nbenchmark = \"start\"", "[[guardrail]]\nbenchmark = \"start\"\nunder = 1\nwithn = 2"] {
-        assert (try Product.parse("$FILE$bad\n")).is_err()
+        assert (try Limits.parse("v", "$FILE$bad\n")).is_err()
     }
 }
 
@@ -67,4 +61,68 @@ test "every round of the schedule runs everyone once" (seed: u64) {
     let s = schedule(4, 25, seed)
     assert s.len() == 100
     for r in 0..25u64 { let seen: u64 = 0; for i in 0..4u64 { seen |= 1 << s[r * 4 + i] }; assert seen == 15 }
+}
+
+fn small() -> Catalog fails { Invalid } {
+    let c = Catalog {}.save_app(AppChange { id: "base", name: .Some("Base") })?.save_app(AppChange { id: "top", name: .Some("Top"), needs: .Some(["base"]) })?
+    c.save_scenario(ScenarioChange { app: "base", id: "start", name: .Some("It starts"), cases: [CaseChange { id: "quick", name: .Some("Quickly"), run: .Some("printf 'a \"b\" \\\\ $$X'\ttab") }] })?
+        .save_scenario(ScenarioChange { app: "top", id: "use", name: .Some("It is used"), cases: [CaseChange { id: "one", name: .Some("Once"), run: .Some("true") }] })?
+}
+fn ran(at: str, passed: bool) -> Record {
+    let app: str = ""
+    for p in at.split("/") { if app == "" { app = p.clone() } }
+    Record { id: at.clone(), product: app, candidate: "c", started: "2026", ready: false, place: Place { instance: "i", machine: "m", os: "o" }, scenarios: [CaseResult { name: "x", at: at.clone(), passed }] }
+}
+
+test "a catalogue reads back exactly, awkward commands and all" {
+    let c = small()?
+    assert Catalog.parse(c.text())? == c
+    assert Catalog.parse(c.text())?.text() == c.text()
+}
+
+test "a change that would break the catalogue is refused" {
+    let c = small()?
+    assert (try c.save_app(AppChange { id: "Bad Id", name: .Some("x") })).is_err()
+    assert (try c.save_app(AppChange { id: "new" })).is_err()
+    assert (try c.save_app(AppChange { id: "base", needs: .Some(["top"]) })).is_err()
+    assert (try c.save_app(AppChange { id: "base", needs: .Some(["nobody"]) })).is_err()
+    assert (try c.remove(Path.parse("base")?)).is_err()
+    assert (try c.rename(Path.parse("base")?, "", "top")).is_err()
+    assert (try Path.parse("a/b/c/d")).is_err()
+    assert (try Path.parse("a/;rm")).is_err()
+}
+
+test "leaving something out of a change keeps it" {
+    let c = small()?.save_scenario(ScenarioChange { app: "base", id: "start", cases: [CaseChange { id: "slow", name: .Some("Slowly") }] })?
+    assert c.apps[0].scenarios[0].name == "It starts" && c.apps[0].scenarios[0].cases.len() == 2
+    assert c.apps[0].scenarios[0].cases[0].run != ""
+}
+
+test "an application is complete only when its use cases pass and so do those it is built on" {
+    let c = small()?
+    let runs: Vec<Record> = [ran("top/use/one", true)]
+    assert c.missing(runs, 1) == ["Base isn't complete"]
+    assert c.missing(runs, 0) == ["1 not run yet"]
+    runs.push(ran("base/start/quick", true))
+    assert c.missing(runs, 0).is_empty() && c.missing(runs, 1).is_empty()
+    // A use case nobody has written a test for holds everything above it open.
+    let more = c.save_scenario(ScenarioChange { app: "base", id: "start", cases: [CaseChange { id: "later", name: .Some("Later") }] })?
+    assert more.missing(runs, 0) == ["1 without a test"] && more.missing(runs, 1) == ["Base isn't complete"]
+}
+
+test "the newest run decides" {
+    let c = small()?
+    assert c.missing([ran("base/start/quick", false), ran("base/start/quick", true)], 0) == ["1 failing"]
+}
+
+test "anything can be renamed, and its history and dependants follow" {
+    let runs: Vec<Record> = [ran("base/start/quick", true), ran("top/use/one", true)]
+    let c = small()?.rename(Path.parse("base")?, "Foundation", "foundation")?.rename(Path.parse("foundation/start")?, "Boot", "boot")?.rename(Path.parse("foundation/boot/quick")?, "Fast", "fast")?
+    assert c.apps[0].name == "Foundation" && c.apps[1].needs == ["foundation"]
+    assert c.missing(runs, 0).is_empty() && c.missing(runs, 1).is_empty()
+    assert Catalog.parse(c.text())? == c
+    // Paths written down before the change still lead there, and it can be changed back.
+    assert c.find(Path.parse("base/start/quick")?)? == Spot { app: 0, scenario: .Some(0), case: .Some(0) }
+    let back = c.rename(Path.parse("foundation")?, "Base", "base")?
+    assert back.apps[0].id == "base" && back.apps[0].was == ["foundation"] && back.missing(runs, 0).is_empty()
 }

@@ -7,55 +7,74 @@ priv extern service Hooks {
     @c_symbol("garden_chosen") fn chosen_cb() -> std.ffi.CFn<fn(plasma.phone.Obj, plasma.phone.Sel, plasma.phone.Obj, plasma.phone.Obj)>
 }
 
-/// This phone's runs, or, before it has any, the measurements that came with the app.
-fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
-    let home = std.os.env("HOME") ?? "."
-    let folder = "$home/Library/Application Support"
+/// This phone's catalogue and runs, or, before it has any, those the app was built with.
+fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let folder = "${std.os.env("HOME") ?? "."}/Library/Application Support"
     std.sys.Fs.create_dir(folder) ?? ()
-    let runs: Vec<garden.core.Record> = try {
+    try {
         let book = garden.records.Book.open("$folder/garden.db")?
         defer book.close()
-        book.all()?
-    } catch { _ => [] }
-    if runs.is_empty() {
-        let app = plasma.phone.app_folder()
-        for name in ["marrow", "plasma", "sync", "vessel"] {
-            try { runs.push(std.json.decode<garden.core.Record>(std.sys.Fs.read_text("$app/records/$name.json")?)?) } catch { _ => () }
-        }
-    }
-    garden.app.Model.new(runs)
+        let catalog = book.catalog()?
+        let runs = book.all()?
+        if catalog.apps.len() + runs.len() > 0 { return garden.app.Model.new(catalog, runs) }
+    } catch { _ => () }
+    let (catalog, runs) = garden.records.bundled("${plasma.phone.app_folder()}/records")
+    garden.app.Model.new(catalog, runs)
 }
 
-/// The app's state is its runs and every message since it opened.
-fn screen(messages: Vec<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
-    let m = load()
-    for x in messages { garden.app.on(mut m, x) }
-    garden.app.draw(m)
+/// The screen a message leads to.
+fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let model = load()
+    if m is .Some(x) { garden.app.on(mut model, x) }
+    garden.app.draw(model)
 }
 
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, _options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
-        plasma.phone.open(this, scene, "Garden", screen([]))
-        if plasma.phone.asked_for() is .Some(i) { choose(this, i, false) }
-        if plasma.phone.audit(this) is .Some(found) { std.sys.Stdio.eprintln(found) }
+        plasma.phone.open(this, scene, garden.app.NAME, screen(.None))
+        if plasma.phone.asked_for() is .Some(path) {
+            let m = load()
+            m.go(path)
+            go(this, plasma.Msg { kind: garden.app.SHOW, arg: m.showing }, false)
+        }
+        if plasma.phone.auditing() { audit(this) }
     }
 }
 
-fn choose(this: plasma.phone.Obj, i: u64, animated: bool) needs { std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
-    plasma.phone.remember(this, plasma.Msg { kind: garden.app.SHOW, arg: i })
-    plasma.phone.enter(this, screen(plasma.phone.history(this)), animated)
+/// Opens every screen there is, one after another, and says what is wrong with each.
+fn audit(this: plasma.phone.Obj) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+    let m = load()
+    let found: u64 = 0
+    plasma.phone.home(this)
+    for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: the first screen: $p") }
+    for i in 0..m.spots.len() {
+        m.showing = i
+        plasma.phone.enter(this, plasma.Msg { kind: garden.app.SHOW, arg: i }, garden.app.draw(m), false)
+        for p in plasma.phone.audit(this) { found += 1; std.sys.Stdio.eprintln("audit: ${m.path()}: $p") }
+        plasma.phone.home(this)
+    }
+    std.sys.Stdio.eprintln("audit: finished, ${m.spots.len() + 1} screens, $found problems")
 }
 
+fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
+
+/// The first screen lists applications only, so its rows are the places at level 0.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } { choose(this, plasma.phone.chosen_row(table, path), true) }
+    provide { std.sys.Host, plasma.phone.Kit } {
+        let left = plasma.phone.chosen_row(table, path)
+        for p in screen(.None).places {
+            if p.level > 0 { continue }
+            if left == 0 { go(this, p.message, true); return }
+            left -= 1
+        }
+    }
 }
 
 @c_fn("garden_pressed") pub fn pressed(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, control: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let m = plasma.phone.message_of(this, control) ?? return
-        // Runs are read afresh for every screen, so refreshing needs no memory of it.
-        if m.kind != garden.app.REFRESH { plasma.phone.remember(this, m) }
-        plasma.phone.update(this, screen(plasma.phone.history(this)))
+        // Runs are read afresh for every screen, so refreshing only means drawing it again.
+        if m.kind == garden.app.REFRESH { plasma.phone.update(this, screen(plasma.phone.here(this))) } else { go(this, m, true) }
     }
 }
 

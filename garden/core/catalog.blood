@@ -1,0 +1,310 @@
+/// What there is to finish: applications, the scenarios of each, and the use cases of each scenario.
+///
+/// Everything has an `id`, which results are filed under, and a `name`, which people read. A name
+/// can change at any time. An id can too: the old one is kept in `was`, so history still matches.
+namespace garden.core
+
+/// One thing a person or program does, and the command that proves it works. Without a command it
+/// is planned: known to be needed, and holding the scenario open.
+@derive(Eq, Show, std.Json)
+pub struct Case { pub id: str, pub name: str = "", pub run: str = "", pub expect_output: str = "", pub expect_code: i64 = 0, pub was: Vec<str> = [] }
+
+/// An overarching feature.
+@derive(Eq, Show, std.Json)
+pub struct Scenario { pub id: str, pub name: str = "", pub about: str = "", pub cases: Vec<Case> = [], pub was: Vec<str> = [] }
+
+/// `needs`: ids of the applications this one is built on. `on`: the system its tests need, "mac"
+/// or "linux", if it matters. `runner`: a command that prepares a place for the tests and runs
+/// Garden there. `bench`: the file with its benchmarks and guardrails.
+@derive(Eq, Show, std.Json)
+pub struct App {
+    pub id: str, pub name: str = "", pub about: str = "", pub symbol: str = "", pub needs: Vec<str> = []
+    pub on: str = "", pub runner: str = "", pub bench: str = "", pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Catalog { pub apps: Vec<App> = [] }
+
+/// Which part of the catalogue is meant: `app`, `app/scenario` or `app/scenario/case`.
+@derive(Eq, Show)
+pub struct Path { pub app: str, pub scenario: str = "", pub case: str = "" }
+
+fn bad(at: str, why: str) -> Invalid { Invalid { at: at.clone(), why: why.clone() } }
+
+pub fn Path.parse(text: str) -> Path fails { Invalid } {
+    let parts: Vec<str> = []
+    for p in text.split("/") { if !is_id(p) { fail bad(text, "a path is app, app/scenario or app/scenario/case") }; parts.push(p.clone()) }
+    if parts.is_empty() || parts.len() > 3 { fail bad(text, "a path is app, app/scenario or app/scenario/case") }
+    Path { app: parts[0].clone(), scenario: if parts.len() > 1 { parts[1].clone() } else { "" }, case: if parts.len() > 2 { parts[2].clone() } else { "" } }
+}
+pub fn Path.text(p: Path) -> str { if p.scenario == "" { p.app.clone() } else if p.case == "" { "${p.app}/${p.scenario}" } else { "${p.app}/${p.scenario}/${p.case}" } }
+
+/// Lower-case letters, digits and hyphens. Ids go into commands and file names, so nothing else may.
+pub fn is_id(text: str) -> bool {
+    if text == "" || text.len() > 64 || text.byte(0) == 45 { return false }
+    for i in 0..text.len() { let b = text.byte(i); if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return false } }
+    true
+}
+
+pub fn joined(all: Vec<str>, with: str) -> str { let out: str = ""; for a in all { if out != "" { out.push(with) }; out.push(a) }; out }
+fn among(all: Vec<str>, one: str) -> bool { for a in all { if a == one { return true } }; false }
+fn known(id: str, was: Vec<str>, asked: str) -> bool { id == asked || among(was, asked) }
+
+/// Current ids win over old ones, so an id that was given up can be used again.
+pub fn Catalog.app(c: Catalog, id: str) -> Option<u64> {
+    for i in 0..c.apps.len() { if c.apps[i].id == id { return .Some(i) } }
+    for i in 0..c.apps.len() { if among(c.apps[i].was, id) { return .Some(i) } }
+    .None
+}
+pub fn App.scenario(a: App, id: str) -> Option<u64> {
+    for i in 0..a.scenarios.len() { if a.scenarios[i].id == id { return .Some(i) } }
+    for i in 0..a.scenarios.len() { if among(a.scenarios[i].was, id) { return .Some(i) } }
+    .None
+}
+pub fn Scenario.case(s: Scenario, id: str) -> Option<u64> {
+    for i in 0..s.cases.len() { if s.cases[i].id == id { return .Some(i) } }
+    for i in 0..s.cases.len() { if among(s.cases[i].was, id) { return .Some(i) } }
+    .None
+}
+
+/// Where a path leads, as indexes. A part that isn't asked for is `.None`.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub app: u64, pub scenario: Option<u64> = .None, pub case: Option<u64> = .None }
+
+pub fn Catalog.find(c: Catalog, p: Path) -> Spot fails { Invalid } {
+    let app = c.app(p.app) ?? fail bad(p.text(), "there is no application `${p.app}`")
+    if p.scenario == "" { return Spot { app } }
+    let s = c.apps[app].scenario(p.scenario) ?? fail bad(p.text(), "`${p.app}` has no scenario `${p.scenario}`")
+    if p.case == "" { return Spot { app, scenario: .Some(s) } }
+    let k = c.apps[app].scenarios[s].case(p.case) ?? fail bad(p.text(), "`${p.scenario}` has no use case `${p.case}`")
+    Spot { app, scenario: .Some(s), case: .Some(k) }
+}
+
+/// The application at `i` and everything it is built on, those first.
+pub fn Catalog.order(c: Catalog, i: u64) -> Vec<u64> fails { Invalid } requires i < c.apps.len() {
+    let out: Vec<u64> = []
+    visit(c, i, [], mut out)?
+    out
+}
+fn visit(c: Catalog, i: u64, above: Vec<u64>, mut out: Vec<u64>) fails { Invalid } {
+    for a in above { if a == i { fail bad(c.apps[i].id, "depends on itself") } }
+    for o in out { if o == i { return } }
+    let path = above.clone()
+    path.push(i)
+    for n in c.apps[i].needs { visit(c, c.app(n) ?? fail bad(c.apps[i].id, "needs `$n`, which isn't there"), path, mut out)? }
+    out.push(i)
+}
+
+fn unique(ids: Vec<str>, at: str) fails { Invalid } {
+    for i in 0..ids.len() {
+        if !is_id(ids[i]) { fail bad(at, "`${ids[i]}` can't be an id: use lower-case letters, digits and hyphens") }
+        for j in 0..i { if ids[i] == ids[j] { fail bad(at, "two things have the id `${ids[i]}`") } }
+    }
+}
+
+/// What must be true of any catalogue. Every change is checked before it is kept.
+pub fn Catalog.check(c: Catalog) fails { Invalid } {
+    let ids: Vec<str> = []
+    for a in c.apps { ids.push(a.id.clone()) }
+    unique(ids, "catalogue")?
+    for i in 0..c.apps.len() {
+        let a = c.apps[i]
+        if a.name == "" { fail bad(a.id, "needs a name") }
+        if a.on != "" && a.on != "mac" && a.on != "linux" { fail bad(a.id, "`on` is mac, linux or nothing") }
+        let _ = c.order(i)?
+        let inner: Vec<str> = []
+        for s in a.scenarios { inner.push(s.id.clone()) }
+        unique(inner, a.id)?
+        for s in a.scenarios {
+            let at = "${a.id}/${s.id}"
+            if s.name == "" { fail bad(at, "needs a name") }
+            let cases: Vec<str> = []
+            for k in s.cases { cases.push(k.id.clone()) }
+            unique(cases, at)?
+            for k in s.cases { if k.name == "" { fail bad("$at/${k.id}", "needs a name") } }
+        }
+    }
+}
+
+// Reading and writing.
+
+fn strings(v: toml.Value, key: str, at: str) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    for x in v.get_array(key) ?? [] { let toml.Value.Str { v: s } = x else { fail bad(at, "`$key` is a list of strings") }; out.push(s.clone()) }
+    out
+}
+
+pub fn Catalog.parse(text: str) -> Catalog fails { Invalid } {
+    let doc = toml.parse(text) catch { e => fail Invalid { at: "line ${e.line}", why: e.msg.clone() } }
+    only(doc, ["app"], "catalogue")?
+    let c = Catalog {}
+    for a in doc.get_array("app") ?? [] {
+        let id = need(a, "id", "app")?
+        only(a, ["id", "name", "about", "symbol", "needs", "on", "runner", "bench", "was", "scenario"], id)?
+        let app = App {
+            name: need(a, "name", id)?, about: a.get_str("about") ?? "", symbol: a.get_str("symbol") ?? "", needs: strings(a, "needs", id)?, on: a.get_str("on") ?? ""
+            runner: a.get_str("runner") ?? "", bench: a.get_str("bench") ?? "", was: strings(a, "was", id)?, id
+        }
+        for s in a.get_array("scenario") ?? [] {
+            let sid = need(s, "id", app.id)?
+            only(s, ["id", "name", "about", "was", "case"], sid)?
+            let one = Scenario { name: need(s, "name", sid)?, about: s.get_str("about") ?? "", was: strings(s, "was", sid)?, id: sid }
+            for k in s.get_array("case") ?? [] {
+                let kid = need(k, "id", one.id)?
+                only(k, ["id", "name", "run", "expect_output", "expect_code", "was"], kid)?
+                one.cases.push(Case { name: need(k, "name", kid)?, run: k.get_str("run") ?? "", expect_output: k.get_str("expect_output") ?? "", expect_code: k.get_int("expect_code") ?? 0, was: strings(k, "was", kid)?, id: kid })
+            }
+            app.scenarios.push(one)
+        }
+        c.apps.push(app)
+    }
+    c.check()?
+    c
+}
+
+fn quoted(text: str) -> str {
+    let out: str = "\""
+    let from: u64 = 0
+    // Every byte that needs escaping is ASCII, so cutting there never splits a character.
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let instead: str = match b { 34 => "\\\"", 92 => "\\\\", 10 => "\\n", 9 => "\\t", 13 => "\\r", _ => if b < 32 || b == 127 { " " } else { "" } }
+        if instead != "" { out.push(text[from..i]); out.push(instead); from = i + 1 }
+    }
+    out.push(text[from..])
+    out.push("\"")
+    out
+}
+fn line(mut out: str, key: str, value: str) { if value != "" { out.push("$key = ${quoted(value)}\n") } }
+fn lines(mut out: str, key: str, all: Vec<str>) {
+    if all.is_empty() { return }
+    let parts: Vec<str> = []
+    for a in all { parts.push(quoted(a)) }
+    out.push("$key = [${joined(parts, ", ")}]\n")
+}
+
+/// The file Garden writes. The same catalogue always gives the same text, so changes read well in git.
+pub fn Catalog.text(c: Catalog) -> str {
+    let out: str = "# Written by `garden mcp`. Edits by hand are fine; comments aren't kept.\n"
+    for a in c.apps {
+        out.push("\n[[app]]\n")
+        line(mut out, "id", a.id)
+        line(mut out, "name", a.name)
+        line(mut out, "about", a.about)
+        line(mut out, "symbol", a.symbol)
+        lines(mut out, "needs", a.needs)
+        line(mut out, "on", a.on)
+        line(mut out, "runner", a.runner)
+        line(mut out, "bench", a.bench)
+        lines(mut out, "was", a.was)
+        for s in a.scenarios {
+            out.push("\n[[app.scenario]]\n")
+            line(mut out, "id", s.id)
+            line(mut out, "name", s.name)
+            line(mut out, "about", s.about)
+            lines(mut out, "was", s.was)
+            for k in s.cases {
+                out.push("\n[[app.scenario.case]]\n")
+                line(mut out, "id", k.id)
+                line(mut out, "name", k.name)
+                line(mut out, "run", k.run)
+                line(mut out, "expect_output", k.expect_output)
+                if k.expect_code != 0 { out.push("expect_code = ${k.expect_code}\n") }
+                lines(mut out, "was", k.was)
+            }
+        }
+    }
+    out
+}
+
+// Changes. What is left out stays as it was; nothing is ever removed by leaving it out.
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AppChange {
+    pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub symbol: Option<str> = .None, pub needs: Option<Vec<str>> = .None
+    pub on: Option<str> = .None, pub runner: Option<str> = .None, pub bench: Option<str> = .None
+}
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub run: Option<str> = .None, pub expect_output: Option<str> = .None, pub expect_code: Option<i64> = .None }
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ScenarioChange { pub app: str, pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub cases: Vec<CaseChange> = [] }
+
+pub fn Catalog.save_app(c: Catalog, a: AppChange) -> Catalog fails { Invalid } {
+    let out = c.clone()
+    let i = match out.app(a.id) { .Some(i) => i, .None => { out.apps.push(App { id: a.id.clone() }); out.apps.len() - 1 } }
+    if a.name is .Some(x) { out.apps[i].name = x.clone() }
+    if a.about is .Some(x) { out.apps[i].about = x.clone() }
+    if a.symbol is .Some(x) { out.apps[i].symbol = x.clone() }
+    if a.needs is .Some(x) { out.apps[i].needs = x.clone() }
+    if a.on is .Some(x) { out.apps[i].on = x.clone() }
+    if a.runner is .Some(x) { out.apps[i].runner = x.clone() }
+    if a.bench is .Some(x) { out.apps[i].bench = x.clone() }
+    out.check()?
+    out
+}
+
+pub fn Catalog.save_scenario(c: Catalog, s: ScenarioChange) -> Catalog fails { Invalid } {
+    let out = c.clone()
+    let a = out.app(s.app) ?? fail bad(s.app, "there is no such application")
+    let i = match out.apps[a].scenario(s.id) { .Some(i) => i, .None => { out.apps[a].scenarios.push(Scenario { id: s.id.clone() }); out.apps[a].scenarios.len() - 1 } }
+    if s.name is .Some(x) { out.apps[a].scenarios[i].name = x.clone() }
+    if s.about is .Some(x) { out.apps[a].scenarios[i].about = x.clone() }
+    for k in s.cases {
+        let j = match out.apps[a].scenarios[i].case(k.id) { .Some(j) => j, .None => { out.apps[a].scenarios[i].cases.push(Case { id: k.id.clone() }); out.apps[a].scenarios[i].cases.len() - 1 } }
+        if k.name is .Some(x) { out.apps[a].scenarios[i].cases[j].name = x.clone() }
+        if k.run is .Some(x) { out.apps[a].scenarios[i].cases[j].run = x.clone() }
+        if k.expect_output is .Some(x) { out.apps[a].scenarios[i].cases[j].expect_output = x.clone() }
+        if k.expect_code is .Some(x) { out.apps[a].scenarios[i].cases[j].expect_code = x }
+    }
+    out.check()?
+    out
+}
+
+/// The ids something went by, now that it goes by `now`.
+fn moved(was: Vec<str>, from: str, now: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in was { if w != now && w != from { out.push(w.clone()) } }
+    if from != now { out.push(from.clone()) }
+    out
+}
+
+/// Gives anything another name, another id, or both. An empty one stays. Other applications that
+/// need a renamed one follow it, and results recorded under the old id still count.
+pub fn Catalog.rename(c: Catalog, p: Path, name: str, id: str) -> Catalog fails { Invalid } {
+    let out = c.clone()
+    let at = out.find(p)?
+    if at.scenario is .Some(s) {
+        if at.case is .Some(k) {
+            let old = out.apps[at.app].scenarios[s].cases[k].clone()
+            if name != "" { out.apps[at.app].scenarios[s].cases[k].name = name.clone() }
+            if id != "" { out.apps[at.app].scenarios[s].cases[k].was = moved(old.was, old.id, id); out.apps[at.app].scenarios[s].cases[k].id = id.clone() }
+        } else {
+            let old = out.apps[at.app].scenarios[s].clone()
+            if name != "" { out.apps[at.app].scenarios[s].name = name.clone() }
+            if id != "" { out.apps[at.app].scenarios[s].was = moved(old.was, old.id, id); out.apps[at.app].scenarios[s].id = id.clone() }
+        }
+    } else {
+        let old = out.apps[at.app].clone()
+        if name != "" { out.apps[at.app].name = name.clone() }
+        if id != "" {
+            out.apps[at.app].was = moved(old.was, old.id, id)
+            out.apps[at.app].id = id.clone()
+            for i in 0..out.apps.len() { for j in 0..out.apps[i].needs.len() { if out.apps[i].needs[j] == old.id { out.apps[i].needs[j] = id.clone() } } }
+        }
+    }
+    out.check()?
+    out
+}
+
+pub fn Catalog.remove(c: Catalog, p: Path) -> Catalog fails { Invalid } {
+    let out = c.clone()
+    let at = out.find(p)?
+    if at.scenario is .Some(s) {
+        if at.case is .Some(k) { let _ = try out.apps[at.app].scenarios[s].cases.remove(k) } else { let _ = try out.apps[at.app].scenarios.remove(s) }
+    } else { let _ = try out.apps.remove(at.app) }
+    out.check()?
+    out
+}
