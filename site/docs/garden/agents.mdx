@@ -1,0 +1,109 @@
+---
+title: "Driving it with agents"
+order: 2
+description: "Connect an agent over MCP, and the twelve tools it gets."
+---
+
+Garden is made to be run by agents. Describing an application, testing it and reading the results are all MCP tools. Only importing records and syncing with a team are left to the command line.
+
+## Connect
+
+This repository has a `.mcp.json`, so an agent that opens the folder finds Garden by itself. For another project, add:
+
+```json
+{
+  "mcpServers": {
+    "garden": { "command": "garden", "args": ["mcp"] }
+  }
+}
+```
+
+It speaks over standard input and output, and uses the nearest `catalog.toml` at or above the folder it starts in.
+
+<Note>
+
+`run` starts the commands in the catalogue, and an agent can change the catalogue. Only connect agents you would let use a shell.
+
+</Note>
+
+## The tools
+
+### status
+
+Every application, how many of its use cases pass, and what keeps it from being complete. It takes no arguments and is the place to start.
+
+### show
+
+What is at a `path`, and how each use case went last time. For a single use case it also shows the test command.
+
+### save_app
+
+Adds an application, or changes the one with this `id`. It takes `name`, `about`, `symbol`, `needs`, `on`, `runner`, `bench` and `gates`. An empty list of `gates` brings the [usual ones](/docs/garden/tickets/) back.
+
+### save_scenario
+
+Adds or changes a scenario of an `app`, together with any of its use cases:
+
+```json
+{
+  "app": "shop",
+  "id": "checkout",
+  "name": "Buy something",
+  "cases": [
+    { "id": "pay", "name": "A card payment goes through", "run": "sh tests/pay.sh" },
+    { "id": "refund", "name": "A payment can be refunded" }
+  ]
+}
+```
+
+### tickets
+
+Every [ticket](/docs/garden/tickets/), how many gates it has passed, and what is left before it may be merged.
+
+### show_ticket
+
+One ticket: its gates, acceptance criteria, use cases and screenshots.
+
+### save_ticket
+
+Adds a ticket, or changes the one with this `id`:
+
+```json
+{
+  "id": "checkout",
+  "name": "Pay by card",
+  "criteria": ["A card payment goes through"],
+  "cases": ["shop/checkout/pay"],
+  "shots": ["docs/shots/checkout.png"],
+  "pr": "https://github.com/you/shop/pull/12"
+}
+```
+
+The use cases must already be in the catalogue. A list you give replaces the old one. There is no way to mark a gate as passed.
+
+### check_ticket
+
+Looks at the pull request and runs an application's own gates, then shows the ticket. It doesn't run the use cases: that is `run`.
+
+### rename
+
+Gives whatever is at `path`, or a `ticket`, a new `name`, a new `id`, or both. See [Changing names](/docs/garden/names/).
+
+### remove
+
+Takes whatever is at `path`, or a `ticket`, out of the catalogue. Its past runs are kept.
+
+### run
+
+Runs the tests at `path` and records the result. `benchmarks` also measures and judges a whole application. `with_needs` first runs the applications it is built on.
+
+### history
+
+An `app`'s runs, newest first: when, where, which version, and what failed. `limit` says how many.
+
+## What an agent can rely on
+
+- **What a call leaves out stays as it was.** Nothing is deleted by omission.
+- **A bad change is refused with the reason**, and changes nothing. Applications that need each other in a circle are one example.
+- **Several agents can work at once.** Each change starts from what the last one left, and an agent that dies blocks nobody.
+- **Edits by hand are seen at once.** The catalogue is read again for every call.

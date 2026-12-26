@@ -1,0 +1,73 @@
+---
+title: "Tickets and gates"
+order: 3
+description: "What must be true before work is merged, and how Garden finds out by itself."
+---
+
+A **ticket** is work to be merged. It holds one or more use cases, from one application or several. **Gates** are what it must pass first.
+
+A ticket is ready to merge when it has use cases and has passed every gate. Nobody can tick a gate by hand: Garden works each one out.
+
+## The usual gates
+
+An application that says nothing about gates gets these five:
+
+| Gate | Passes when |
+|---|---|
+| Ticket AC defined | The ticket has acceptance criteria |
+| E2E test written | Every use case has a test |
+| E2E test passed | The newest run of every use case passed |
+| Screenshots in ticket | The ticket lists at least one screenshot, and the files were there when it was saved |
+| Screenshots in PR | The pull request's text or a comment has a picture |
+
+The last one needs the GitHub command line, `gh`, signed in where Garden runs.
+
+## Gates of your own
+
+An application can replace the usual gates with its own:
+
+```toml
+[[app]]
+id = "shop"
+name = "Shop"
+
+[[app.gate]]
+id = "tests"
+name = "E2E test passed"
+check = "tests-passed"
+
+[[app.gate]]
+id = "review"
+name = "Reviewed"
+run = "sh tools/reviewed.sh"
+```
+
+`check` is `criteria`, `tests-written`, `tests-passed`, `screenshots`, `pr-screenshots` or `command`. Without it, a gate is a command: it passes when `run` ends with `0`. The command gets the ticket's id in `$GARDEN_TICKET` and the pull request's address in `$GARDEN_PR`.
+
+A ticket that touches several applications must pass the gates of all of them. The same gate is asked only once, and a gate about tests looks only at the use cases of the applications that have it.
+
+## Checking a ticket
+
+Garden always knows how the first four usual gates stand. The pull request and your own commands it has to go and look at:
+
+```sh
+garden ticket checkout --check
+```
+
+Agents use `check_ticket`. The answer is kept in the catalogue, and is dropped when the ticket gets another pull request. It isn't dropped when the same pull request changes, so check again before merging.
+
+`garden ticket` exits with `0` only if the ticket is ready, so it can hold back a merge. GitHub doesn't ask by itself: a pipeline of yours has to run it.
+
+## In the catalogue
+
+```toml
+[[ticket]]
+id = "checkout"
+name = "Pay by card"
+criteria = ["A card payment goes through", "A declined card is explained"]
+cases = ["shop/checkout/pay", "shop/checkout/declined"]
+shots = ["docs/shots/checkout.png"]
+pr = "https://github.com/you/shop/pull/12"
+```
+
+Tickets follow their use cases when those get another id, and forget them when they are removed.

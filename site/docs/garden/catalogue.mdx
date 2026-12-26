@@ -1,0 +1,67 @@
+---
+title: "The catalogue"
+order: 4
+description: "The format of catalog.toml: applications, scenarios, use cases and tickets."
+---
+
+`catalog.toml` is a plain file in your repository, so changes to it are reviewed like code. Garden and its MCP tools write it too. They keep everything except comments.
+
+## Application
+
+| Key | Meaning |
+|---|---|
+| `id` | Lower-case letters, digits and hyphens. Required |
+| `name`, `about` | What people read |
+| `symbol` | `container`, `cycle`, `server`, `drop`, `leaf` or `cube` |
+| `needs` | The ids of applications it is built on |
+| `on` | `mac` or `linux`, if its tests need one |
+| `runner` | A command that [prepares a place for the tests](#runners) |
+| `bench` | The file with its [benchmarks and limits](/docs/garden/limits/) |
+
+`[[app.gate]]` replaces the [usual gates](/docs/garden/tickets/#gates-of-your-own). An `id` can't be `tickets`, `tests` or `releases`: those name the app's views.
+
+## Scenario
+
+`[[app.scenario]]` has an `id`, a `name` and an `about`.
+
+## Use case
+
+`[[app.scenario.case]]` has:
+
+| Key | Meaning |
+|---|---|
+| `id`, `name` | As above |
+| `run` | A shell command, run from the catalogue's folder. Without it the use case is planned |
+| `expect_output` | Text that its output must contain |
+| `expect_code` | The exit code it must end with, `0` unless given |
+
+## Ticket
+
+`[[ticket]]` has:
+
+| Key | Meaning |
+|---|---|
+| `id`, `name`, `about` | As above |
+| `criteria` | Its acceptance criteria |
+| `cases` | The paths of its use cases |
+| `shots` | Screenshots: image files in the project, or https addresses |
+| `pr` | The pull request's https address |
+
+## Paths
+
+A path names any of the three: `vessel`, `vessel/isolate` or `vessel/isolate/mount`.
+
+## What Garden adds
+
+`was` holds the ids something had before. Leave it alone: it is how old results still count. `[[ticket.check]]` holds what Garden found when it last [looked](/docs/garden/tickets/#checking-a-ticket).
+
+## Runners
+
+Some tests need a special place: a privileged container, a database, a virtual machine. An application can name a `runner`, such as `sh vessel/bench.sh`. Garden then starts the runner with its own arguments, and the runner must:
+
+1. prepare the place
+2. run `garden run "$@" --here` in it
+3. leave the record in `target/records/ID.json`, readable by everyone
+4. end with the same exit code
+
+`--here` tells the inner Garden not to start the runner again.

@@ -1,0 +1,46 @@
+---
+title: "Command line"
+order: 6
+description: "Every command and option of garden."
+---
+
+```text
+garden status                      how far every application is
+garden show PATH                   an application, a scenario or a use case
+garden run PATH [options]          runs its tests, and an application's benchmarks
+garden tickets                     every ticket, and what is left before it may be merged
+garden ticket ID [--check]         one ticket; --check looks at its pull request first
+garden ask PATH                    leaves tests for garden work, as the Mac app does
+garden work [--once]               runs what was asked for, until stopped
+garden mcp                         serves all of this to agents
+garden import FILE.json...         adds records from elsewhere
+garden list                        past runs
+garden sync [--watch] [--insecure] shares runs with a team
+```
+
+## Options for run
+
+| Option | Effect |
+|---|---|
+| `--no-benchmarks` | Only the use cases |
+| `--only BENCHMARK` | One benchmark |
+| `--samples N` | More or fewer samples |
+| `--candidate NAME` | What to call this version. Usually the commit |
+| `--json FILE` | Also writes the record to a file |
+| `--with-needs` | First the applications it is built on |
+| `--here` | Don't use the application's runner |
+
+## Options for every command
+
+| Option | Effect |
+|---|---|
+| `--catalog FILE` | Instead of the nearest `catalog.toml` at or above this folder |
+| `--db FILE` | Instead of `$GARDEN_DB`, or `~/.garden/garden.db` |
+
+## Environment
+
+| Variable | Is |
+|---|---|
+| `GARDEN_DB` | The database file |
+| `GARDEN_INSTANCE` | What records call this machine |
+| `GARDEN_SYNC_URL`, `GARDEN_SYNC_TOKEN` | The team's [Sync](/docs/sync/) service, and your token for it |

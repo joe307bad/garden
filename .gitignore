@@ -3,5 +3,5 @@
 *.dSYM/
 /.blood/
 node_modules/
-/blog/dist/
+/site/dist/
 /.catalog.toml.lock

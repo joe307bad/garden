@@ -1,0 +1,27 @@
+---
+title: "Changing names"
+order: 9
+description: "How to rename anything, from a single use case to a whole folder of code."
+---
+
+Names here are expected to change. An `id` is what files and commands use; a `name` is what people read.
+
+| To change | Do |
+|---|---|
+| What people read | `rename` over MCP, with a `name` |
+| An id | `rename`, with an `id`. The old id is remembered |
+| The Garden app's own name | One line in `garden/app/name.blood` |
+| An application's folder, packages, programs and docs | `sh tools/rename.sh OLD NEW` |
+
+## Ids
+
+After an id changes, its history follows, applications and tickets that use it are updated, and the old path keeps working in commands. That is what `was` in the catalogue is for.
+
+## Code
+
+```sh
+sh tools/rename.sh sync relay
+git diff
+```
+
+This renames the application everywhere at once. [tools](/docs/tools/) says what it leaves alone, and how we know it works.

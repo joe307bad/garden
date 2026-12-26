@@ -1,0 +1,49 @@
+---
+title: "Garden"
+order: 0
+description: "Says whether software is finished and fast enough. Agents drive it over MCP, and people look at it in a Mac and iPhone app."
+---
+
+Garden answers three questions about everything you build:
+
+- **Is it finished?** Every use case has a test, and every test passes.
+- **May this be merged?** Every [ticket](/docs/garden/tickets/) has passed every gate.
+- **Is it fast enough?** Every limit you set holds, beyond doubt.
+
+<Shot src="garden-mac-scenario.png" alt="Garden for Mac, with applications, scenarios and use cases in its sidebar">Applications, their scenarios, and the use cases of each.</Shot>
+
+## Three levels
+
+| Level | Meaning | Example |
+|---|---|---|
+| **Application** | Something you ship. It can be built on others | Marrow, built on Vessel |
+| **Scenario** | One of its overarching features | Contain a program |
+| **Use case** | One thing that must work, with the command that proves it | A container can't mount |
+
+## Finished
+
+A use case is in one of four states:
+
+| State | Meaning |
+|---|---|
+| passing | its newest test passed |
+| failing | its newest test failed |
+| not run yet | it has a test, but no result |
+| without a test | known to be needed, and not built or not tested |
+
+An application is **feature complete** when all of its use cases pass, and all of those of everything it is built on. A missing test holds it back just as a failing one does.
+
+## Ready to release
+
+This is the stricter question, for one run of a whole application: every test passed **and** every [limit](/docs/garden/limits/) held.
+
+## Where to go next
+
+- [Quick start](/docs/garden/quick-start/) goes from nothing to a first result.
+- [Driving it with agents](/docs/garden/agents/) lists the MCP tools.
+- [Tickets and gates](/docs/garden/tickets/) says what must be true before a merge.
+- [The catalogue](/docs/garden/catalogue/) and [limits](/docs/garden/limits/) describe the two file formats.
+
+## What it can't do yet
+
+Generate load, set up environments or test data, compare a build with your own last release, start runs from an iPhone, stop GitHub from merging by itself, or send notifications.

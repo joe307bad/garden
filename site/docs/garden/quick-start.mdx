@@ -1,0 +1,54 @@
+---
+title: "Quick start"
+order: 1
+description: "Describe an application, run its first test and see it in Garden."
+---
+
+## Get the program
+
+```sh
+blood build garden.cli.main --target x86_64-unknown-linux-musl -o target/garden
+export PATH="$PWD/target:$PATH"
+```
+
+## Describe something
+
+Put a `catalog.toml` in your project's folder. Garden doesn't care what the project is written in.
+
+```toml
+[[app]]
+id = "shop"
+name = "Shop"
+about = "An online store."
+
+[[app.scenario]]
+id = "checkout"
+name = "Buy something"
+
+[[app.scenario.case]]
+id = "pay"
+name = "A card payment goes through"
+run = "sh tests/pay.sh"
+expect_output = "paid"
+
+[[app.scenario.case]]
+id = "refund"
+name = "A payment can be refunded"
+```
+
+`refund` has no `run`, so it is planned. It keeps Shop from being complete until someone tests it.
+
+## Run it
+
+```sh
+garden run shop/checkout/pay   # one use case
+garden run shop                # all of them
+garden status                  # how far every application is
+garden show shop               # why it isn't finished
+```
+
+`garden run` exits with `0` only if everything it ran passed, so it can hold back a pipeline.
+
+## Look at it
+
+Results are kept in `~/.garden/garden.db`. The Mac app reads the same file.

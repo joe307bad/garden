@@ -1,0 +1,53 @@
+---
+title: "The Mac and iPhone apps"
+order: 8
+description: "What the apps show, and where they get it."
+---
+
+Both apps show the same screens, from one description in `garden/app/`. There are three main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
+
+| View | Shows | Sidebar |
+|---|---|---|
+| **Tickets** | Every ticket and the [gates](/docs/garden/tickets/) it has passed | no |
+| **Tests** | Applications, scenarios and use cases, and how each test went | yes |
+| **Releases** | Which applications are ready for people, and their benchmarks and limits | no |
+
+<Note>
+
+The pictures here are from the version before the three views, so the switch and the tabs are missing from them.
+
+</Note>
+
+<Shot src="garden-mac-case.png" alt="A use case in Garden for Mac: its state, its test command and its history">One use case: its state, the command that proves it, and why it matters to the rest.</Shot>
+
+## On a Mac
+
+In Tests, the sidebar has all three levels. **Run** asks for the tests that are showing. The app itself is sandboxed and starts nothing, so keep this running in the project's folder:
+
+```sh
+garden work
+```
+
+It runs one request at a time: the use cases, never the benchmarks. The app shows the result by itself.
+
+**Refresh** reads the database again and stays where you are.
+
+`--show PATH` opens the app at a place:
+
+```sh
+open -n target/Garden.app --args --show vessel/isolate
+open -n target/Garden.app --args --show tickets/first-version
+open -n target/Garden.app --args --show releases/vessel
+```
+
+Before a Mac has any runs, the app shows the ones it was built with.
+
+## On an iPhone
+
+It opens on the tickets. The Tests tab lists the applications. Scenarios and use cases are a tap further each.
+
+<Shot narrow src="garden-phone-places.png" alt="Garden for iPhone listing the applications">The same applications on an iPhone.</Shot>
+
+## What they don't do
+
+An iPhone only shows: it has no Run button. Neither app changes tickets or the catalogue. That is for agents, over [MCP](/docs/garden/agents/).

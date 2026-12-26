@@ -1,0 +1,37 @@
+---
+title: "Records and sharing"
+order: 7
+description: "What Garden remembers about a run, and how a team shares it."
+---
+
+## What a record holds
+
+Every run makes one record, which is never changed afterwards:
+
+- the application, the version and the time
+- the machine: processor, cores, memory, system and how busy it was
+- each use case's path, whether it passed, why not, and how long it took
+- each benchmark with every sample, for every contender
+- each limit's answer and its reason
+
+`--json FILE` writes it as a file. The records behind the numbers on this site are in `docs/records/`.
+
+## The database
+
+Records and the catalogue are kept in one SQLite file, `~/.garden/garden.db`. Several Gardens can write to it at once.
+
+`garden import` adds record files to it. Importing one twice changes nothing.
+
+## With a team
+
+[Sync](/docs/sync/) keeps a team's databases in step:
+
+```sh
+export GARDEN_SYNC_URL=https://sync.example.org
+export GARDEN_SYNC_TOKEN=...
+garden sync --watch
+```
+
+It works offline: what can't be sent now stays queued. `--insecure` allows plain HTTP, which shows the token to everyone on the way.
+
+The iPhone app doesn't sync yet. It shows the records it was built with.
