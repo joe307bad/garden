@@ -17,7 +17,7 @@ json() { sed -n "s/.*\"$1\" *: *\"\\([^\"]*\\)\".*/\\1/p" | head -1; }
 admin() { t=$(curl -fsS -d client_id=admin-cli -d username=admin --data-urlencode "password=$KC_BOOTSTRAP_ADMIN_PASSWORD" -d grant_type=password "$kc/realms/master/protocol/openid-connect/token" | json access_token)
   m=$1; at=$2; shift 2; curl -fsS -X "$m" -H "Authorization: Bearer $t" -H 'Content-Type: application/json' "$kc/admin/realms/garden$at" "$@"; }
 person() { admin POST /users -d "{\"username\":\"$1\",\"enabled\":true,\"email\":\"$1@example.com\",\"firstName\":\"$1\",\"lastName\":\"$1\",\"attributes\":{$2},\"credentials\":[{\"type\":\"password\",\"value\":\"$1\",\"temporary\":false}]}"; }
-person rival '"team":["rivals"]'; person nobody ''
+person rival '"team":["rivals"]'; person newcomer ''; person other ''
 
 # `on DEVICE COMMAND...`; each device has a project of the same name, `shop`.
 on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_INSTANCE=$d GARDEN_DB="$work/$d.db" "$@" ); }
@@ -48,7 +48,10 @@ login phone rival rival || fail "the phone can't change teams"; hasnt "$(on phon
 on phone garden sync >/dev/null; on spy garden sync >/dev/null; hasnt "$(on spy garden list)" ours; echo "changing teams: ok"
 on phone garden logout >/dev/null; [ -z "$(on phone garden list)" ] || fail "signing out left the team's runs here"; echo "signing out: ok"
 
-if login lost nobody nobody; then fail "a login without a team got in"; fi; has "$(cat "$work/lost.log")" "isn't in a team yet"; echo "a login without a team: ok"
+# Somebody nobody has put in a team has one of their own, on all their devices, until they are put in one.
+login new newcomer newcomer || fail "somebody new can't sign in"; has "$(cat "$work/new.log")" "a team of your own"; [ -z "$(on new garden list)" ] || fail "somebody new sees other people's runs"
+project new "My Shop"; on new garden run shop --candidate mine >/dev/null; login new2 newcomer newcomer; has "$(on new2 garden list)" mine
+login else other other; [ -z "$(on else garden list)" ] || fail "two new people share a team"; on desk garden sync >/dev/null; hasnt "$(on desk garden list)" mine; echo "a team of one's own: ok"
 
 # Tokens are renewed, until the person is taken out.
 admin PUT "" -d '{"accessTokenLifespan":33}'; login late dev dev || fail "dev can't sign in"; sleep 40

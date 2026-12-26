@@ -35,7 +35,10 @@ pub fn Team.choose(typed: str, now: Option<Team>) -> Team fails { Invalid } {
 /// What a key or a login says about itself. Only the hub can check it; here it decides what to show,
 /// and whether two of them are for the same team.
 @derive(Eq, Show, std.Json)
-pub struct Holder { pub team: Option<str> = .None, pub preferred_username: Option<str> = .None }
+pub struct Holder { pub team: Option<str> = .None, pub preferred_username: Option<str> = .None, pub sub: Option<str> = .None }
+/// The team it is for. Somebody nobody has put in a team has one of their own, which the hub names
+/// after their account in the same way (`SYNC_LOGIN_OWN`).
+pub fn Holder.team_id(h: Holder) -> str { h.team.clone() ?? (h.sub.clone() ?? "") }
 pub fn Team.holder(t: Team) -> Holder {
     let parts = t.token.split(".")
     if parts.len() != 3 { return Holder {} }

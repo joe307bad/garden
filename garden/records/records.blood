@@ -178,7 +178,7 @@ pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.s
 pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let old = b.team()?
     let (same_hub, other_team) = match old {
-        .Some(o) => { let (was, now) = (o.team.holder().team ?? "", t.holder().team ?? ""); (o.team.url == t.url, was != "" && now != "" && was != now) }
+        .Some(o) => { let (was, now) = (o.team.holder().team_id(), t.holder().team_id()); (o.team.url == t.url, was != "" && now != "" && was != now) }
         .None => (false, false)
     }
     if other_team { b.all_sent()? }

@@ -42,16 +42,13 @@ A new hub has one user, `dev` with the password `dev`, in the team `home`.
 
 </Note>
 
-To add people, open `http://ADDRESS:PORT/admin/` on Keycloak's port and sign in as `admin`. Its password is `KC_BOOTSTRAP_ADMIN_PASSWORD` in `~/.marrow/garden-hub-marrow/settings`. Choose the realm **garden**, then **Users**, and fill in **Team**: people with the same team share everything, and only an administrator can change it.
+To add people, open `http://ADDRESS:PORT/admin/` on Keycloak's port and sign in as `admin`. Its password is `KC_BOOTSTRAP_ADMIN_PASSWORD` in `~/.marrow/garden-hub-marrow/settings`. Choose the realm **garden**, then **Users**, and fill in **Team**: people with the same team share everything, and only an administrator can change it. Somebody without a **Team** gets an empty one of their own.
 
 **Sign Out** takes the team's data off the device. So does signing in to another team, and nothing from the old one goes along. Garden refuses while something hasn't been sent yet. Somebody you disable loses access within five minutes.
 
 ### With Google
 
-This isn't set up or tested yet. Two things are needed first:
-
-- The hub needs a public name with HTTPS. Google doesn't send people back to a plain IP address.
-- Someone who is new has no team, and Garden turns them away until an administrator fills it in.
+This isn't set up or tested yet. The hub first needs a public name with HTTPS. Google doesn't send people back to a plain IP address.
 
 Then Google is added in Keycloak, under **Identity providers**, with a client ID and secret from Google. The apps don't change.
 

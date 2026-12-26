@@ -98,7 +98,7 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         loop { std.sys.Clock.sleep(std.time.millis(5000)); if garden.team.finish(mut book, 10000)? { break }; continue }
         let news = garden.team.meet(mut book, 10000, 0)?
         let h = (book.team()? ?? return complain("it didn't join")).team.holder()
-        std.sys.Stdio.write_out("signed in as ${h.preferred_username ?? "?"}, in the team ${h.team ?? "?"}: sent ${news.sent}, received ${news.received}\n") ?? ()
+        std.sys.Stdio.write_out("signed in as ${h.preferred_username ?? "?"}, in ${if h.team is .Some(t) { "the team $t" } else { "a team of your own" }}: sent ${news.sent}, received ${news.received}\n") ?? ()
         if news.trouble != "" { return complain(news.trouble) }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
