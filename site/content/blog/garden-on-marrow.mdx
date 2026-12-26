@@ -1,30 +1,35 @@
 ---
 title: Run Garden on Marrow
 date: "2026-12-26"
-description: One file and one command put a team's hub on our own operating system. How to deploy it, join your devices, and run tests from your phone.
+description: How to deploy Garden's hub on Marrow and Vessel, connect your devices, run tests from your phone, and boot Marrow in a virtual machine.
 ---
 
-Garden tells you whether software is finished and may be merged. It's most useful when every device shows the same answer, and for that it needs a **hub**: one machine that is always on and passes tickets, test runs and requests between the others.
+Garden tracks whether your software is finished: which tests pass, and which tickets are ready to merge. To show the same thing on every device, it needs a **hub**, a small server that keeps them in sync.
 
-That hub now runs on our own stack. [Marrow](/docs/marrow/), our small operating system, is the first program in a container. It starts Postgres, [Sync](/docs/sync/) and a daily backup, each in a container of [Vessel's](/docs/vessel/) runtime. One file describes all of it.
+This post deploys that hub on our own stack, connects devices to it and runs a test from a phone. It ends with how we host ours, and how to boot the same system in a virtual machine.
 
-This post sets one up from nothing, joins a phone to it and runs a test from there.
+## How it fits together
 
-## What you need
+```text
+Linux server
+└─ Docker container
+   └─ Marrow             the first program; starts and restarts the rest
+      ├─ Postgres        stores runs, tickets and requests
+      ├─ Sync            the devices connect to this
+      └─ Backup          one copy of the database a day
+```
 
-- A Linux machine that stays on, with Docker. Docker builds the system and holds the outermost container; Marrow and Vessel do the rest.
-- A private network that all your devices are on. We use [Tailscale](https://tailscale.com).
-- This repository, and [Blood](https://github.com/anomalyco/blood) 0.0.23.
+- [**Marrow**](/docs/marrow/) is a small operating system. Its init process reads a list of services, starts them in order and restarts any that stop.
+- [**Vessel**](/docs/vessel/) is our container runtime. It's built into Marrow, and each service above runs in its own Vessel container.
+- [**Sync**](/docs/sync/) copies changes between Postgres and a small database on each device, so the apps also work offline.
 
-<Note>
+Docker does two jobs here: it builds the image, and it runs the outer container.
 
-The hub speaks plain HTTP, so its address has to be on a private, encrypted network. Garden refuses a plain HTTP link to a public address.
+## Deploy the hub
 
-</Note>
+You need a Linux server with Docker, a private network such as [Tailscale](https://tailscale.com), this repository, and [Blood](https://github.com/anomalyco/blood) 0.0.23.
 
-## 1. Build the programs
-
-`marrow up` puts programs into the system, but doesn't compile them. Do that once, and again after an update:
+**1. Build the programs.** Each is one static binary:
 
 ```sh
 build() { blood build "$1" --target x86_64-unknown-linux-musl -o "$2"; }
@@ -36,9 +41,7 @@ build garden.cli.main   target/garden
 export PATH="$PWD/target:$PATH"
 ```
 
-## 2. Say where it listens
-
-`garden/hub/hub.toml` is the whole hub. The part to change is at the top. Use the machine's own private address, which `tailscale ip -4` prints:
+**2. Set the address.** `garden/hub/hub.toml` describes the whole hub. Change `listen` to the server's private address, which `tailscale ip -4` prints:
 
 ```toml
 [machine]
@@ -50,60 +53,59 @@ cpus = "2"
 folders = ["garden-hub-marrow-backups:/backups"]
 ```
 
-Below that are the settings and the services. This is Sync's part:
+The rest of the file lists the services. You don't need to change them, but this is what one looks like:
 
 ```toml
-[settings]
-SYNC_KEY = "{random}"
-SYNC_HOST = "{host}"
-SYNC_PORT = "{port}"
-
 [[service]]
 name = "sync"
-files = ["target/sync-service:/sync-service", "garden/hub/rules.yaml:/rules.yaml"]
+files = ["target/sync-service:/sync-service", "garden/hub/rules.yaml:/rules.yaml", "garden/hub/join.html:/join.html"]
 run = ["/sync-service"]
+env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_AUDIENCE=garden"]
 settings = true
 after = ["postgres"]
 ```
 
-`{host}` and `{port}` come from `listen`. `{random}` is made on the first start and kept in `~/.marrow`, where only you can read it. No secret is in the file or in the image, so the file can go in your repository.
+Passwords and keys aren't in this file. They are generated on the first start and saved in `~/.marrow`, readable only by you.
 
-## 3. Boot it
+**3. Start it.**
 
 ```sh
 target/bin/marrow up garden/hub/hub.toml
 ```
 
-It builds the system, boots it, and returns once Sync answers. Changing the hub works the same way: edit the file and run the command again. The new system is built first, and only then takes the old one's place. The data stays.
+The command returns once the hub answers. To change something later, edit the file and run it again. Your data and keys are kept.
 
-```sh
-target/bin/marrow status garden/hub/hub.toml
-target/bin/marrow logs garden/hub/hub.toml
-```
+<Note>
 
-## 4. Join your devices
+The hub uses plain HTTP, so keep it on a private, encrypted network. Garden refuses plain HTTP links to public addresses.
 
-Each device gets a link of its own. Make it on the hub's machine:
+</Note>
+
+## Connect a device
+
+Make one link per device, on the server:
 
 ```sh
 sh garden/hub/link.sh my-phone
 ```
 
-Open the link on the phone or Mac that has Garden, press **Open in Garden**, and agree. Nothing is joined until you do:
+On an iPhone or Mac with Garden installed, open the link, press **Open in Garden**, then **Join**:
 
-<Shot narrow src="garden-phone-join.png" alt="Garden on iPhone asking whether to join the team at an address, with the buttons Join and Not Now">A link only asks. This one is in a simulated iPhone.</Shot>
+<Shot narrow src="garden-phone-join.png" alt="Garden on iPhone asking whether to join the team at an address, with the buttons Join and Not Now">Opening a link only asks. Nothing is shared until you press Join.</Shot>
 
-On a computer without the app, use the command line:
+On a computer without the app:
 
 ```sh
 garden join 'LINK'
 ```
 
-A link holds a key that works for a year, and whoever has it can read and change what the team shares. Send it as you would a password.
+The link contains a key that is valid for a year and gives full access to the team's data. Treat it like a password.
 
-## 5. Give it something to show
+If the hub's address changes, enter the new one in the app under **Team > Hub Address** (version 0.0.2 and later), or run `garden join 100.64.0.1:9000`. The device keeps its key.
 
-Garden reads a file called `catalog.toml` in your project. It says what you ship, what has to work, and how to prove it:
+## Use it
+
+Describe your project in a `catalog.toml` in its folder. An application has scenarios, a scenario has use cases, and each use case has a command that tests it:
 
 ```toml
 [[app]]
@@ -120,56 +122,42 @@ name = "A card payment goes through"
 run = "sh tests/pay.sh"
 ```
 
-Run the tests of the whole application, or of one use case, from the project's folder:
+Run everything, or one use case:
 
 ```sh
 garden run shop
 garden run shop/buy/pay
 ```
 
-Every device in the team has the result a moment later. Tickets tie use cases to a pull request, and show which gates are left:
+The results show up on every connected device.
 
-<Shot src="garden-mac-tickets.png" alt="Garden for Mac showing tickets by application, each with five gates and whether it passed them">Tickets, and the five gates each has to pass before a merge.</Shot>
+<Shot src="garden-mac-tickets.png" alt="Garden for Mac showing tickets by application, each with five gates and whether it passed them">Tickets group use cases, and show what is left before a merge.</Shot>
 
-Agents can do all of this too: `garden mcp` offers the same things over MCP.
-
-## 6. Run tests from anywhere
-
-Keep this running on a computer that has the project:
+**To run tests from your phone**, leave this running on a computer that has the project:
 
 ```sh
 garden work
 ```
 
-Now press **Run** on a use case in the app, on any device, or type `garden ask shop/buy/pay`. The request goes through the hub, that computer runs the test, and the result comes back to everyone. On our own hub, one short test took 14 seconds from asking to seeing the result.
+Then press **Run** on a use case in the app. The request goes through the hub to that computer, and the result comes back to every device. On our hub, a short test took 14 seconds from request to result.
 
-A request only names a test. The command always comes from the catalogue in the folder where `garden work` runs, so nobody can send it one.
-
-## Move the hub
-
-Changed the port, or the machine's address? Edit `listen`, run `marrow up` again, and tell each device under **Team > Hub Address**. It keeps its key, so the new address and port are enough:
-
-```sh
-garden join 100.64.0.1:9000
-```
-
-The setting in the app is new in version 0.0.2.
+A request contains only the name of a test. The command comes from the `catalog.toml` on the computer that runs it, so a device can't send a command of its own.
 
 ## How we host ours
 
-This is the setup behind our own team, on one home server. The server has other jobs too, so nothing here takes it over:
+Our hub runs on a home server that also does other work.
 
-| Part | Runs in | Reached at |
+| Part | Runs in | Network |
 |---|---|---|
-| Marrow, the first program | One Docker container, limited to 2 processors and 768 MB | |
-| Postgres | A Vessel container inside Marrow | That machine only, on the port after the hub's |
-| Sync | A Vessel container inside Marrow | The server's Tailscale address, port 8447 |
-| Daily backup | A Vessel container inside Marrow | Writes to a folder on the server |
-| The worker that runs tests | A Docker container beside Marrow | Nothing connects to it |
+| Marrow | One Docker container, limited to 2 CPUs and 768 MB | |
+| Postgres | Vessel, inside Marrow | Only reachable from the server |
+| Sync | Vessel, inside Marrow | The server's Tailscale address, port 8447 |
+| Backup | Vessel, inside Marrow | Writes to a folder on the server |
+| Test worker | A Docker container next to Marrow | Accepts no connections |
 
-Our `hub.toml` is the one from this repository with three lines changed: `root`, because our copy is kept outside the repository, `listen`, for the server's Tailscale address, and `folders`, for where backups go.
+We use the `hub.toml` above with our own `root`, `listen` and `folders`. It used 24 MB of memory after starting and 31 MB an hour later, about the same as the plain Docker version it replaced.
 
-The worker is the part that hasn't moved in. It runs `garden work`, and the tests it runs start Docker containers themselves, so it needs Docker until Vessel can do what they ask for. This starts it, and it makes requests from any device work without a computer of yours being on:
+The worker is `garden work` in a container, so tests run without anyone's laptop being on. It isn't inside Marrow because our tests start Docker containers. To run one:
 
 ```sh
 docker build -t blood-toolchain toolchain
@@ -177,32 +165,37 @@ garden join 'LINK'
 sh garden/hub/hub.sh worker
 ```
 
-<Note>
+The worker controls Docker, which gives it root access to the server. Only share join links with people you trust.
 
-The worker controls Docker, which makes it as powerful as root on that machine. It only runs commands from the catalogue in its own folder, but give join links only to people you trust.
+Before switching, we tested the hub with two connected devices:
 
-</Note>
+| Test | Result |
+|---|---|
+| Restart the container | Postgres shut down cleanly; syncing resumed |
+| Kill Sync | Marrow restarted it |
+| Kill the whole container, like a power cut | Postgres recovered; no runs were lost |
+| Move to another port | Both devices reconnected with the same keys |
 
-## Marrow and Vessel in a virtual machine
+## Run Marrow in a virtual machine
 
-The hub's container shares the server's kernel. Marrow also boots as a machine of its own, with its own kernel and disks, and Vessel inside it. Today that gives you a small system for running containers. `marrow up` can't put the hub in one yet.
+In a container, Marrow shares the server's kernel. In a virtual machine it has its own kernel and disks, with Vessel inside for running containers. `marrow up` doesn't support this yet, so what you get here is a general system without the hub.
 
-These commands run the virtual machine inside a container, so nothing has to be installed. Build two more programs first, then pack the image, fetch a kernel and make a disk for data:
+QEMU runs in a container too, so there is nothing to install. Build the two extra programs, pack the image, download a kernel and create a data disk:
 
 ```sh
 build marrow.net.main target/marrow-net
 build vessel.cli.main target/vessel
 
 docker build -t marrow-tools marrow/image
-tools() { docker run --rm -it $KVM -v "$PWD:/src" -w /src marrow-tools "$@"; }
 [ ! -e /dev/kvm ] || KVM="--device /dev/kvm"
+tools() { docker run --rm -it $KVM -v "$PWD:/src" -w /src marrow-tools "$@"; }
 
 tools sh marrow/image/build.sh target/vm
 sudo curl -fLo target/vm/vmlinuz https://github.com/burmilla/os/releases/download/v3.0.0-beta5/vmlinuz
 tools sh -c 'truncate -s 2G target/vm/data.img && mkfs.ext4 -q target/vm/data.img'
 ```
 
-Then start it:
+Boot it:
 
 ```sh
 tools qemu-system-x86_64 -M q35 -accel kvm -accel tcg -cpu max -m 2048 -smp 2 -nographic -no-reboot \
@@ -212,43 +205,21 @@ tools qemu-system-x86_64 -M q35 -accel kvm -accel tcg -cpu max -m 2048 -smp 2 -n
   -nic user,model=virtio-net-pci
 ```
 
-You get Marrow's console. Vessel is there, and no Docker daemon is:
+You land in Marrow's console, where you can run a container with Vessel and shut down:
 
 ```sh
 vessel run --rm alpine:3.22 echo hello from a container
 poweroff
 ```
 
-Without `/dev/kvm` the machine is emulated, which works but is many times slower. Our home server is like that, and it's one reason our hub runs in a container. What you keep under `/var` stays in `data.img`.
+Files under `/var` are kept in `data.img`. Without `/dev/kvm` the machine is emulated and much slower.
 
-## What happens when things go wrong
+## Current limits
 
-One test does all of these to a real hub while two devices share through it:
+- The hub runs in a container, not yet in a virtual machine.
+- Docker is still needed, because Vessel can't build images yet.
+- The outer container isn't privileged, but it has more rights than a normal one. Only run services you trust in it.
+- You can't revoke one device's key, only all of them at once.
+- By default, backups are on the same disk as the hub. Put a folder on another disk in `folders` to change that.
 
-| We did this | Afterwards |
-|---|---|
-| Restarted the container | Postgres shut down cleanly, and sharing went on |
-| Killed Sync | Marrow started it again |
-| Killed the whole machine, as a power cut would | Postgres recovered, and no run was lost |
-| Moved it to another port | The devices followed with the same keys |
-
-A device keeps working without the hub, and catches up when it is back.
-
-There is a copy of the database for each of the last 14 days, in the volume `garden-hub-marrow-backups`. That is on the same disk as the hub. To keep them elsewhere, name a folder on another disk in `folders`:
-
-```toml
-folders = ["/mnt/other-disk/garden:/backups"]
-```
-
-## What it costs
-
-Our hub used 24 MB of memory right after a start, and 31 MB after an hour. The Docker version of the same hub used about 31 MB too, so Marrow and Vessel add no weight, but they don't save any either.
-
-## What's missing
-
-- **The hub can't run in a virtual machine yet.** Its container shares the server's kernel and network. It isn't privileged, but it has strong rights, so run only services you trust in it.
-- **Docker is still underneath.** It builds the images and holds the outermost container. Vessel can't build images yet.
-- **One key can't be taken back.** To end one, you have to end them all.
-- **It's new.** Our own team's data moved to it on the day this was written.
-
-The [reference for the file](/docs/marrow/up/) has every key, and [Share with a team](/docs/garden/team/) covers the rest.
+See the [`marrow up` reference](/docs/marrow/up/) for every option, and [Share with a team](/docs/garden/team/) for more on hubs.
