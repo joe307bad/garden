@@ -27,7 +27,7 @@ fn shown(m: Model) -> Vec<u64> {
 
 fn icon(product: str) -> plasma.Symbol { match product { "vessel" => .Container, "sync" => .Sync, "marrow" => .Server, "plasma" => .Drop, "garden" => .Leaf, _ => .Cube } }
 
-fn titled(name: str) -> str { if name == "" { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
+fn titled(name: str) -> str { if name.starts_with("oci ") { "OCI ${name[4..]}" } else if name == "" { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
 
 fn plural(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
