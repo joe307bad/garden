@@ -30,7 +30,7 @@ A use case is *passing*, *failing*, *not run yet* or *without a test*. An applic
 
 **Ready to release** is the stricter question for one run: every test passed and every performance guardrail held. A guardrail holds only if its whole 95% interval is on the right side.
 
-[`catalog.toml`](../catalog.toml) holds all of it. Benchmarks and guardrails are in each application's own file, such as [`vessel/garden.toml`](../vessel/garden.toml).
+[`catalog.toml`](../catalog.toml) holds what Garden shows, and [`checks.toml`](../checks.toml) the full list of tests that CI runs. Benchmarks and guardrails are in each application's own file, such as [`vessel/garden.toml`](../vessel/garden.toml).
 
 ### Tickets and gates
 
@@ -66,9 +66,9 @@ A change that would break the catalogue, such as applications that need each oth
 
 ```sh
 garden status                      # how far every application is
-garden show vessel/isolate         # one scenario and its use cases
-garden run vessel/isolate/mount    # one test
-garden run vessel                  # everything, with its benchmarks
+garden show plasma/production      # one scenario and its use cases
+garden run plasma/production/docs  # one test
+garden run plasma                  # everything, with its benchmarks
 garden tickets                     # what may be merged, and what is left
 garden work                        # runs what the apps ask for
 garden join LINK                   # shares all of it with a team

@@ -30,7 +30,9 @@ fn Home.write(h: Home) needs { std.sys.Fs, std.sys.Clock } fails { garden.core.I
     std.sys.Fs.rename(next, h.file) catch { e => fail garden.core.Invalid { at: h.file.clone(), why: "can't be written: $e" } }
 }
 /// Leaves a copy where the Mac app looks. Not being able to only matters to the app.
+/// A list by another name, such as one that only CI runs, isn't what the app or the team should see.
 fn Home.remember(h: Home, argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if h.file != WHERE && !h.file.ends_with("/$WHERE") { return }
     let path = book_path(argv)
     std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
     try {

@@ -17,10 +17,14 @@ rename() {
   [ ! -e "$new" ] || { echo "$new is taken" >&2; exit 2; }
   title=$(echo "$new" | cut -c1 | tr a-z A-Z)$(echo "$new" | cut -c2-)
   # The catalogue first: it keeps the old id beside the new one, so past results still count.
+  # catalog.toml may not have it; checks.toml has every application.
+  for list in checks.toml catalog.toml; do
+  grep -q "^id = \"$old\"" "$list" || continue
   printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"rename","version":"1"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"rename\",\"arguments\":{\"path\":\"$old\",\"name\":\"$title\",\"id\":\"$new\"}}}" \
-    | garden mcp | grep -q "Renamed $old" || { echo "the catalogue has no $old" >&2; exit 1; }
+    | GARDEN_CATALOG="$PWD/$list" garden mcp | grep -q "Renamed $old" || { echo "$list has no $old" >&2; exit 1; }
+  done
   files | grep -v '^docs/records/' | while read -r f; do
     case $f in *.png|*.jpg|*package-lock.json) continue ;; esac
     OLD=$old NEW=$new perl -0pi -e '
@@ -28,7 +32,7 @@ rename() {
       my $code = $ARGV =~ /\.(blood|sh|toml|ya?ml|json|lock)$|Dockerfile|\.gitignore$/;
       my @out;
       for (split /(?<=\n)/, $_) {
-        if ($ARGV =~ /catalog\.toml$/ && /^was = /) { push @out, $_; next }
+        if ($ARGV =~ /(catalog|checks)\.toml$/ && /^was = /) { push @out, $_; next }
         s/(?<![\w.])$o(?=\.(?!db\b)\w)/$n/g;                  # packages, and files such as NAME.json
         s/(?<![\w.])$o(?=\/(?!stream))/$n/g;                   # folders
         s/(?<![\w.])$o(?=[-_][a-z])/$n/g;                       # programs and symbols: NAME-load, NAME_main
@@ -52,10 +56,10 @@ if [ "${1:-}" != --check ]; then [ $# = 2 ] || { sed -n 2,5p "$0"; exit 2; }; cd
 
 copy="$root/target/rename-check"; rm -rf "$copy" "$copy.db"; mkdir -p "$copy"; cd "$root"
 git ls-files -co --exclude-standard | grep -vE '^site/(package-lock|content/)' | while read -r f; do [ -f "$f" ] || continue; mkdir -p "$copy/$(dirname "$f")"; cp "$f" "$copy/$f"; done
-cd "$copy"; export COPY=1 GARDEN_DB="$copy.db" GARDEN_CATALOG="$copy/catalog.toml"
+cd "$copy"; export COPY=1 GARDEN_DB="$copy.db"
 for pair in plasma:lattice sync:relay vessel:hull marrow:spine garden:orchard; do rename "${pair%:*}" "${pair#*:}"; done
 # What was recorded under the old names still counts under the new ones, ...
-garden import docs/records/*.json; garden show relay/copy/complete | head -1 | grep -q 'Relay (relay)'
+export GARDEN_CATALOG="$copy/checks.toml"; garden import docs/records/*.json; garden show relay/copy/complete | head -1 | grep -q 'Relay (relay)'
 garden show vessel >/dev/null
 # ... nothing still points at the old folders, ...
 if grep -rnE '(^|[^[:alnum:]_./-])(plasma|sync|vessel|marrow|garden)/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream'; then echo "old folders are still named"; exit 1; fi
