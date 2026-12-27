@@ -1,27 +1,43 @@
 ---
-title: "Records and sharing"
+title: "Evidence and recordings"
 order: 7
-description: "What Garden remembers about a run, and how a team shares it."
+description: "What Garden keeps from a test run, the video and screenshots of each test, and where they are kept."
 ---
 
-## What a record holds
+## What a run holds
 
-Every run makes one record, which is never changed afterwards:
+`add_evidence` with Robot's `output.xml` makes one recording of the run:
 
-- the application, the version and the time
-- the machine: processor, cores, memory, system and how busy it was
-- each use case's path, whether it passed, why not, and how long it took
-- each benchmark with every sample, for every contender
-- each limit's answer and its reason
+- the application, the ticket, the branch and commit, the machine and the time
+- each test's name, file and tags, whether it passed, why not, and how long it took
+- each test's screenshots, each with the step it belongs to
+- each test's video, or why there is none
 
-`--json FILE` writes it as a file. The records behind the numbers on this site are in `docs/records/`.
+Each test also keeps its newest result, which is what the apps and the gates look at. Rerunning one test changes only that test.
 
-## The database
+## Recording a run
 
-Records and the catalogue are kept in one SQLite file, `~/.garden/garden.db`. Several Gardens can write to it at once.
+Garden ships a small Robot Framework listener. `start_run` answers with the `robot` command that uses it, so the tests need no code for it. `garden listener FILE` writes it out, for running by hand.
 
-`garden import` adds record files to it. Importing one twice changes nothing.
+- **A video of each test** wherever the machine can make one, with `screencapture` on a Mac or `ffmpeg`. If it can't, the test still counts, and its page says why.
+- **Screenshots at moments that matter:** after a step that changes the screen, when a test fails, at the end, and every few seconds during a long step. A picture that looks the same as the last one is dropped.
+- **On a Mac,** `GARDEN_WINDOW=APP` keeps the pictures and the video to that app's window, so nothing else on the screen is recorded.
+- **Tests can still take their own.** Those tagged with an AC are what the screenshot gate looks at.
 
-## With a team
+<Note>
 
-A device that has joined a [team](/docs/garden/team/) sends its records and fetches the others' by itself. Offline, they wait in this file. Until a phone has joined, it shows the records it was built with.
+A recording shows whatever is on the screen. Use made-up accounts and data in tests.
+
+</Note>
+
+## Other evidence
+
+`add_evidence` also takes a `number`, a `picture` or a `link` for one gate of a ticket. Each keeps the commit it is about, and a newer one for the same gate replaces the older.
+
+## Where it is kept
+
+Everything is in one SQLite file, `~/.garden/garden.db`, or `$GARDEN_DB`. Several Gardens can write to it at once.
+
+Pictures and videos are too big to sync as rows. They go to a store of files on the hub, kept apart for each [team](/docs/garden/team/). Results sync at once; a device fetches a picture or a video when a page shows it. Each file is named by its contents, so the same picture is only kept and sent once.
+
+The newest run of each test, and every run a ticket relies on, are kept. Older ones are deleted, with the files only they had.

@@ -1,10 +1,10 @@
 ---
 title: "Driving it with agents"
 order: 2
-description: "Connect an agent over MCP, and the twelve tools it gets."
+description: "Connect an agent over MCP, and the thirteen tools it gets."
 ---
 
-Garden is made to be run by agents. Describing an application, testing it and reading the results are all MCP tools. Only importing records and syncing with a team are left to the command line.
+Garden is made to be driven by agents. Describing an application, planning a ticket, taking a turn to test and handing in the results are all MCP tools. Garden runs nothing: the agent writes and runs the tests itself.
 
 ## Connect
 
@@ -18,96 +18,122 @@ This repository has a `.mcp.json`, so an agent that opens the folder finds Garde
 }
 ```
 
-It speaks over standard input and output, and uses the nearest `catalog.toml` at or above the folder it starts in.
+It speaks over standard input and output. It keeps everything in `$GARDEN_DB`, or `~/.garden/garden.db`.
 
-<Note>
+## Writing and rerunning tests
 
-`run` starts the commands in the catalogue, and an agent can change the catalogue. Only connect agents you would let use a shell.
+- **Robot tests are ordinary files in the repository.** The agent adds and edits them as it does any code. No tool creates, changes or deletes a test.
+- **Tags tie a test to Garden:** its use case, such as `case:shop/checkout/pay`, and the criteria it proves, such as `AC-1`. Garden finds the tests by reading the `.robot` files in the tests folder.
+- **The loop is short:** edit the file, run just that test, fix, run again. The agent keeps its turn for the whole loop.
+- **One call reports a run:** `add_evidence` takes `output.xml`. Rerunning one test changes only that test.
+- **For the gates,** only results from the pull request's newest commit count. So the agent finishes with one full run of the ticket's tests.
 
-</Note>
+## A queue on each machine
+
+Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. So each machine has its own queue, and every Garden MCP on the machine shares it.
+
+- One version of an application runs at a time; the next waits.
+- Different applications may run side by side, unless one needs the whole screen, as a Mac app's tests do. `save_app` with `"screen": true` says so.
+- A turn ends with `end_run`, or by itself when the Garden MCP holding it stops.
+- Machines never wait for each other. The queue works without a hub, and the apps show every machine's.
 
 ## The tools
 
 ### status
 
-Every application, how many of its use cases pass, and what keeps it from being complete. It takes no arguments and is the place to start.
+Every application with its use cases and how their tests last went, every ticket with how many gates it has passed, and every machine's queue. It takes no arguments and is the place to start.
 
 ### show
 
-What is at a `path`, and how each use case went last time. For a single use case it also shows the test command.
+An application, scenario or use case at a `path`: what is in it, the Robot tests tagged with it, how each last went with its pictures and video, and the tickets that touch it.
 
 ### save_app
 
-Adds an application, or changes the one with this `id`. It takes `name`, `about`, `symbol`, `needs`, `on`, `runner`, `bench` and `gates`. An empty list of `gates` brings the [usual ones](/docs/garden/tickets/) back.
+Adds an application, or changes the one with this `id`. It takes `name`, `about`, `symbol`, `project`, `tests`, `screen` and `gates`. `project` and `tests` are each a `git` address and a `folder`, and can be the same repository. See [where projects and tests live](#where-projects-and-tests-live).
 
 ### save_scenario
 
-Adds or changes a scenario of an `app`, together with any of its use cases:
+Adds or changes a scenario of an `app`, together with any of its use cases. Each use case has an `id`, a `name` and an `about`.
 
-```json
-{
-  "app": "shop",
-  "id": "checkout",
-  "name": "Buy something",
-  "cases": [
-    { "id": "pay", "name": "A card payment goes through", "run": "sh tests/pay.sh" },
-    { "id": "refund", "name": "A payment can be refunded" }
-  ]
-}
-```
+### rename
+
+Gives an application, scenario or use case (`path`), or a `ticket`, a new `name`, a new `id`, or both. See [Changing names](/docs/garden/names/).
+
+### remove
+
+Takes whatever is at `path`, or a `ticket`, away.
 
 ### tickets
 
-Every [ticket](/docs/garden/tickets/), how many gates it has passed, and what is left before it may be merged.
+Every [ticket](/docs/garden/tickets/), how many of its gates it has passed, and what is left.
 
 ### show_ticket
 
-One ticket: its gates, acceptance criteria, use cases and screenshots.
+A ticket's plan, each gate passed or not and why, and each acceptance criterion with its test and screenshot.
 
 ### save_ticket
 
-Adds a ticket, or changes the one with this `id`:
+Adds a ticket with its plan, or changes it:
 
 ```json
 {
   "id": "checkout",
   "name": "Pay by card",
-  "criteria": ["A card payment goes through"],
+  "app": "shop",
+  "goal": "People can pay by card.",
+  "users_see": "A card form at checkout, and a receipt.",
+  "criteria": ["A card payment goes through", "A declined card is explained"],
+  "mockups": ["docs/mockups/checkout.png"],
   "cases": ["shop/checkout/pay"],
-  "shots": ["docs/shots/checkout.png"],
   "pr": "https://github.com/you/shop/pull/12"
 }
 ```
 
-The use cases must already be in the catalogue. A list you give replaces the old one. There is no way to mark a gate as passed.
+The criteria are numbered in order: the first is `AC-1`. A list you give replaces the old one. `gates` adds gates of the ticket's own.
 
-### check_ticket
+### start_run
 
-Looks at the pull request and runs an application's own gates, then shows the ticket. It doesn't run the use cases: that is `run`.
+Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this checkout's, if left out), for a `ticket`. It answers at once: either it is your turn, with the `robot` command that records the run, or what you are waiting for. Ask again in a while; you keep your place.
 
-### rename
+### end_run
 
-Gives whatever is at `path`, or a `ticket`, a new `name`, a new `id`, or both. See [Changing names](/docs/garden/names/).
+Ends your turn on this machine, so the next may start.
 
-### remove
+### add_evidence
 
-Takes whatever is at `path`, or a `ticket`, out of the catalogue. Its past runs are kept.
+Hands Garden what proves something. Give one of:
 
-### run
+- `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested.
+- `number`, `picture` or `link`, for one `gate` of a `ticket`. A `link` for the gate `pr` sets the ticket's pull request.
 
-Runs the tests at `path` and records the result. `benchmarks` also measures and judges a whole application. `with_needs` first runs the applications it is built on.
+### check_gates
 
-### diagnose
+Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket. It needs the GitHub command line, `gh`, signed in.
 
-Looks at this machine for everything the catalogue's tests need here, as `garden doctor` does, and records it for the team. Answers with what every machine of the team last found, and how to get what is missing.
+## Where projects and tests live
 
-### history
+The team says where each application's project and tests are, and that is synced. On one machine they can be somewhere else, and that is never synced:
 
-An `app`'s runs, newest first: when, where, which version, and what failed. `limit` says how many.
+- `GARDEN_PROJECT_SHOP` and `GARDEN_TESTS_SHOP`: the app's id in capitals, `-` as `_`.
+- Or `~/.garden/places.toml`, or the file in `$GARDEN_PLACES`:
+
+```toml
+[shop]
+project = "/work/shop"
+tests = "/work/shop-tests"
+```
+
+Without either, Garden uses the checkout the agent works in, if it is the project's repository.
+
+## In a headless cloud agent
+
+It is the same `garden mcp`, with no app or browser. Set `GARDEN_HUB` to the team's [link](/docs/garden/team/#add-a-device-with-a-link), kept as a secret, and `GARDEN_MACHINE` to what the queues should call it. Each change is sent to the hub before the tool answers, and the answer says whether it got there.
+
+The hub must be reachable from the cloud, for example over Tailscale. Web tests run there on Linux; tests of the Mac and iPhone apps need a Mac.
 
 ## What an agent can rely on
 
 - **What a call leaves out stays as it was.** Nothing is deleted by omission.
-- **A bad change is refused with the reason**, and changes nothing. Applications that need each other in a circle are one example.
-- **Several agents can work at once.** Each change starts from what the last one left, and an agent that dies blocks nobody.
-- **Edits by hand are seen at once.** The catalogue is read again for every call.
+- **A bad change is refused with the reason**, and changes nothing.
+- **Several agents can work at once.** Each change starts from what the last one left.
+- **Nobody can tick a gate.** Garden works each one out from the evidence.

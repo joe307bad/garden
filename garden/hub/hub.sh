@@ -22,7 +22,7 @@ case ${1:-} in
     address=${2:?give the address to listen on, such as 100.64.0.1:8437}; port=${address##*:} dbport=$((${address##*:} + 1)); password=$(secret password); secret key >/dev/null
     printf '%s' "$address" > "$dir/address"
     printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_DB=garden\n' "$password" > "$dir/postgres.env"
-    printf 'SYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\n' "$password" "$dbport" "$(cat "$dir/key")" "${address%:*}" "$port" > "$dir/sync.env"
+    printf 'SYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\nSYNC_FILES=/files\n' "$password" "$dbport" "$(cat "$dir/key")" "${address%:*}" "$port" > "$dir/sync.env"
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     cp "$root/target/sync-service" "$here/rules.yaml" "$here/join.html" "$here/Dockerfile" "$work"; chmod 755 "$work" "$work/sync-service"; chmod 644 "$work/rules.yaml" "$work/join.html"
     docker build -q -t "$HUB-sync" "$work" >/dev/null
@@ -34,8 +34,14 @@ case ${1:-} in
     sql() { docker exec -i "$HUB-db" psql -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres garden "$@"; }
     n=0; until sql -c 'select 1' >/dev/null 2>&1; do n=$((n+1)); [ $n -lt 60 ] || { docker logs --tail 20 "$HUB-db"; exit 1; }; sleep 1; done
     [ "$(sql -c "select to_regclass('runs') is not null")" = t ] || sql -1 < "$here/schema.sql"
+    # A hub made before Garden kept its own plans and evidence gets their tables.
+    for t in machines:report apps:app tickets:ticket tests:test recordings:recording turns:turn; do
+      sql -c "create table if not exists ${t%:*} (id text NOT NULL, team text NOT NULL, at text NOT NULL, ${t#*:} text NOT NULL, PRIMARY KEY (team, id))"
+    done
+    # Pictures and videos. Sync runs as nobody; the folder above this one is the owner's alone.
+    mkdir -p "$dir/files"; chmod 0777 "$dir/files"
     docker run -d --name "$HUB-sync" --network host --restart unless-stopped --cpus 2 -m 512m --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --log-opt max-size=5m --env-file "$dir/sync.env" "$HUB-sync" >/dev/null
+      --log-opt max-size=5m --env-file "$dir/sync.env" -v "$dir/files:/files" "$HUB-sync" >/dev/null
     n=0; until docker logs "$HUB-sync" 2>&1 | grep -q 'listening on port'; do n=$((n+1)); [ $n -lt 30 ] || { docker logs --tail 20 "$HUB-sync"; exit 1; }; sleep 1; done
     docker logs --tail 1 "$HUB-sync"; echo "the hub is up at http://$address" ;;
   link)

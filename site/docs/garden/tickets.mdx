@@ -1,12 +1,27 @@
 ---
 title: "Tickets and gates"
 order: 3
-description: "What must be true before work is merged, and how Garden finds out by itself."
+description: "A plan for each piece of work, what must be true before it is merged, and how Garden finds out by itself."
 ---
 
-A **ticket** is work to be merged. It holds one or more use cases, from one application or several. **Gates** are what it must pass first.
+A **ticket** is work to be merged. It holds one plan, for one application, and the use cases the work adds or changes. **Gates** are what it must pass first.
 
-A ticket is ready to merge when it has use cases and has passed every gate. Nobody can tick a gate by hand: Garden works each one out.
+Nobody can tick a gate by hand, and no agent's word counts. Garden works each one out from the plan, the Robot results and what was handed in.
+
+## The plan
+
+An agent writes it with `save_ticket`:
+
+| Part | Is |
+|---|---|
+| `goal` | What the work is for |
+| `users_see` | What people will see when it is done |
+| `mockups` | Pictures of it: image files, or https addresses |
+| `criteria` | Acceptance criteria, numbered `AC-1`, `AC-2` and so on in order |
+| `cases` | The use cases it adds or changes, as `app/scenario/case` |
+| `pr`, `branch` | The pull request, and the branch it is on |
+
+A test proves a criterion when it is tagged with its number, such as `AC-1`. If the ticket names use cases, the test must also be tagged with one of them.
 
 ## The usual gates
 
@@ -14,60 +29,53 @@ An application that says nothing about gates gets these five:
 
 | Gate | Passes when |
 |---|---|
-| Ticket AC defined | The ticket has acceptance criteria |
-| E2E test written | Every use case has a test |
-| E2E test passed | The newest run of every use case passed |
-| Screenshots in ticket | The ticket lists at least one screenshot, and the files were there when it was saved |
-| Screenshots in PR | The pull request's text or a comment has a picture |
+| AC written | The plan has acceptance criteria |
+| Every AC has a test | A Robot test is tagged with each AC |
+| Every test passed | Each of those passed, at the pull request's newest commit |
+| Every AC has a screenshot | Each AC has a passing test with a screenshot, at that commit |
+| PR added | The ticket has its pull request |
 
-The last one needs the GitHub command line, `gh`, signed in where Garden runs.
+## Stale results
+
+Every result names the commit it tested. Only results from the pull request's newest commit count. So a new commit reopens the test and screenshot gates, until the agent runs the ticket's tests again.
 
 ## Gates of your own
 
-An application can replace the usual gates with its own:
+An application can replace the usual gates with its own, in `gates` of `save_app`. A ticket can add more, in `gates` of `save_ticket`, with ids its application's gates don't use. It must pass both.
 
-```toml
-[[app]]
-id = "shop"
-name = "Shop"
+A gate has an `id`, a `name`, and `needs`, the evidence it asks for:
 
-[[app.gate]]
-id = "tests"
-name = "E2E test passed"
-check = "tests-passed"
+| `needs` | Passes when |
+|---|---|
+| `criteria` | The plan has acceptance criteria |
+| `tests` | Every AC has a test |
+| `results` | Every AC's tests passed at the newest commit |
+| `pictures` | Every AC has a screenshot at the newest commit |
+| `link` | An address was handed in. For the gate `pr`, the ticket's pull request |
+| `picture` | A picture was handed in |
+| `number` | A number was handed in, and it is `under` or `over` the limit. See [Benchmarks and limits](/docs/garden/limits/) |
 
-[[app.gate]]
-id = "review"
-name = "Reviewed"
-run = "sh tools/reviewed.sh"
+```json
+{
+  "id": "shop",
+  "gates": [
+    { "id": "passed", "name": "Every test passed", "needs": "results" },
+    { "id": "pr", "name": "PR added", "needs": "link" },
+    { "id": "launch", "name": "Launch to window", "needs": "number", "unit": "ms", "under": 300 }
+  ]
+}
 ```
 
-`check` is `criteria`, `tests-written`, `tests-passed`, `screenshots`, `pr-screenshots` or `command`. Without it, a gate is a command: it passes when `run` ends with `0`. The command gets the ticket's id in `$GARDEN_TICKET` and the pull request's address in `$GARDEN_PR`.
-
-A ticket that touches several applications must pass the gates of all of them. The same gate is asked only once, and a gate about tests looks only at the use cases of the applications that have it.
+An empty list of `gates` brings the usual ones back.
 
 ## Checking a ticket
 
-Garden always knows how the first four usual gates stand. The pull request and your own commands it has to go and look at:
+Agents call `check_gates`. It asks GitHub for the pull request's newest commit, reads the tests' files again, and works out every gate. It needs the GitHub command line, `gh`, signed in.
 
 ```sh
-garden ticket checkout --check
+garden ticket checkout
 ```
 
-Agents use `check_ticket`. The answer is kept in the catalogue, and is dropped when the ticket gets another pull request. It isn't dropped when the same pull request changes, so check again before merging.
-
-`garden ticket` exits with `0` only if the ticket is ready, so it can hold back a merge. GitHub doesn't ask by itself: a pipeline of yours has to run it.
-
-## In the catalogue
-
-```toml
-[[ticket]]
-id = "checkout"
-name = "Pay by card"
-criteria = ["A card payment goes through", "A declined card is explained"]
-cases = ["shop/checkout/pay", "shop/checkout/declined"]
-shots = ["docs/shots/checkout.png"]
-pr = "https://github.com/you/shop/pull/12"
-```
+`garden ticket` shows how the ticket stood when it was last checked, and exits with `0` only if it is through every gate. So it can hold back a merge. GitHub doesn't ask by itself: a pipeline of yours has to run it.
 
 Tickets follow their use cases when those get another id, and forget them when they are removed.

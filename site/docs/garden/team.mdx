@@ -1,10 +1,10 @@
 ---
 title: "Share with a team"
 order: 8
-description: "A hub in containers keeps every Mac, iPhone and server on the same tickets, runs and catalogue."
+description: "A hub in containers keeps every Mac, iPhone, server and cloud agent on the same applications, tickets, results and queues."
 ---
 
-A **hub** is [Sync](/docs/sync/), a Postgres database, Keycloak for signing in and a daily backup, on a machine that is always on. Every Garden that joins shares its runs, its catalogue and its requests for tests. Each keeps working without the hub, and catches up later.
+A **hub** is [Sync](/docs/sync/), a Postgres database, Keycloak for signing in, a store for pictures and videos, and a daily backup, on a machine that is always on. Every Garden that joins shares its applications, tickets, test results, recordings and queues. Each keeps working without the hub, and catches up later.
 
 [Run Garden on Marrow](/blog/garden-on-marrow/) goes through all of it step by step.
 
@@ -29,7 +29,7 @@ The hub speaks plain HTTP, so give it an address on a private, encrypted network
 
 ## Sign in
 
-People sign in with [Keycloak](https://www.keycloak.org), which is a service of the hub, on the port two after it. Each login is in one team, and sees only that team's tickets, runs and requests.
+People sign in with [Keycloak](https://www.keycloak.org), which is a service of the hub, on the port two after it. Each login is in one team, and sees only that team's applications, tickets and results.
 
 - **iPhone or Mac:** press the Team button, type the hub's address and port, and press Sign In. A page opens in the browser. Sign in there and allow Garden.
 - **Command line:** `garden login 100.64.0.1:8447` prints the page to open.
@@ -54,7 +54,7 @@ Then Google is added in Keycloak, under **Identity providers**, with a client ID
 
 ## Add a device with a link
 
-A server or a worker has nobody to sign in. It gets a link instead, and so can any other device.
+A server or a cloud agent has nobody to sign in. It gets a link instead, and so can any other device.
 
 Make a link for each device, on the hub's machine:
 
@@ -64,6 +64,7 @@ sh garden/hub/link.sh my-phone
 
 - **iPhone or Mac:** install Garden, open the link on that device, press Open in Garden, and agree to join. The Team button shows how it goes from then on.
 - **Command line:** `garden join 'LINK'`.
+- **A headless agent:** set `GARDEN_HUB` to the link, kept as a secret, and `GARDEN_MACHINE` to what its queue should be called. `garden mcp` joins by itself when it starts, and sends each change to the hub before a tool answers. The hub must be reachable from where the agent runs, for example over Tailscale.
 
 The link holds a key that works for a year. Whoever has it can read and change what the team shares, so send it as you would a password. One key can't be taken back alone: deleting the `SYNC_KEY` line from `~/.marrow/garden-hub-marrow/settings` and running `up` ends all of them.
 
@@ -73,27 +74,9 @@ The app shows the hub it uses under **Team > Hub Address**. After a hub has move
 
 What the device has recorded stays on it, and goes to the new hub too.
 
-## Ask from anywhere
+## Pictures and videos
 
-On one machine that has the project's folder, keep this running:
-
-```sh
-garden work
-```
-
-Or let the hub's machine do it, in a container that starts again with it. This needs the project's folder there, `target/garden` and the `blood-toolchain` image:
-
-```sh
-sh garden/hub/hub.sh worker
-```
-
-<Note>
-
-The worker controls Docker, which makes it as powerful as root on that machine. Anyone with a join link can have it start the tests in the catalogue.
-
-</Note>
-
-**Run** in the app on any device then runs the tests there, and the result appears everywhere. Only commands in that folder's own catalogue are ever started; a request just names one. A test that needs a Mac waits for a Mac that runs `garden work`.
+Screenshots, videos and mockups are too big to sync as rows. The hub keeps them in a store of files, apart for each team, and only the hub that `marrow up` starts has it. A device fetches one when a page shows it.
 
 ## Look after the hub
 
@@ -105,4 +88,4 @@ The worker controls Docker, which makes it as powerful as root on that machine. 
 
 A backup is made every day into the volume `garden-hub-marrow-backups`, and the newest 14 are kept. To have them on another disk, name a folder there in `folders`.
 
-`garden/hub/hub.sh up ADDRESS:PORT` starts the same hub in Docker containers, without Marrow. It has data and links of its own.
+`garden/hub/hub.sh up ADDRESS:PORT` starts a smaller hub in Docker containers, without Marrow: Sync, Postgres and the backup. It has data and links of its own.

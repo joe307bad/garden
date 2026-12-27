@@ -5,44 +5,28 @@ description: "Every command and option of garden."
 ---
 
 ```text
-garden status                      how far every application is
+garden mcp                         serves Garden to an agent, over standard input
+garden status                      every application, ticket and queue
 garden show PATH                   an application, a scenario or a use case
-garden run PATH [options]          runs its tests, and an application's benchmarks
-garden tickets                     every ticket, and what is left before it may be merged
-garden ticket ID [--check]         one ticket; --check looks at its pull request first
-garden ask PATH                    leaves tests for garden work, as the apps do
-garden work [--once]               runs what was asked for, until stopped
-garden doctor                      what this machine needs for the tests, and what the team's have
-garden mcp                         serves all of this to agents
-garden import FILE.json...         adds records from elsewhere
-garden list                        past runs
-garden join LINK                   shares with a team from now on
+garden tickets                     every ticket, and how many gates it has passed
+garden ticket ID                   one ticket: its plan, gates and evidence
+garden login ADDRESS               signs in at a hub, on a page in the browser
+garden logout                      leaves the team, and takes its data off this machine
+garden join LINK                   shares with a team from now on; its hub gives the link
 garden sync [--watch]              sends and fetches now, or until stopped
+garden listener FILE               writes the Robot listener that records runs
 ```
 
-## What doctor looks for
+`PATH` is `app`, `app/scenario` or `app/scenario/case`.
 
-`garden doctor` reads what each test needs from the catalogue itself: the commands and files its `run` names, and the commands the scripts it starts call. Then it looks for what the system needs underneath them: Xcode and an iOS 26 simulator for `xcrun`, a C compiler that Blood can link with for `blood`, and Docker that answers for `docker`. It also checks the team's hub and the git checkout. Every missing thing comes with how to get it.
+Garden runs nothing. An agent runs the tests and hands in the evidence, through `garden mcp`. The commands here only look, and share with a [team](/docs/garden/team/).
 
-It only looks at applications whose `on` fits this machine. It exits with `0` only if nothing is missing. What it finds goes to the team, and the apps show it under **Diagnostics**. `garden work` looks too, when it starts and every ten minutes.
-
-## Options for run
-
-| Option | Effect |
-|---|---|
-| `--no-benchmarks` | Only the use cases |
-| `--only BENCHMARK` | One benchmark |
-| `--samples N` | More or fewer samples |
-| `--candidate NAME` | What to call this version. Usually the commit |
-| `--json FILE` | Also writes the record to a file |
-| `--with-needs` | First the applications it is built on |
-| `--here` | Don't use the application's runner |
+`garden ticket` exits with `0` only if the ticket is through every gate.
 
 ## Options for every command
 
 | Option | Effect |
 |---|---|
-| `--catalog FILE` | Instead of the nearest `catalog.toml` at or above this folder. The apps and the team only see a file with that name |
 | `--db FILE` | Instead of `$GARDEN_DB`, or `~/.garden/garden.db` |
 
 ## Environment
@@ -50,4 +34,8 @@ It only looks at applications whose `on` fits this machine. It exits with `0` on
 | Variable | Is |
 |---|---|
 | `GARDEN_DB` | The database file |
-| `GARDEN_INSTANCE` | What records call this machine |
+| `GARDEN_HUB` | A team's link. A headless machine joins with it when `garden mcp` starts |
+| `GARDEN_MACHINE` | What queues and results call this machine. Its host name, unless given |
+| `GARDEN_PROJECT_APP`, `GARDEN_TESTS_APP` | Where an application's project and tests are on this machine. `APP` is its id in capitals, `-` as `_` |
+| `GARDEN_PLACES` | A file of those places, instead of `~/.garden/places.toml` |
+| `GARDEN_WINDOW` | On a Mac, the app whose window the listener records |

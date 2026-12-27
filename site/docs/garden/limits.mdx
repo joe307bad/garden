@@ -1,19 +1,45 @@
 ---
 title: "Benchmarks and limits"
 order: 5
-description: "How to measure an application against rivals, and what it takes for a limit to hold."
+description: "A benchmark is a gate with a number. How it is set, measured and judged."
 ---
 
-An application's `bench` file lists what to measure and what must be true.
+Garden knows nothing special about benchmarks. A benchmark is a [gate](/docs/garden/tickets/#gates-of-your-own) with a number and a limit, such as "launch to window, under 300 ms". Each type of project has different ones.
 
-## A benchmark
+## A number gate
+
+```json
+{ "id": "launch", "name": "Launch to window", "needs": "number", "unit": "ms", "under": 300 }
+```
+
+| Key | Meaning |
+|---|---|
+| `needs` | `number` |
+| `unit` | What it is measured in. Only for reading |
+| `under` | The number must be below this |
+| `over` | The number must be above this |
+
+A number gate has exactly one of `under` and `over`, and no other gate has either.
+
+## Measuring
+
+The agent measures, however suits the project, and hands in the number:
+
+```json
+{ "ticket": "checkout", "gate": "launch", "number": 212 }
+```
+
+That is `add_evidence`. Garden keeps the commit it was measured at, compares the number with the limit, and says both. A newer number for the same gate replaces the older.
+
+## In this repository's CI
+
+This repository's own CI measures Vessel, Marrow and Sync with `checks`, a small program in `tools/checks`. It reads `checks.toml` and each application's bench file, such as `vessel/garden.toml`. Garden doesn't read either.
 
 ```toml
 [[benchmark]]
 name = "run --rm"
 run = "vessel run --rm alpine true"
 samples = 40
-warmup = 3
 
 [[benchmark.baseline]]
 name = "docker"
@@ -24,30 +50,9 @@ benchmark = "run --rm"
 of = "docker"
 ```
 
-| Key | Meaning | Unless given |
-|---|---|---|
-| `run` | The command to measure | required |
-| `before` | A command to run before each sample, not measured | none |
-| `metric` | `wall` for how long it takes, `printed` for a number it prints | `wall` |
-| `unit` | The unit of a printed number | `ms` |
-| `samples` | How many to take, at least 5 | 30 |
-| `warmup` | Runs to throw away first | 3 |
-| `settle_ms` | A pause before each run | 0 |
+A `[[guardrail]]` names a `benchmark` and either `under`, a number the median must stay below, or `of`, a rival it must be no worse than. `within = 10` allows it to be 10% worse.
 
-Smaller is always better. Each `[[benchmark.baseline]]` is a rival, with its own `name`, `run` and `before`.
-
-## A limit
-
-A `[[guardrail]]` names a `benchmark` and exactly one of:
-
-- `under`: the median must stay below this number.
-- `of`: the median must be no worse than this rival's. `within = 10` allows it to be 10% worse.
-
-A misspelt key is an error. Ignoring it could silently drop a limit.
-
-## How contenders are compared
-
-Contenders take turns in a shuffled order, so a busy moment hurts them equally. Garden then resamples the results to find the range that the true median, or the ratio of two medians, lies in with 95% confidence.
+Contenders take turns in a shuffled order, so a busy moment hurts them equally. `checks` then resamples the results to find the range that the true median, or the ratio of two medians, lies in with 95% confidence.
 
 ## The three answers
 
@@ -57,4 +62,4 @@ Contenders take turns in a shuffled order, so a busy moment hurts them equally. 
 | **FAILS** | The whole range is on the wrong side | Fix it |
 | unsure | The range crosses the limit | Take more samples, or find a quieter machine |
 
-Only *holds* lets a release through. Beating a rival that failed to run counts as unsure, because it proves nothing.
+Only *holds* passes. Beating a rival that failed to run counts as unsure, because it proves nothing.
