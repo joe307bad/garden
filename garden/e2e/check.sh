@@ -1,84 +1,96 @@
 #!/bin/sh
-# Garden's own end-to-end tests. Each works in an empty folder with its own database, and talks to
-# the real program. usage: check.sh NAME   (needs `garden` on PATH)
+# Garden's own end-to-end tests. Each works in an empty git checkout with its own database, and talks
+# to the real program as an agent does. usage: check.sh NAME   (needs `garden` and git on PATH)
 set -eu
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; cd "$work"
-export GARDEN_DB="$work/garden.db" GARDEN_INSTANCE=test; unset GARDEN_CATALOG || true
+work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
+export GARDEN_DB="$work/garden.db" GARDEN_MACHINE=test GARDEN_PLACES="$work/none.toml"
 fail() { echo "FAILED: $1"; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
+hasnt() { case "$1" in *"$2"*) fail "did not expect \"$2\" in: $1" ;; esac; }
+hello() {
+  echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
+  echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+}
+call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"${2%% *}\",\"arguments\":${2#* }}}"; }
 # Sends each argument as one tool call, "name {arguments}", in one session, and prints the answers.
-agent() {
-  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
-    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-    n=1; for call in "$@"; do echo "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"${call%% *}\",\"arguments\":${call#* }}}"; n=$((n+1)); done
-  } | garden mcp
-}
+agent() { { hello; n=1; for c in "$@"; do call $n "$c"; n=$((n+1)); done; } | garden mcp; }
+
+# A project with one Robot test of its own, tagged with a use case and a criterion.
+git init -q -b main .; git config user.email test@example.com; git config user.name test
+mkdir tests; cat > tests/shop.robot <<'R'
+*** Test Cases ***
+It pays
+    [Tags]    case:shop/buy/pay    AC-1
+    Log    paid
+R
+git add .; git commit -qm one
+# What Robot would write after running it: passed or not.
+ran() { cat > output.xml <<X
+<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.1" rpa="false" schemaversion="5">
+<suite id="s1" name="Tests" source="$work/tests">
+<suite id="s1-s1" name="Shop" source="$work/tests/shop.robot">
+<test id="s1-s1-t1" name="It pays" line="2">
+<kw name="Log"><msg time="2024" level="INFO" html="true">&lt;img src="shot.png"&gt;</msg><status status="PASS" start="2024" elapsed="0.010"/></kw>
+<tag>case:shop/buy/pay</tag>
+<tag>AC-1</tag>
+<status status="$1" start="2024" elapsed="0.020">$2</status>
+</test>
+<status status="$1" start="2024" elapsed="0.020"/>
+</suite>
+<status status="$1" start="2024" elapsed="0.020"/>
+</suite>
+</robot>
+X
+printf 'png' > shot.png; }
 shop() {
-  : > catalog.toml
-  agent 'save_app {"id":"engine","name":"Engine"}' 'save_app {"id":"car","name":"Car","needs":["engine"]}' \
-    'save_scenario {"app":"engine","id":"start","name":"It starts","cases":[{"id":"cold","name":"When cold","run":"true"}]}' \
-    'save_scenario {"app":"car","id":"drive","name":"It drives","cases":[{"id":"road","name":"On a road","run":"echo vroom","expect_output":"vroom"}]}' >/dev/null
+  agent 'save_app {"id":"shop","name":"Shop","tests":{"folder":"tests"}}' \
+    'save_scenario {"app":"shop","id":"buy","name":"Buy","cases":[{"id":"pay","name":"Pay"}]}' \
+    'save_ticket {"id":"go","name":"It sells","app":"shop","criteria":["People can pay"],"cases":["shop/buy/pay"],"branch":"main"}' >/dev/null
 }
+
 case $1 in
-  build) # An agent makes a whole catalogue, tests it and finds it complete.
-    shop; out=$(agent 'run {"path":"car","with_needs":true}'); has "$out" "Car is feature complete" ;;
+  plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
+    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 1 of 5 gates"
+    code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay" ;;
   refuse) # A bad call is answered, changes nothing, and the session goes on.
-    shop; before=$(cat catalog.toml)
-    out=$(agent 'save_app {"id":"engine","needs":["car"]}' 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"car"}' 'show {"path":"car"}')
-    has "$out" "depends on itself"; has "$out" "can't be an id"; has "$out" "no application"; has "$out" "don't fit"; has "$out" "It drives"
-    [ "$before" = "$(cat catalog.toml)" ] || fail "a refused change was written" ;;
-  failing) # A failing test shows as failing, says why, and sets the exit code.
-    shop; agent 'save_scenario {"app":"car","id":"drive","cases":[{"id":"road","run":"echo bang; exit 3"}]}' >/dev/null
-    code=0; garden run car/drive/road > out || code=$?; [ $code = 1 ] || fail "exit code $code"
-    has "$(garden show car/drive)" "exit code 3, expected 0"; has "$(garden status)" "Car (car): 0 of 1" ;;
-  planned) # A use case without a test holds back its application and what is built on it.
-    shop; garden run car --with-needs >/dev/null; has "$(garden status)" "Car (car): 1 of 1 use cases pass; feature complete"
-    agent 'save_scenario {"app":"engine","id":"start","cases":[{"id":"hot","name":"When hot"}]}' >/dev/null
-    has "$(garden status)" "Engine (engine): 1 of 2 use cases pass; not complete: 1 without a test"; has "$(garden status)" "Engine isn't complete" ;;
-  rename) # New names and ids keep the history, the dependencies and the old paths.
-    shop; garden run car --with-needs >/dev/null
-    agent 'rename {"path":"engine","name":"Motor","id":"motor"}' 'rename {"path":"motor/start","id":"ignite"}' 'rename {"path":"motor/ignite/cold","name":"In winter","id":"winter"}' >/dev/null
-    has "$(garden status)" "Motor (motor): 1 of 1 use cases pass; feature complete"; has "$(garden status)" "Car (car): 1 of 1 use cases pass; feature complete"
-    has "$(garden show engine/start/cold)" "In winter (motor/ignite/winter)" ;;
-  guardrail) # Slower than the rival isn't ready; faster is.
-    shop; agent 'save_app {"id":"car","bench":"bench.toml"}' >/dev/null
-    bench() { printf '[[benchmark]]\nname = "lap"\nmetric = "printed"\nwarmup = 0\nsamples = 5\nrun = "echo %s"\n[[benchmark.baseline]]\nname = "rival"\nrun = "echo 5"\n[[guardrail]]\nbenchmark = "lap"\nof = "rival"\n' "$1" > bench.toml; }
-    bench 9; code=0; out=$(garden run car) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "FAILS   lap beats rival"
-    bench 1; has "$(garden run car)" "ready to release" ;;
-  together) # Eight agents at once: every run is kept and every change to the catalogue survives.
-    shop; for i in 1 2 3 4 5 6 7 8; do (agent 'run {"path":"car"}' "save_scenario {\"app\":\"car\",\"id\":\"s$i\",\"name\":\"S$i\"}" > "out$i") & done; wait
-    n=$(garden list | grep -c ' car '); [ "$n" = 8 ] || fail "only $n of 8 runs were kept: $(cat out*)"
-    n=$(grep -c '^id = "s[0-9]"' catalog.toml); [ "$n" = 8 ] || fail "only $n of 8 changes survived" ;;
-  history) # Runs are kept, newest first, and can be carried to another machine.
-    shop; garden run car --candidate one >/dev/null; garden run car --candidate two --json run.json >/dev/null
-    out=$(agent 'history {"app":"car"}'); has "$out" "two on test"; has "$out" "one on test"
-    export GARDEN_DB="$work/other.db"; garden import run.json; has "$(garden list)" "two" ;;
-  ticket) # A ticket passes its gates one by one, and is ready only after the last.
-    shop; touch shot.png; mkdir bin; PATH="$work/bin:$PATH"
-    gh() { printf '#!/bin/sh\necho '"'"'%s'"'"'\n' "$1" > bin/gh; chmod +x bin/gh; }
-    has "$(agent 'save_ticket {"id":"go","name":"It goes","cases":["engine/start/cold","car/drive/road"]}' 'show_ticket {"ticket":"go"}')" "not yet: Ticket AC defined"
-    agent 'save_ticket {"id":"go","criteria":["It goes"],"shots":["shot.png"],"pr":"https://example.org/pull/1"}' >/dev/null
-    out=$(garden ticket go) && fail "ready too early"; has "$out" "not yet: E2E test passed"; has "$out" "not checked yet: Screenshots in PR"
-    garden run car --with-needs >/dev/null
-    gh '{"body":"words only","comments":[]}'; out=$(garden ticket go --check) && fail "ready without pictures"; has "$out" "failed: Screenshots in PR"
-    gh '{"body":"![look](https://example.org/a.png)","comments":[]}'; has "$(agent 'check_ticket {"ticket":"go"}')" "ready to merge"
-    garden ticket go >/dev/null || fail "not ready"; has "$(garden tickets)" "5 of 5 gates; ready to merge"
-    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/2"}' >/dev/null; garden ticket go >/dev/null && fail "another pull request kept the old answer"; : ;;
-  gates) # An application's own gates replace the usual ones, and a command can be one.
-    shop; agent 'save_app {"id":"car","gates":[{"id":"tests","name":"Tests pass","check":"tests-passed"},{"id":"signed","name":"Signed off","run":"test -f signed-$GARDEN_TICKET"}]}' 'save_ticket {"id":"go","name":"It goes","cases":["car/drive/road"]}' >/dev/null
-    garden run car >/dev/null; out=$(garden ticket go --check) && fail "ready unsigned"; has "$out" "failed: Signed off"
-    case "$out" in *"Ticket AC"*) fail "the usual gates are still asked" ;; esac
-    touch signed-go; garden ticket go --check >/dev/null || fail "not ready though signed" ;;
-  ticket-refuse) # What a ticket may not hold is refused, and renaming a use case takes tickets along.
-    shop; agent 'save_ticket {"id":"go","name":"It goes","cases":["car/drive/road"]}' >/dev/null; before=$(cat catalog.toml)
-    out=$(agent 'save_ticket {"id":"go","cases":["car/drive/sea"]}' 'save_ticket {"id":"go","shots":["none.png"]}' 'save_ticket {"id":"go","pr":"https://x.org/1;id"}' 'save_ticket {"id":"go","ready":true}' 'remove {}')
-    has "$out" "no use case"; has "$out" "there is no such file"; has "$out" "https address"; has "$out" "don't fit"; has "$out" "either"
-    [ "$before" = "$(cat catalog.toml)" ] || fail "a refused change was written"
-    agent 'rename {"path":"car/drive","id":"ride"}' 'rename {"ticket":"go","id":"gone"}' >/dev/null; has "$(garden ticket gone || true)" "car/ride/road" ;;
-  ask) # What the app asks for is run once, by one worker, and recorded.
-    shop; garden ask car/drive; garden ask car/drive; (garden work --once > a) & (garden work --once > b) & wait
-    n=$(garden list | grep -c ' car '); [ "$n" = 1 ] || fail "$n runs instead of one: $(cat a b)"
-    garden work --once; [ "$(garden list | grep -c ' car ')" = 1 ] || fail "it ran again" ;;
+    shop; before=$(garden show shop; garden tickets)
+    out=$(agent 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"shop"}' 'save_ticket {"id":"x","name":"X","app":"shop","cases":["shop/buy/nothing"]}' 'show {"path":"shop"}')
+    has "$out" "can't be an id"; has "$out" "no application"; has "$out" "don't fit"; has "$out" "has no use case"; has "$out" "Buy (shop/buy)"
+    after=$(garden show shop; garden tickets); [ "$before" = "$after" ] || fail "a refused change was kept: $before / $after" ;;
+  together) # Several agents at once lose nothing.
+    shop; for i in 1 2 3 4 5; do agent "save_scenario {\"app\":\"shop\",\"id\":\"s$i\",\"name\":\"S$i\"}" >/dev/null & done; wait
+    out=$(agent 'show {"path":"shop"}'); for i in 1 2 3 4 5; do has "$out" "(shop/s$i)"; done ;;
+  evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
+    shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
+    ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
+    has "$out" "1 failed; 1 screenshots"; has "$out" "FAILED at $(git rev-parse --short=7 HEAD)"; has "$out" "it didn't pay"; has "$out" "without Garden's listener"
+    ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed" ;;
+  gates) # Gates count only results from the newest commit, and the ticket says what is left.
+    shop; ran PASS ""; agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' >/dev/null
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: Every test passed"; has "$out" "passed: Every AC has a screenshot"; has "$out" "not passed: PR added"
+    agent 'add_evidence {"ticket":"go","gate":"pr","link":"https://example.org/pull/1"}' >/dev/null
+    echo more >> tests/shop.robot; git commit -qam two
+    out=$(agent 'save_ticket {"id":"go","pr":""}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Every test passed"; has "$out" "not $(git rev-parse --short=7 HEAD)"
+    agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null
+    # GitHub can't be asked about example.org, so the branch's commit stands.
+    out=$(agent 'save_ticket {"id":"go","pr":""}' 'check_gates {"ticket":"go"}'); has "$out" "passed: Every test passed" ;;
+  number) # A benchmark is a gate with a number and a limit.
+    shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
+    agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"
+    agent 'add_evidence {"ticket":"go","gate":"fast","number":4}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "passed: Pays in under 10 ms" ;;
+  queue) # One version of an application runs at a time on a machine, and a turn ends with its agent.
+    shop; mkfifo in; garden mcp < in > first.out & first=$!; exec 3> in
+    { hello; call 1 'start_run {"app":"shop","branch":"one","agent":"first"}'; } >&3
+    n=0; until grep -q "your turn" first.out; do n=$((n+1)); [ $n -lt 50 ] || fail "the first never got a turn"; sleep 0.1; done
+    out=$(agent 'start_run {"app":"shop","branch":"two","agent":"second"}'); has "$out" "Not your turn"; has "$out" "by first"
+    has "$(garden status)" "running: shop one"
+    exec 3>&-; wait $first
+    has "$(agent 'start_run {"app":"shop","branch":"two"}')" "It is your turn" ;;
+  rename) # Anything can be renamed; tickets follow, and tests tagged with the old id still count.
+    shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
+    out=$(agent 'rename {"path":"shop/buy","id":"purchase","name":"Purchase"}' 'show {"path":"shop/purchase/pay"}' 'show_ticket {"ticket":"go"}')
+    has "$out" "passed at"; has "$out" "shop/purchase/pay"; hasnt "$out" "shop/buy/pay" ;;
   *) fail "there is no test $1" ;;
 esac
 echo "$1: ok"

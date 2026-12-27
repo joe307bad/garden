@@ -1,0 +1,266 @@
+/// The Robot Framework listener that Garden hands to agents: a video of each test where the machine
+/// can make one, and screenshots at the moments that matter, written to garden.json beside
+/// output.xml. Tests need no code for it. Robot runs only Python listeners, so it is Python, kept
+/// here so that one `garden` binary is all a machine needs.
+namespace garden.cli
+
+const LISTENER_NAME: str = "garden_listener.py"
+
+const LISTENER: str = r##"# Garden's Robot Framework listener, written by `garden`. Edits are lost.
+# robot --listener garden_listener.py[:SECONDS] ...: SECONDS between pictures during a long step.
+# On a Mac, GARDEN_WINDOW=APP keeps the pictures and the video to that app's window, from when it
+# first shows, so nothing else on the screen is recorded. It needs pyobjc-framework-Quartz.
+import hashlib, json, os, platform, shutil, signal, subprocess, threading, time
+
+from robot.libraries.BuiltIn import BuiltIn
+
+# A step whose keyword has one of these in its name is taken to change the screen.
+CHANGES = ('click', 'tap', 'type', 'fill', 'press', 'select', 'check', 'uncheck', 'go to', 'new page',
+           'open', 'launch', 'start', 'close', 'scroll', 'swipe', 'drag', 'hover', 'upload', 'submit',
+           'navigate', 'reload', 'activate', 'input', 'run process', 'clear')
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class garden_listener:
+    ROBOT_LISTENER_API_VERSION = 3
+
+    def __init__(self, every='5'):
+        self.every = float(every)
+        self.out = None
+        self.tests = []
+        self.now = None
+        self.video = None
+        self.depth = 0
+        self.timer = None
+        self.lock = threading.Lock()
+        self.count = 0
+
+    # Where everything goes: a folder beside output.xml.
+
+    def folder(self):
+        if self.out is None:
+            self.out = BuiltIn().get_variable_value('${OUTPUT DIR}') or os.getcwd()
+            os.makedirs(os.path.join(self.out, 'garden'), exist_ok=True)
+        return self.out
+
+    def save(self):
+        path = os.path.join(self.folder(), 'garden.json')
+        with open(path + '.new', 'w') as f:
+            json.dump({'tests': self.tests}, f, indent=1)
+        os.replace(path + '.new', path)
+
+    # The one window to look at, when GARDEN_WINDOW names its app.
+
+    def window(self):
+        want = os.environ.get('GARDEN_WINDOW', '')
+        if not want or platform.system() != 'Darwin':
+            return None
+        try:
+            import Quartz
+        except Exception:
+            return None
+        listed = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+        for w in listed or []:
+            if w.get('kCGWindowLayer') == 0 and want in (w.get('kCGWindowOwnerName'), str(w.get('kCGWindowOwnerPID'))):
+                return str(w['kCGWindowNumber'])
+        return None
+
+    def wanted(self):
+        return bool(os.environ.get('GARDEN_WINDOW')) and platform.system() == 'Darwin'
+
+    # Pictures.
+
+    def library(self, name):
+        try:
+            return BuiltIn().get_library_instance(name)
+        except Exception:
+            return None
+
+    def grab(self, path, any_thread):
+        # The test's own browser or device first: it works headless too. Those can only be asked
+        # from Robot's own thread.
+        if not any_thread:
+            browser = self.library('Browser')
+            if browser is not None:
+                try:
+                    made = browser.take_screenshot(filename=path[:-4], log_screenshot=False)
+                    if made and os.path.exists(made):
+                        if made != path:
+                            shutil.move(made, path)
+                        return True
+                except TypeError:
+                    try:
+                        made = browser.take_screenshot(filename=path[:-4])
+                        if made and os.path.exists(made):
+                            shutil.move(made, path)
+                            return True
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            appium = self.library('AppiumLibrary')
+            if appium is not None:
+                try:
+                    made = appium.capture_page_screenshot(path)
+                    if os.path.exists(path):
+                        return True
+                except Exception:
+                    pass
+        if platform.system() == 'Darwin':
+            only = []
+            if self.wanted():
+                w = self.window()
+                if w is None:
+                    return False
+                only = ['-o', '-l', w]
+            done = subprocess.run(['screencapture', '-x', '-t', 'png'] + only + [path], capture_output=True)
+            return done.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 0
+        if os.environ.get('DISPLAY') and shutil.which('import'):
+            done = subprocess.run(['import', '-window', 'root', path], capture_output=True)
+            return done.returncode == 0 and os.path.exists(path)
+        return False
+
+    def shot(self, step, any_thread=False):
+        if self.now is None:
+            return
+        with self.lock:
+            self.count += 1
+            path = os.path.join(self.folder(), 'garden', 'shot-%d.png' % self.count)
+            if not self.grab(path, any_thread):
+                return
+            # A picture that looks the same as the last one says nothing new.
+            same = digest(path)
+            if same == self.now.get('_last'):
+                os.remove(path)
+                return
+            self.now['_last'] = same
+            self.now['shots'].append({'file': os.path.relpath(path, self.folder()), 'step': step,
+                                      'at_ms': int((time.time() - self.started) * 1000)})
+
+    def tick(self, step):
+        self.shot(step, any_thread=True)
+        self.timer = threading.Timer(self.every, self.tick, [step])
+        self.timer.daemon = True
+        self.timer.start()
+
+    # A video of the whole test.
+
+    def record(self, name):
+        path = os.path.join(self.folder(), 'garden', '%s.mp4' % name)
+        system = platform.system()
+        if self.wanted():
+            w = self.window()
+            if w is None:
+                return None, 'the window of %s never showed' % os.environ['GARDEN_WINDOW']
+            path = path[:-4] + '.mov'
+            p = subprocess.Popen(['screencapture', '-v', '-x', '-l', w, path], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            return (p, path, 'screencapture'), ''
+        if shutil.which('ffmpeg'):
+            if system == 'Darwin':
+                source = ['-f', 'avfoundation', '-capture_cursor', '1', '-framerate', '15', '-i', self.screen() + ':none']
+            elif os.environ.get('DISPLAY'):
+                source = ['-f', 'x11grab', '-framerate', '15', '-i', os.environ['DISPLAY']]
+            else:
+                return None, 'there is no screen here to record: the tests run headless'
+            p = subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y'] + source +
+                                 ['-vf', 'scale=trunc(iw/4)*2:trunc(ih/4)*2', '-pix_fmt', 'yuv420p', path],
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            return (p, path, 'ffmpeg'), ''
+        if system == 'Darwin':
+            path = path[:-4] + '.mov'
+            p = subprocess.Popen(['screencapture', '-v', '-C', '-x', path], stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            return (p, path, 'screencapture'), ''
+        if not os.environ.get('DISPLAY'):
+            return None, 'there is no screen here to record: the tests run headless'
+        return None, 'nothing here can record the screen: install ffmpeg'
+
+    def screen(self):
+        listed = subprocess.run(['ffmpeg', '-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+                                capture_output=True, text=True).stderr
+        for line in listed.splitlines():
+            if 'Capture screen' in line and '[' in line:
+                return line.split('[')[-2].split(']')[0]
+        return '1'
+
+    def stop(self):
+        if self.video is None:
+            return '', self.why
+        p, path, how = self.video
+        self.video = None
+        err = b''
+        try:
+            if how == 'ffmpeg':
+                _, err = p.communicate(b'q', timeout=20)
+            else:
+                p.send_signal(signal.SIGINT)
+                _, err = p.communicate(timeout=20)
+        except Exception:
+            p.kill()
+        why = (err or b'').decode(errors='replace').strip()
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            return os.path.relpath(path, self.folder()), ''
+        if platform.system() == 'Darwin':
+            return '', 'this Mac has not allowed screen recording: System Settings, Privacy & Security, Screen Recording' + (' (' + why + ')' if why else '')
+        return '', why or 'the recording came out empty'
+
+    # Robot's calls.
+
+    def start_test(self, data, result):
+        self.now = {'longname': result.longname, 'shots': [], 'video': '', 'no_video': ''}
+        self.started = time.time()
+        self.depth = 0
+        self.video, self.why = self.record('test-%d' % (len(self.tests) + 1))
+
+    # A window that wasn't there when the test began is recorded from when it shows.
+    def late_video(self):
+        if self.video is None and self.now is not None and self.wanted() and self.window() is not None:
+            self.video, self.why = self.record('test-%d' % (len(self.tests) + 1))
+            self.shot('the window showed')
+
+    def start_keyword(self, data, result):
+        # A teardown closes what the test opened: the last look at it is now.
+        if self.depth == 0 and self.now is not None and str(getattr(data, 'type', '')).upper() == 'TEARDOWN':
+            self.late_video()
+            self.shot('before the teardown')
+        self.depth += 1
+        if self.depth == 1 and self.now is not None and self.library('Browser') is None and self.library('AppiumLibrary') is None:
+            self.timer = threading.Timer(self.every, self.tick, [data.name])
+            self.timer.daemon = True
+            self.timer.start()
+
+    def end_keyword(self, data, result):
+        if self.depth == 1:
+            self.late_video()
+            if self.timer is not None:
+                self.timer.cancel()
+                self.timer = None
+            name = (data.name or '').lower()
+            if result.status == 'FAIL':
+                self.shot(data.name + ' (failed)')
+            elif any(word in name for word in CHANGES):
+                self.shot(data.name)
+        self.depth -= 1
+
+    def end_test(self, data, result):
+        self.shot('the end')
+        self.now['video'], self.now['no_video'] = self.stop()
+        self.now.pop('_last', None)
+        self.tests.append(self.now)
+        self.now = None
+        self.save()
+
+    def close(self):
+        if self.video is not None:
+            self.stop()
+        if self.out is not None:
+            self.save()
+"##

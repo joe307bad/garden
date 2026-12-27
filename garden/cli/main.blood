@@ -1,97 +1,35 @@
 namespace garden.cli
 
 const USAGE: str = """
-usage: garden status                      how far every application is
+usage: garden mcp                         serves Garden to an agent, over standard input
+       garden status                      every application, ticket and queue
        garden show PATH                   an application, a scenario or a use case
-       garden run PATH [options]          runs its tests, and an application's benchmarks
-       garden tickets                     every ticket, and what is left before it may be merged
-       garden ticket ID [--check]         one ticket; --check looks at its pull request first
-       garden ask PATH                    leaves tests for `garden work` to run, as the Mac app does
-       garden work [--once]               runs what the Mac app asks for, until stopped
-       garden doctor                      what this machine needs for the tests, and what the team's have
-       garden mcp                         serves all of this to agents, over standard input
-       garden import FILE.json...
-       garden list
+       garden tickets                     every ticket, and how many gates it has passed
+       garden ticket ID                   one ticket: its plan, gates and evidence
        garden login ADDRESS               signs in at a hub, on a page in the browser
        garden logout                      leaves the team, and takes its data off this machine
        garden join LINK                   shares with a team from now on; its hub gives the link
        garden sync [--watch]              sends and fetches now, or until stopped
-PATH is app, app/scenario or app/scenario/case, as in catalog.toml.
-run:   --no-benchmarks  --only BENCHMARK  --samples N  --candidate NAME  --json FILE
-       --with-needs     first the applications it is built on
-       --here           don't use the application's runner; for the runner itself
-all:   --catalog FILE, or the nearest catalog.toml at or above this folder
-       --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
-`ticket` exits 0 only if the ticket is ready to merge; `doctor` only if nothing is missing.
-`run` exits 0 only if everything it ran passed and, for a whole application, every guardrail holds.
-A machine that has joined a team shares its runs, its catalogue and what is asked for by itself.
+       garden listener FILE               writes the Robot listener that records runs
+PATH is app, app/scenario or app/scenario/case.
+all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
+Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.
+A headless machine joins its team with $$GARDEN_HUB set to the hub's link, and is called
+$$GARDEN_MACHINE, or its host name. `ticket` exits 0 only if the ticket is through every gate.
 """
 
 fn option(argv: Vec<str>, name: str, usual: str) -> str {
     for i in 0..argv.len() { if argv[i] == name && i + 1 < argv.len() { return argv[i + 1].clone() } }
     usual.clone()
 }
-
-/// The first line of `text` starting with `key`, after its colon.
-fn field(text: str, key: str) -> str {
-    for l in text.split("\n") { if l.starts_with(key) { let at = l.find(":") ?? return ""; return l[at + 1..].trim().clone() } }
-    ""
-}
-
-fn place(who: str) -> garden.core.Place needs { std.sys.Process, std.sys.Clock } {
-    let mac = last_line(run("uname -s").output) == "Darwin"
-    let machine = if mac { last_line(run("sysctl -n machdep.cpu.brand_string").output) } else { field(run("cat /proc/cpuinfo").output, "model name") }
-    let cores = last_line(run(if mac { "sysctl -n hw.logicalcpu" } else { "nproc" }).output)
-    let memory: u64 = if mac { (std.num.parse_u64(last_line(run("sysctl -n hw.memsize").output)) ?? 0) / 1048576 } else {
-        let kb = words(field(run("cat /proc/meminfo").output, "MemTotal"))
-        if kb.is_empty() { 0 } else { (std.num.parse_u64(kb[0]) ?? 0) / 1024 }
-    }
-    let load = words(last_line(run(if mac { "sysctl -n vm.loadavg" } else { "cat /proc/loadavg" }).output))
-    garden.core.Place {
-        instance: who.clone(), machine, os: last_line(run("uname -sr").output), cores: std.num.parse_u64(cores) ?? 0, memory_mb: memory
-        load: if load.is_empty() { "" } else if load[0] == "{" && load.len() > 1 { load[1].clone() } else { load[0].clone() }
-    }
-}
-
-fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
-    let given = option(argv, "--db", std.os.env("GARDEN_DB") ?? "")
-    if given != "" { given } else { "${std.os.env("HOME") ?? "."}/.garden/garden.db" }
-}
-
-fn keep(argv: Vec<str>, runs: Vec<garden.core.Record>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    let path = book_path(argv)
-    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
-    try {
-        let book = garden.records.Book.open(path)?
-        defer book.close()
-        for r in runs { book.add(r)? }
-        true
-    } catch { e => { std.sys.Stdio.eprintln("garden: can't record in $path: ${e.why}"); false } }
-}
-
 fn has(argv: Vec<str>, name: str) -> bool { for a in argv { if a == name { return true } }; false }
+fn complain(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("garden: $why"); 2 }
 
-const NET: str = "the hub can't be reached now; it will be told later"
-
-/// Tells the team at once, if there is one. Being offline is no reason to complain: what couldn't
-/// be sent waits for the next time.
-fn tell(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
-    try {
-        let book = garden.records.Book.open(book_path(argv))?
-        defer book.close()
-        let news = garden.team.meet(mut book, 3000, 0)?
-        if news.trouble != "" { std.sys.Stdio.eprintln("garden: $NET (${news.trouble})") }
-    } catch { e => std.sys.Stdio.eprintln("garden: ${e.why}") }
-}
-
-/// `join LINK`: from now on this machine shares with that team.
-/// Prints the page to open, and waits until somebody has signed in there.
+/// `login ADDRESS`: prints the page to open, and waits until somebody has signed in there.
 fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if argv.len() < 2 { return complain("usage: garden login ADDRESS:PORT") }
-    let path = book_path(argv)
-    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
     try {
-        let book = garden.records.Book.open(path)?
+        let book = open(argv)?
         defer book.close()
         let page = garden.team.sign_in(mut book, argv[1])?
         std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
@@ -112,10 +50,8 @@ fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, 
 
 fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if argv.len() < 2 { return complain("usage: garden join LINK") }
-    let path = book_path(argv)
-    std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
     try {
-        let book = garden.records.Book.open(path)?
+        let book = open(argv)?
         defer book.close()
         let now: Option<garden.core.Team> = if book.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }
         let t = garden.core.Team.choose(argv[1], now)?
@@ -148,92 +84,34 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
     }
 }
 
-fn import(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    let runs: Vec<garden.core.Record> = []
-    let i: u64 = 1
-    while i < argv.len() {
-        if argv[i] == "--db" { i += 2; continue }
-        let text = std.sys.Fs.read_text(argv[i]) catch { _ => { std.sys.Stdio.eprintln("garden: can't read ${argv[i]}"); return 2 } }
-        runs.push(std.json.decode<garden.core.Record>(text) catch { e => { std.sys.Stdio.eprintln("garden: ${argv[i]}: ${e.format()}"); return 2 } })
-        i += 1
-    }
-    if keep(argv, runs) { 0 } else { 2 }
-}
-
-const LOOK_NS: u64 = 600_000_000_000
-
-/// Runs what was asked for in an app on any of the team's devices, one at a time: its tests, never
-/// its benchmarks. Only what this folder's catalogue says is ever started, whatever the request;
-/// requests about applications of another catalogue, or that need another system, are left for
-/// whoever works there.
-fn work(argv: Vec<str>, file: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    let once = has(argv, "--once")
-    if !once { std.sys.Stdio.eprintln("garden: running what the app asks for; stop with Ctrl-C") }
-    let first = true
-    let looked: u64 = 0
-    loop {
-        let heard = false
-        try {
-            let next: Option<garden.records.Asked> = .None
-            let h = Home.read(file)?
-            // What this machine has for the tests, so the apps can say where they can run.
-            if first || std.sys.Clock.now() > looked + LOOK_NS { report(argv, examine(h, true)); looked = std.sys.Clock.now() }
-            {
-                let book = garden.records.Book.open(book_path(argv))?
-                defer book.close()
-                // Listens for requests from other devices, instead of only waiting.
-                let news = garden.team.meet(mut book, 5000, if once { 0 } else { 2000 })?
-                heard = news.joined && news.trouble == ""
-                for a in book.asked()? {
-                    let ours = try { let on = h.catalog.apps[h.catalog.find(garden.core.Path.parse(a.path)?)?.app].on; on == "" || on == system() } catch { _ => false }
-                    if !ours { continue }
-                    // Begun by a worker that has since stopped.
-                    if a.running { if first { book.done(a.path)? }; continue }
-                    if next is .None { if book.take(a.path)? { next = .Some(a.clone()) } }
-                }
+/// What the read-only commands show: the same text an agent gets.
+fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    try {
+        let book = open(argv)?
+        defer book.close()
+        let _ = garden.team.meet(mut book, 3000, 0) catch { _ => garden.team.News { joined: false } }
+        let g = book.garden()?
+        let tests = book.tests()?
+        match argv[0] {
+            "status" => std.sys.Stdio.write_out(status(g, tests, book.turns()?, book.machines()?)) ?? ()
+            "show" => { if argv.len() < 2 { return complain("which one? `garden show PATH`") }; std.sys.Stdio.write_out(show(g, tests, garden.core.Path.parse(argv[1])?)?) ?? () }
+            "tickets" => for t in g.tickets {
+                let i = g.app(t.app) ?? continue
+                let all = garden.core.standings(g.apps[i], t, tests)
+                let n: u64 = 0
+                for s in all { if s.passed { n += 1 } }
+                std.sys.Stdio.write_out("${t.name} (${t.id}): $n of ${all.len()} gates\n") ?? ()
             }
-            first = false
-            if next is .Some(a) {
-                try {
-                    let runs = perform(h, garden.core.Path.parse(a.path)?, Options { benchmarks: false })?
-                    for r in runs { std.sys.Stdio.write_out(r.text()) ?? () }
-                    let _ = keep(argv, runs)
-                } catch { e => std.sys.Stdio.eprintln("garden: ${e.text()}") }
-                let book = garden.records.Book.open(book_path(argv))?
-                defer book.close()
-                book.done(a.path)?
-                let _ = garden.team.meet(mut book, 5000, 0)?
-                continue
+            _ => {
+                if argv.len() < 2 { return complain("which one? `garden ticket ID`") }
+                let i = g.ticket(argv[1]) ?? return complain("there is no ticket ${argv[1]}")
+                std.sys.Stdio.write_out(describe_ticket(g, tests, i)) ?? ()
+                let a = g.apps[g.app(g.tickets[i].app) ?? 0]
+                return if garden.core.all_passed(garden.core.standings(a, g.tickets[i], tests)) { 0 } else { 1 }
             }
-        } catch {
-            garden.core.Invalid { at, why } => std.sys.Stdio.eprintln("garden: $at: $why")
-            garden.records.Error { why } => std.sys.Stdio.eprintln("garden: $why")
         }
-        if once { return 0 }
-        if !heard { std.sys.Clock.sleep(std.time.seconds(1)) }
-    }
-}
-
-fn list(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    try {
-        let book = garden.records.Book.open(book_path(argv))?
-        defer book.close()
-        for r in book.all()? { std.sys.Stdio.write_out("${r.started}  ${r.product}  ${r.candidate}  ${r.place.instance}  ${if r.ready { "ready" } else { "not ready" }}  ${r.id[..std.num.min(12, r.id.len())]}\n") ?? () }
         0
-    } catch { e => { std.sys.Stdio.eprintln("garden: ${e.why}"); 2 } }
-}
-
-fn complain(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("garden: $why"); 2 }
-
-/// Every run on record. None at all is fine; a database that can't be read is said, not hidden.
-fn history(argv: Vec<str>) -> Vec<garden.core.Record> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
-    try {
-        let path = book_path(argv)
-        std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
-        let book = garden.records.Book.open(path)?
-        defer book.close()
-        book.all()?
-    } catch { e => { std.sys.Stdio.eprintln("garden: no history: ${e.why}"); [] } }
+    } catch { garden.core.Invalid { at, why } => complain("$at: $why"), garden.records.Error { why } => complain(why) }
 }
 
 pub fn main() -> u8 {
@@ -241,57 +119,18 @@ pub fn main() -> u8 {
         let argv = std.os.args()
         if argv.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
         match argv[0] {
-            "import" => return import(argv)
-            "list" => return list(argv)
+            "mcp" => return serve(argv)
+            "status" | "show" | "tickets" | "ticket" => return look(argv)
             "sync" => return share(argv)
             "join" => return join(argv)
             "login" => return login(argv)
             "logout" => return logout(argv)
-            "mcp" => return serve(argv)
-            "status" | "show" | "run" | "tickets" | "ticket" | "work" | "ask" | "doctor" => {}
+            "listener" => {
+                if argv.len() < 2 { return complain("usage: garden listener FILE") }
+                std.sys.write_text(argv[1], LISTENER) catch { e => return complain("$e") }
+                return 0
+            }
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
-        let home = Home.find(argv) catch { e => return complain(e.text()) }
-        home.remember(argv)
-        if argv[0] == "status" || argv[0] == "tickets" { tell(argv) }
-        if argv[0] == "status" { std.sys.Stdio.write_out(home.catalog.status(history(argv))) ?? (); return 0 }
-        if argv[0] == "tickets" { std.sys.Stdio.write_out(home.catalog.describe_tickets(history(argv))) ?? (); return 0 }
-        if argv[0] == "work" { return work(argv, home.file) }
-        if argv[0] == "doctor" { return doctor(argv, home) }
-        if argv.len() < 2 || argv[1].starts_with("-") { return complain("which one? `garden ${argv[0]} PATH`") }
-        if argv[0] == "ask" {
-            return try {
-                let _ = home.catalog.find(garden.core.Path.parse(argv[1])?)?
-                let book = garden.records.Book.open(book_path(argv))?
-                defer book.close()
-                book.ask(argv[1])?
-                let _ = garden.team.meet(mut book, 3000, 0)?
-                0
-            } catch { garden.core.Invalid { at, why } => complain("$at: $why"), garden.records.Error { why } => complain(why) }
-        }
-        if argv[0] == "ticket" {
-            if has(argv, "--check") { let _ = look(argv, home, argv[1]) catch { garden.core.Invalid { at, why } => return complain("$at: $why"), std.json.Bad { .. } => return complain("bad arguments") }; home = Home.read(home.file) catch { e => return complain(e.text()) }; tell(argv) }
-            let i = home.catalog.ticket(argv[1]) ?? return complain("there is no ticket ${argv[1]}")
-            let runs = history(argv)
-            std.sys.Stdio.write_out(home.catalog.describe_ticket(runs, i)) ?? ()
-            return if garden.core.may_merge(home.catalog.tickets[i], home.catalog.gates_of(runs, home.catalog.tickets[i])) { 0 } else { 1 }
-        }
-        let path = garden.core.Path.parse(argv[1]) catch { e => return complain(e.text()) }
-        if argv[0] == "show" {
-            std.sys.Stdio.write_out(home.catalog.describe(history(argv), path) catch { e => return complain(e.text()) }) ?? ()
-            return 0
-        }
-        let how = Options {
-            benchmarks: !has(argv, "--no-benchmarks"), only: option(argv, "--only", ""), samples: std.num.parse_u64(option(argv, "--samples", "0")) ?? 0
-            candidate: option(argv, "--candidate", ""), here: has(argv, "--here"), with_needs: has(argv, "--with-needs")
-        }
-        let runs = perform(home, path, how) catch { e => return complain(e.text()) }
-        let good = true
-        for r in runs { std.sys.Stdio.write_out(r.text()) ?? (); if !passed(r) { good = false } }
-        let out = option(argv, "--json", "")
-        if out != "" && runs.len() > 0 { std.sys.write_text(out, std.json.encode(runs[runs.len() - 1])) catch { e => return complain("$e") } }
-        let kept = keep(argv, runs)
-        tell(argv)
-        if !kept { 2 } else if good { 0 } else { 1 }
     }
 }
