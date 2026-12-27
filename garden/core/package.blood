@@ -1,4 +1,4 @@
-/// `garden.core`: products, guardrails, statistics and release decisions. `caps: []`: it reads
+/// `garden.core`: applications, tickets, gates, Robot results and the queue. `caps: []`: it reads
 /// untrusted files and output, and can do nothing else.
 Package {
     name: "garden.core"

@@ -1,4 +1,5 @@
-/// `garden.records`: this machine's runs, in one SQLite file. Rows are added and never changed.
+/// `garden.records`: what this machine knows of its team: applications, tickets, tests and their
+/// results, recordings and queues, in one SQLite file that Sync keeps in step with the hub.
 Package {
     name: "garden.records"
     src: "."

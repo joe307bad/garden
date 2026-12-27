@@ -1,0 +1,103 @@
+/// Just enough XML to read Robot Framework's output.xml: elements, their attributes, and text.
+/// No DTDs, namespaces or processing; comments and declarations are passed over.
+namespace garden.core
+
+@derive(Eq, Show)
+pub enum Piece { Open { name: str, attrs: Vec<(str, str)>, closed: bool }, Close { name: str }, Words { text: str } }
+
+pub fn Piece.attr(p: Piece, key: str) -> str {
+    if p is .Open { attrs, .. } { for (k, v) in attrs { if k == key { return v.clone() } } }
+    ""
+}
+
+/// `&lt;` and the others, and numbered characters.
+pub fn unescape(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    let out: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 38 {
+            let end = text[i..].find(";") ?? { out.push(text[i..]); return out }
+            let name = text[i + 1..i + end].clone()
+            let one: str = match name { "lt" => "<", "gt" => ">", "amp" => "&", "quot" => "\"", "apos" => "'", _ => "" }
+            if one != "" { out.push(one) } else if name.starts_with("#") {
+                let code: u64 = if name.starts_with("#x") { std.num.parse_u64_radix(name[2..], 16) ?? 63 } else { std.num.parse_u64(name[1..]) ?? 63 }
+                out.push(if code < 128 { std.text.from_utf8_lossy([code.to_u8()]) } else { "?" })
+            } else { out.push(text[i..i + end + 1]) }
+            i += end + 1
+            continue
+        }
+        let next = text[i..].find("&") ?? (text.len() - i)
+        out.push(text[i..i + next])
+        i += next
+    }
+    out
+}
+
+fn space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+/// Every piece in order. Text between elements that is only space is left out.
+pub fn pieces(doc: str) -> Vec<Piece> fails { Invalid } {
+    let out: Vec<Piece> = []
+    let i: u64 = 0
+    let n = doc.len()
+    while i < n {
+        if doc.byte(i) != 60 {
+            let end = doc[i..].find("<") ?? (n - i)
+            let t = doc[i..i + end].clone()
+            if t.trim() != "" { out.push(.Words { text: unescape(t) }) }
+            i += end
+            continue
+        }
+        if doc[i..].starts_with("<!--") { i += (doc[i..].find("-->") ?? fail bad("output.xml", "a comment never ends")) + 3; continue }
+        if doc[i..].starts_with("<![CDATA[") {
+            let end = doc[i..].find("]]>") ?? fail bad("output.xml", "a CDATA section never ends")
+            out.push(.Words { text: doc[i + 9..i + end].clone() })
+            i += end + 3
+            continue
+        }
+        if doc[i..].starts_with("<?") || doc[i..].starts_with("<!") { i += (doc[i..].find(">") ?? fail bad("output.xml", "a declaration never ends")) + 1; continue }
+        if doc[i..].starts_with("</") {
+            let end = doc[i..].find(">") ?? fail bad("output.xml", "an element never ends")
+            out.push(.Close { name: doc[i + 2..i + end].trim().clone() })
+            i += end + 1
+            continue
+        }
+        // A start tag: its name, then attributes, quoted with " or '.
+        let j = i + 1
+        while j < n && !space(doc.byte(j)) && doc.byte(j) != 62 && doc.byte(j) != 47 { j += 1 }
+        let name = doc[i + 1..j].clone()
+        let attrs: Vec<(str, str)> = []
+        let closed = false
+        loop {
+            while j < n && space(doc.byte(j)) { j += 1 }
+            if j >= n { fail bad("output.xml", "`<$name` never ends") }
+            if doc.byte(j) == 62 { j += 1; break }
+            if doc.byte(j) == 47 { closed = true; j += 1; continue }
+            let k = j
+            while k < n && doc.byte(k) != 61 && !space(doc.byte(k)) && doc.byte(k) != 62 { k += 1 }
+            let key = doc[j..k].clone()
+            while k < n && space(doc.byte(k)) { k += 1 }
+            if k >= n || doc.byte(k) != 61 { attrs.push((key, "")); j = k; continue }
+            k += 1
+            while k < n && space(doc.byte(k)) { k += 1 }
+            if k >= n { fail bad("output.xml", "`<$name` never ends") }
+            let q = doc.byte(k)
+            if q != 34 && q != 39 { fail bad("output.xml", "an attribute of `<$name` isn't quoted") }
+            let end = doc[k + 1..].find(if q == 34 { "\"" } else { "'" }) ?? fail bad("output.xml", "an attribute of `<$name` never ends")
+            attrs.push((key, unescape(doc[k + 1..k + 1 + end].clone())))
+            j = k + end + 2
+        }
+        out.push(.Open { name, attrs, closed })
+        i = j
+    }
+    out
+}
+
+test "elements, attributes and escaped text come apart" {
+    let p = pieces("<?xml version=\"1.0\"?>\n<a x=\"1 &amp; 2\" y='3'><b/><!-- no -->t&lt;e&#65;</a>")?
+    assert p.len() == 4
+    assert p[0].attr("x") == "1 & 2" && p[0].attr("y") == "3"
+    assert p[1] == Piece.Open { name: "b", attrs: [], closed: true }
+    assert p[2] == Piece.Words { text: "t<eA" } && p[3] == Piece.Close { name: "a" }
+}

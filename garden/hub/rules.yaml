@@ -3,13 +3,24 @@ bucket_definitions:
   team:
     parameters: SELECT request.jwt() ->> 'team' AS team
     data:
+      - SELECT * FROM apps WHERE team = bucket.team
+      - SELECT * FROM tickets WHERE team = bucket.team
+      - SELECT * FROM tests WHERE team = bucket.team
+      - SELECT * FROM recordings WHERE team = bucket.team
+      - SELECT * FROM turns WHERE team = bucket.team
+      - SELECT * FROM machines WHERE team = bucket.team
+      # Only so that apps before 0.0.4 keep working.
       - SELECT * FROM runs WHERE team = bucket.team
       - SELECT * FROM catalogues WHERE team = bucket.team
       - SELECT * FROM asks WHERE team = bucket.team
-      - SELECT * FROM machines WHERE team = bucket.team
 
 writes:
+  apps: team = request.jwt() ->> 'team'
+  tickets: team = request.jwt() ->> 'team'
+  tests: team = request.jwt() ->> 'team'
+  recordings: team = request.jwt() ->> 'team'
+  turns: team = request.jwt() ->> 'team'
+  machines: team = request.jwt() ->> 'team'
   runs: team = request.jwt() ->> 'team'
   catalogues: team = request.jwt() ->> 'team'
   asks: team = request.jwt() ->> 'team'
-  machines: team = request.jwt() ->> 'team'

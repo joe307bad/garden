@@ -1,244 +1,149 @@
-/// Work to be merged, and the gates it must pass first.
+/// Work to be merged: one plan, the use cases it adds or changes, and the evidence for its gates.
 ///
-/// A ticket holds one or more use cases. Garden works out every gate itself, from the ticket, the
-/// catalogue, the recorded runs or a command's result: nobody can tick one off by hand.
+/// Nobody ticks a gate off by hand: Garden works each one out from the plan, the Robot results and
+/// what was handed in, and only from the pull request's newest commit.
 namespace garden.core
 
-/// `check` says how Garden finds out: `criteria`, `tests-written`, `tests-passed`, `screenshots`,
-/// `pr-screenshots`, or `command`, which passes when `run` ends with 0.
+/// One acceptance criterion. Its id, such as `AC-1`, is what tests are tagged with.
 @derive(Eq, Show, std.Json)
-@std.Json(deny_unknown_fields)
-pub struct Gate { pub id: str, pub name: str, pub check: str = "command", pub run: str = "" }
+pub struct Criterion { pub id: str, pub text: str }
 
-/// What a check that had to leave the catalogue found. It counts only for the pull request it was
-/// made for.
+/// A file in the hub's store, by the digest of what is in it, or a picture on the web.
 @derive(Eq, Show, std.Json)
-pub struct Check { pub gate: str, pub passed: bool, pub why: str = "", pub at: str = "", pub pr: str = "" }
+pub struct File { pub name: str = "", pub address: str = "", pub size: u64 = 0, pub about: str = "" }
+pub fn File.is_video(f: File) -> bool { f.name.ends_with(".mp4") || f.name.ends_with(".mov") || f.name.ends_with(".webm") }
 
-/// `cases` are full paths. `shots` are image files in the project, or their addresses.
+/// The goal, what people will see, pictures of it, and numbered acceptance criteria.
+@derive(Eq, Show, std.Json)
+pub struct Plan { pub goal: str = "", pub users_see: str = "", pub mockups: Vec<File> = [], pub criteria: Vec<Criterion> = [] }
+
+/// Something handed in for a gate: a number, a picture or an address, and the commit it is about.
+@derive(Eq, Show, std.Json)
+pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File> = .None, pub address: str = "", pub commit: str = "", pub at: str = "", pub machine: str = "" }
+
+/// How a ticket stood at a gate when it was last checked, and why.
+@derive(Eq, Show, std.Json)
+pub struct Standing { pub gate: str, pub name: str, pub passed: bool, pub why: str }
+
+/// `app` is whose gates it must pass. `cases` are full paths. `head` is the newest commit of the
+/// pull request that Garden knows of; results from any other don't count.
 @derive(Eq, Show, std.Json)
 pub struct Ticket {
-    pub id: str, pub name: str = "", pub about: str = "", pub criteria: Vec<str> = [], pub cases: Vec<str> = []
-    pub shots: Vec<str> = [], pub pr: str = "", pub checks: Vec<Check> = []
+    pub id: str, pub name: str = "", pub app: str = "", pub plan: Plan = Plan {}, pub cases: Vec<str> = []
+    pub pr: str = "", pub branch: str = "", pub head: str = "", pub gates: Vec<Gate> = [], pub evidence: Vec<Evidence> = []
+    pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
 }
 
-/// How a ticket stands at one gate. `Planned` is "not yet", `Untested` "not checked yet".
-@derive(Eq, Show)
-pub struct Standing { pub gate: Gate, pub state: State, pub why: str }
-pub fn Standing.text(s: Standing) -> str { match s.state { .Passing => "passed", .Failing => "failed", .Untested => "not checked yet", .Planned => "not yet" } }
+pub fn Garden.ticket(g: Garden, id: str) -> Option<u64> { for i in 0..g.tickets.len() { if g.tickets[i].id == id { return .Some(i) } }; .None }
 
-/// What every application asks for unless it has gates of its own.
-pub fn usual_gates() -> Vec<Gate> {
-    [
-        Gate { id: "criteria", name: "Ticket AC defined", check: "criteria" }
-        Gate { id: "written", name: "E2E test written", check: "tests-written" }
-        Gate { id: "passed", name: "E2E test passed", check: "tests-passed" }
-        Gate { id: "shots", name: "Screenshots in ticket", check: "screenshots" }
-        Gate { id: "pr-shots", name: "Screenshots in PR", check: "pr-screenshots" }
-    ]
-}
-pub fn App.all_gates(a: App) -> Vec<Gate> { if a.gates.is_empty() { usual_gates() } else { a.gates.clone() } }
-
-/// Whether Garden has to go and look, rather than work it out from what it has.
-pub fn Gate.is_errand(g: Gate) -> bool { g.check == "pr-screenshots" || g.check == "command" }
-
-fn check_gates(all: Vec<Gate>, at: str) fails { Invalid } {
+fn check_tickets(g: Garden) fails { Invalid } {
     let ids: Vec<str> = []
-    for g in all {
-        ids.push(g.id.clone())
-        if g.name == "" { fail bad("$at gate ${g.id}", "needs a name") }
-        if !among(["criteria", "tests-written", "tests-passed", "screenshots", "pr-screenshots", "command"], g.check) { fail bad("$at gate ${g.id}", "`${g.check}` isn't a way to check") }
-        if (g.check == "command") != (g.run != "") { fail bad("$at gate ${g.id}", "a command gate, and no other, has `run`") }
-    }
-    unique(ids, "$at gates")?
-}
-
-/// An address that is safe to hand to a command: https, and only plain characters.
-pub fn is_address(text: str) -> bool {
-    if !text.starts_with("https://") || text.len() > 300 { return false }
-    for i in 0..text.len() { let b = text.byte(i); if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 46 && b <= 58) || b == 45 || b == 95) { return false } }
-    true
-}
-
-fn check_tickets(c: Catalog) fails { Invalid } {
-    let ids: Vec<str> = []
-    for t in c.tickets {
+    for t in g.tickets {
         ids.push(t.id.clone())
         let at = "ticket ${t.id}"
         if t.name == "" { fail bad(at, "needs a name") }
+        let a = g.app(t.app) ?? fail bad(at, "is about `${t.app}`, which isn't an application")
         if t.pr != "" && !is_address(t.pr) { fail bad(at, "`pr` is the pull request's https address") }
-        for x in t.criteria { if x.trim() == "" { fail bad(at, "an acceptance criterion is empty") } }
+        for x in t.plan.criteria { if x.text.trim() == "" { fail bad(at, "an acceptance criterion is empty") } }
         for i in 0..t.cases.len() {
             let p = Path.parse(t.cases[i])?
             if p.case == "" { fail bad(at, "`${t.cases[i]}` isn't a use case: give app/scenario/case") }
-            let _ = c.find(p)?
+            if g.find(p)?.app != a { fail bad(at, "`${t.cases[i]}` belongs to another application") }
             for j in 0..i { if t.cases[i] == t.cases[j] { fail bad(at, "has `${t.cases[i]}` twice") } }
         }
+        check_gates(t.gates, at)?
+        for x in t.gates { for y in g.apps[a].all_gates() { if x.id == y.id { fail bad(at, "has a gate `${x.id}`, which ${g.apps[a].name} has already") } } }
     }
     unique(ids, "tickets")?
 }
 
-pub fn Catalog.ticket(c: Catalog, id: str) -> Option<u64> { for i in 0..c.tickets.len() { if c.tickets[i].id == id { return .Some(i) } }; .None }
-
-/// The use cases of a ticket that belong to the applications in `apps`.
-fn spots_of(c: Catalog, t: Ticket) -> Vec<Spot> {
-    let out: Vec<Spot> = []
-    for x in t.cases { try { out.push(c.find(Path.parse(x)?)?) } catch { Invalid { .. } => () } }
-    out
-}
-
-fn found(g: Gate, state: State, why: str) -> Standing { Standing { gate: g.clone(), state, why: why.clone() } }
-fn stand(c: Catalog, runs: Vec<Record>, t: Ticket, g: Gate, spots: Vec<Spot>) -> Standing {
-    match g.check {
-        "criteria" => return if t.criteria.is_empty() { found(g, .Planned, "no acceptance criteria") } else { found(g, .Passing, "${t.criteria.len()} defined") }
-        "screenshots" => return if t.shots.is_empty() { found(g, .Planned, "none attached") } else { found(g, .Passing, "${t.shots.len()} attached") }
-        "tests-written" | "tests-passed" => {
-            if spots.is_empty() { return found(g, .Planned, "no use cases") }
-            let (written, passing, failing): (u64, u64, u64) = (0, 0, 0)
-            for x in spots {
-                let a = c.apps[x.app]
-                let s = a.scenarios[x.scenario ?? 0]
-                match seen(runs, a, s, s.cases[x.case ?? 0]).state { .Planned => {}, .Untested => written += 1, .Passing => { written += 1; passing += 1 }, .Failing => { written += 1; failing += 1 } }
-            }
-            if g.check == "tests-written" { return found(g, if written == spots.len() { .Passing } else { .Planned }, "$written of ${spots.len()} written") }
-            if failing > 0 { return found(g, .Failing, "$failing of ${spots.len()} failing") }
-            return found(g, if passing == spots.len() { .Passing } else { .Planned }, "$passing of ${spots.len()} passed")
-        }
-        _ => {}
-    }
-    if g.check == "pr-screenshots" && t.pr == "" { return found(g, .Planned, "no pull request") }
-    for k in t.checks { if k.gate == g.id && k.pr == t.pr { return found(g, if k.passed { .Passing } else { .Failing }, k.why) } }
-    found(g, .Untested, "check the ticket to find out")
-}
-
-/// Every gate a ticket must pass: those of each application it touches, each asked once. A gate
-/// about tests looks only at the use cases of the applications that have it.
-pub fn Catalog.gates_of(c: Catalog, runs: Vec<Record>, t: Ticket) -> Vec<Standing> {
-    let spots = spots_of(c, t)
-    let all: Vec<Gate> = []
-    let whose: Vec<Vec<Spot>> = []
-    for x in spots {
-        for g in c.apps[x.app].all_gates() {
-            let i: u64 = 0
-            while i < all.len() && all[i] != g { i += 1 }
-            if i == all.len() { all.push(g.clone()); whose.push([]) }
-            whose[i].push(x)
-        }
-    }
-    if spots.is_empty() { all = usual_gates(); for _ in all { whose.push([]) } }
-    let out: Vec<Standing> = []
-    for i in 0..all.len() { out.push(stand(c, runs, t, all[i], whose[i])) }
-    out
-}
-
-/// Ready to merge: it has use cases, and every one of them is through every gate.
-pub fn may_merge(t: Ticket, all: Vec<Standing>) -> bool {
-    if t.cases.is_empty() { return false }
-    for s in all { if s.state != .Passing { return false } }
-    true
-}
-
-pub fn Catalog.describe_ticket(c: Catalog, runs: Vec<Record>, i: u64) -> str requires i < c.tickets.len() {
-    let t = c.tickets[i]
-    let all = c.gates_of(runs, t)
-    let out: str = "${t.name} (${t.id}): ${if may_merge(t, all) { "ready to merge" } else { "not ready to merge" }}\n"
-    if t.about != "" { out.push("${t.about}\n") }
-    if t.pr != "" { out.push("pull request: ${t.pr}\n") }
-    out.push("gates:\n")
-    for s in all { out.push("  ${s.text()}: ${s.gate.name} (${s.gate.id})${if s.why == "" { "" } else { ", ${s.why}" }}\n") }
-    if t.criteria.len() > 0 { out.push("acceptance criteria:\n"); for x in t.criteria { out.push("  - $x\n") } }
-    out.push("use cases:\n")
-    for x in spots_of(c, t) {
-        let a = c.apps[x.app]
-        let s = a.scenarios[x.scenario ?? 0]
-        let k = s.cases[x.case ?? 0]
-        out.push("  ${seen(runs, a, s, k).state.text()}: ${k.name} (${a.id}/${s.id}/${k.id})\n")
-    }
-    if t.shots.len() > 0 { out.push("screenshots:\n"); for x in t.shots { out.push("  $x\n") } }
-    out
-}
-pub fn Catalog.describe_tickets(c: Catalog, runs: Vec<Record>) -> str {
-    if c.tickets.is_empty() { return "no tickets yet\n" }
-    let out: str = ""
-    for t in c.tickets {
-        let all = c.gates_of(runs, t)
-        let left: Vec<str> = []
-        for s in all { if s.state != .Passing { left.push("${s.gate.name} ${s.text()}") } }
-        out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates; ${if may_merge(t, all) { "ready to merge" } else if left.is_empty() { "no use cases" } else { joined(left, ", ") }}\n")
-    }
-    out
-}
-
-/// What is left out stays as it was. A list that is given replaces the old one.
+/// What is left out stays as it was. A list that is given replaces the old one. Criteria are
+/// numbered in order: the first is AC-1.
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct TicketChange {
-    pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub criteria: Option<Vec<str>> = .None
-    pub cases: Option<Vec<str>> = .None, pub shots: Option<Vec<str>> = .None, pub pr: Option<str> = .None
+    pub id: str, pub name: Option<str> = .None, pub app: Option<str> = .None, pub goal: Option<str> = .None, pub users_see: Option<str> = .None
+    pub criteria: Option<Vec<str>> = .None, pub cases: Option<Vec<str>> = .None, pub pr: Option<str> = .None, pub branch: Option<str> = .None
+    pub gates: Option<Vec<Gate>> = .None
 }
 
-pub fn Catalog.save_ticket(c: Catalog, x: TicketChange) -> Catalog fails { Invalid } {
-    let out = c.clone()
+pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
+    let out: Vec<Criterion> = []
+    for i in 0..all.len() { out.push(Criterion { id: "AC-${i + 1}", text: all[i].trim().clone() }) }
+    out
+}
+
+/// `mockups`, when given, replace the old ones; they are already in the store.
+pub fn Garden.save_ticket(g: Garden, x: TicketChange, mockups: Option<Vec<File>>) -> Garden fails { Invalid } {
+    let out = g.clone()
     let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: x.id.clone() }); out.tickets.len() - 1 } }
     if x.name is .Some(v) { out.tickets[i].name = v.clone() }
-    if x.about is .Some(v) { out.tickets[i].about = v.clone() }
-    if x.criteria is .Some(v) { out.tickets[i].criteria = v.clone() }
+    if x.app is .Some(v) { out.tickets[i].app = v.clone() }
+    if x.goal is .Some(v) { out.tickets[i].plan.goal = v.clone() }
+    if x.users_see is .Some(v) { out.tickets[i].plan.users_see = v.clone() }
+    if x.criteria is .Some(v) { out.tickets[i].plan.criteria = criteria(v) }
+    if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
-    if x.shots is .Some(v) { out.tickets[i].shots = v.clone() }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }
+    if x.branch is .Some(v) { out.tickets[i].branch = v.clone() }
+    if x.gates is .Some(v) { out.tickets[i].gates = v.clone() }
+    if out.tickets[i].app == "" && out.apps.len() == 1 { out.tickets[i].app = out.apps[0].id.clone() }
     out.check()?
     out
 }
 
-pub fn Catalog.rename_ticket(c: Catalog, id: str, name: str, now: str) -> Catalog fails { Invalid } {
-    let out = c.clone()
+pub fn Garden.rename_ticket(g: Garden, id: str, name: str, now: str) -> Garden fails { Invalid } {
+    let out = g.clone()
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
     if name != "" { out.tickets[i].name = name.clone() }
     if now != "" { out.tickets[i].id = now.clone() }
     out.check()?
     out
 }
-pub fn Catalog.remove_ticket(c: Catalog, id: str) -> Catalog fails { Invalid } {
-    let out = c.clone()
-    let _ = try out.tickets.remove(c.ticket(id) ?? fail bad(id, "there is no such ticket"))
+pub fn Garden.remove_ticket(g: Garden, id: str) -> Garden fails { Invalid } {
+    let out = g.clone()
+    let _ = try out.tickets.remove(g.ticket(id) ?? fail bad(id, "there is no such ticket"))
     out
 }
-/// Keeps the newest answer for each gate.
-pub fn Catalog.keep_checks(c: Catalog, id: str, found: Vec<Check>) -> Catalog fails { Invalid } {
-    let out = c.clone()
+
+/// Keeps something handed in. A newer one for the same gate replaces the older.
+pub fn Garden.hand_in(g: Garden, id: str, e: Evidence) -> Garden fails { Invalid } {
+    let out = g.clone()
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
-    let all: Vec<Check> = []
-    for k in c.tickets[i].checks { let newer = false; for f in found { if f.gate == k.gate { newer = true } }; if !newer { all.push(k.clone()) } }
-    for f in found { all.push(f.clone()) }
-    out.tickets[i].checks = all
+    let a = out.apps[out.app(out.tickets[i].app) ?? fail bad(id, "has no application")]
+    let found = false
+    for x in a.all_gates() { if x.id == e.gate { found = true } }
+    for x in out.tickets[i].gates { if x.id == e.gate { found = true } }
+    if !found { fail bad(e.gate, "isn't one of the ticket's gates") }
+    let kept: Vec<Evidence> = []
+    for x in out.tickets[i].evidence { if x.gate != e.gate { kept.push(x.clone()) } }
+    kept.push(e.clone())
+    out.tickets[i].evidence = kept
     out
 }
 
 /// Tickets follow use cases that got another id, and forget those that are gone.
-fn Catalog.follow(mut c: Catalog, before: Catalog) {
-    for i in 0..c.tickets.len() {
+fn Garden.follow(mut g: Garden, before: Garden) {
+    for i in 0..g.tickets.len() {
         let now: Vec<str> = []
-        for x in before.tickets[i].cases {
+        for x in g.tickets[i].cases {
             try {
-                let at = c.find(Path.parse(x)?)?
-                let a = c.apps[at.app]
-                let s = a.scenarios[at.scenario ?? 0]
-                now.push("${a.id}/${s.id}/${s.cases[at.case ?? 0].id}")
+                let p = Path.parse(x)?
+                // The path as it was is looked up as it was, then named as it is.
+                let old = before.find(p)?
+                let a = before.apps[old.app]
+                let s = a.scenarios[old.scenario ?? 0]
+                let k = s.cases[old.case ?? 0]
+                for ai in 0..g.apps.len() {
+                    let na = g.apps[ai]
+                    if na.id != a.id && !among(na.was, a.id) { continue }
+                    for ns in na.scenarios {
+                        if ns.id != s.id && !among(ns.was, s.id) { continue }
+                        for nk in ns.cases { if nk.id == k.id || among(nk.was, k.id) { now.push("${na.id}/${ns.id}/${nk.id}") } }
+                    }
+                }
             } catch { Invalid { .. } => () }
         }
-        c.tickets[i].cases = now
+        g.tickets[i].cases = now
     }
-}
-
-/// What stands between an application and a release: what keeps it from being complete, then its
-/// limits. Empty means nothing does.
-pub fn Catalog.unreleased(c: Catalog, runs: Vec<Record>, i: u64) -> Vec<str> requires i < c.apps.len() {
-    let out = c.missing(runs, i)
-    let a = c.apps[i]
-    let k = measured(runs, a) ?? { if a.bench != "" { out.push("never measured") }; return out }
-    let (unsure, failing): (u64, u64) = (0, 0)
-    for g in runs[k].guardrails { if g.verdict == "unsure" { unsure += 1 } else if g.verdict != "holds" { failing += 1 } }
-    if failing > 0 { out.push("$failing limits broken") }
-    if unsure > 0 { out.push("$unsure limits unsure") }
-    out
 }

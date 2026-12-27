@@ -1,0 +1,53 @@
+/// Each machine's queue: who may test what there now, so two versions of one application never run
+/// at once on it. Garden runs nothing; it only says whose turn it is.
+namespace garden.core
+
+/// One place in a machine's queue. `started` is empty while it waits. `pid` is the Garden MCP that
+/// holds it, on that machine: when that process is gone, so is the turn.
+@derive(Eq, Show, std.Json)
+pub struct Turn {
+    pub id: str, pub machine: str, pub app: str, pub branch: str = "", pub commit: str = "", pub ticket: str = "", pub agent: str = ""
+    pub pid: u64 = 0, pub asked: str, pub started: str = "", pub screen: bool = false
+}
+
+/// A machine as the team last heard of it.
+@derive(Eq, Show, std.Json)
+pub struct Machine { pub name: str, pub system: str = "", pub at: str = "" }
+
+/// Two turns that can't run side by side: the same application, or one that needs the whole screen.
+pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app || a.screen || b.screen }
+
+/// What a waiting turn waits for: the turns it clashes with that run, or that asked first and
+/// wait themselves, so nobody is passed over for ever. Empty means it may start.
+pub fn Turn.behind(t: Turn, all: Vec<Turn>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in all {
+        if x.id == t.id || x.machine != t.machine || !t.clashes(x) { continue }
+        if x.started != "" || x.asked < t.asked || x.asked == t.asked && x.id < t.id { out.push(x.clone()) }
+    }
+    out
+}
+
+/// A machine's turns in the order they run: those running, then those waiting, first asked first.
+pub fn queue_of(machine: str, all: Vec<Turn>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in all { if x.machine == machine && x.started != "" { out.push(x.clone()) } }
+    let waiting: Vec<Turn> = []
+    for x in all { if x.machine == machine && x.started == "" { waiting.push(x.clone()) } }
+    waiting.sort_by(|a: Turn, b: Turn| -> Ordering { if a.asked < b.asked { .Less } else if a.asked > b.asked { .Greater } else if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } })
+    for x in waiting { out.push(x.clone()) }
+    out
+}
+
+fn turn(id: str, app: str, asked: str, started: str, screen: bool) -> Turn { Turn { id: id.clone(), machine: "m", app: app.clone(), asked: asked.clone(), started: started.clone(), screen } }
+
+test "one version of an application at a time, and the whole screen for one" {
+    let all: Vec<Turn> = [turn("a", "shop", "1", "1", false), turn("b", "shop", "2", "", false), turn("c", "blog", "3", "", false)]
+    assert all[1].behind(all).len() == 1 && all[2].behind(all).is_empty()
+    all.push(turn("d", "mac", "4", "", true))
+    assert all[3].behind(all).len() == 3
+    // Whoever asked first goes first, even if a later one could slip in.
+    let line: Vec<Turn> = [turn("e", "mac", "1", "", true), turn("f", "blog", "2", "", false)]
+    assert line[0].behind(line).is_empty() && line[1].behind(line).len() == 1
+    assert queue_of("m", all)[0].id == "a"
+}

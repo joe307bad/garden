@@ -1,0 +1,252 @@
+/// What there is to finish: applications, the scenarios of each, and the use cases of each scenario.
+///
+/// Everything has an `id`, which tags and results are filed under, and a `name`, which people read.
+/// A name can change at any time. An id can too: the old one is kept in `was`, so tests and tickets
+/// that still use it keep working.
+namespace garden.core
+
+/// One thing a person or program does. Robot tests tagged `case:APP/SCENARIO/CASE` prove it.
+@derive(Eq, Show, std.Json)
+pub struct Case { pub id: str, pub name: str = "", pub about: str = "", pub was: Vec<str> = [] }
+
+/// An overarching feature.
+@derive(Eq, Show, std.Json)
+pub struct Scenario { pub id: str, pub name: str = "", pub about: str = "", pub cases: Vec<Case> = [], pub was: Vec<str> = [] }
+
+/// Where something lives: a git address, and a folder in it. An empty folder is the top.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Where { pub git: str = "", pub folder: str = "" }
+
+/// What a ticket must pass. `needs` is the evidence: `criteria` (the plan has acceptance criteria),
+/// `tests` (every criterion has a Robot test), `results` (each of those passed), `pictures` (each
+/// has a screenshot), `link` (a pull request, or another address), `picture` (one handed in), or
+/// `number` (a measurement, which must be `under` or `over` a limit, in `unit`).
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Gate { pub id: str, pub name: str, pub needs: str, pub unit: str = "", pub under: Option<f64> = .None, pub over: Option<f64> = .None }
+
+/// `project` is the code, `tests` the Robot tests, maybe in the same repo. `screen`: its tests
+/// need the whole screen, as a Mac app's do, so nothing else runs beside them on a machine.
+/// `gates`: what its tickets must pass; none means the usual ones.
+@derive(Eq, Show, std.Json)
+pub struct App {
+    pub id: str, pub name: str = "", pub about: str = "", pub symbol: str = ""
+    pub project: Where = Where {}, pub tests: Where = Where {}, pub screen: bool = false
+    pub gates: Vec<Gate> = [], pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
+}
+
+/// What every application asks for unless it has gates of its own.
+pub fn usual_gates() -> Vec<Gate> {
+    [
+        Gate { id: "criteria", name: "AC written", needs: "criteria" }
+        Gate { id: "tests", name: "Every AC has a test", needs: "tests" }
+        Gate { id: "passed", name: "Every test passed", needs: "results" }
+        Gate { id: "shots", name: "Every AC has a screenshot", needs: "pictures" }
+        Gate { id: "pr", name: "PR added", needs: "link" }
+    ]
+}
+pub fn App.all_gates(a: App) -> Vec<Gate> { if a.gates.is_empty() { usual_gates() } else { a.gates.clone() } }
+
+/// Which part is meant: `app`, `app/scenario` or `app/scenario/case`.
+@derive(Eq, Show)
+pub struct Path { pub app: str, pub scenario: str = "", pub case: str = "" }
+
+pub fn Path.parse(text: str) -> Path fails { Invalid } {
+    let parts: Vec<str> = []
+    for p in text.split("/") { if !is_id(p) { fail bad(text, "a path is app, app/scenario or app/scenario/case") }; parts.push(p.clone()) }
+    if parts.is_empty() || parts.len() > 3 { fail bad(text, "a path is app, app/scenario or app/scenario/case") }
+    Path { app: parts[0].clone(), scenario: if parts.len() > 1 { parts[1].clone() } else { "" }, case: if parts.len() > 2 { parts[2].clone() } else { "" } }
+}
+pub fn Path.text(p: Path) -> str { if p.scenario == "" { p.app.clone() } else if p.case == "" { "${p.app}/${p.scenario}" } else { "${p.app}/${p.scenario}/${p.case}" } }
+
+/// Everything a team keeps: its applications and its tickets.
+@derive(Eq, Show, std.Json)
+pub struct Garden { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [] }
+
+fn known(id: str, was: Vec<str>, asked: str) -> bool { id == asked || among(was, asked) }
+
+/// Current ids win over old ones, so an id that was given up can be used again.
+pub fn Garden.app(g: Garden, id: str) -> Option<u64> {
+    for i in 0..g.apps.len() { if g.apps[i].id == id { return .Some(i) } }
+    for i in 0..g.apps.len() { if among(g.apps[i].was, id) { return .Some(i) } }
+    .None
+}
+pub fn App.scenario(a: App, id: str) -> Option<u64> {
+    for i in 0..a.scenarios.len() { if a.scenarios[i].id == id { return .Some(i) } }
+    for i in 0..a.scenarios.len() { if among(a.scenarios[i].was, id) { return .Some(i) } }
+    .None
+}
+pub fn Scenario.case(s: Scenario, id: str) -> Option<u64> {
+    for i in 0..s.cases.len() { if s.cases[i].id == id { return .Some(i) } }
+    for i in 0..s.cases.len() { if among(s.cases[i].was, id) { return .Some(i) } }
+    .None
+}
+
+/// Where a path leads, as indexes. A part that isn't asked for is `.None`.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub app: u64, pub scenario: Option<u64> = .None, pub case: Option<u64> = .None }
+
+pub fn Garden.find(g: Garden, p: Path) -> Spot fails { Invalid } {
+    let app = g.app(p.app) ?? fail bad(p.text(), "there is no application `${p.app}`")
+    if p.scenario == "" { return Spot { app } }
+    let s = g.apps[app].scenario(p.scenario) ?? fail bad(p.text(), "`${p.app}` has no scenario `${p.scenario}`")
+    if p.case == "" { return Spot { app, scenario: .Some(s) } }
+    let k = g.apps[app].scenarios[s].case(p.case) ?? fail bad(p.text(), "`${p.scenario}` has no use case `${p.case}`")
+    Spot { app, scenario: .Some(s), case: .Some(k) }
+}
+/// The path of a spot, with today's ids.
+pub fn Garden.path_of(g: Garden, at: Spot) -> str {
+    let a = g.apps[at.app]
+    let s = at.scenario ?? return a.id.clone()
+    let k = at.case ?? return "${a.id}/${a.scenarios[s].id}"
+    "${a.id}/${a.scenarios[s].id}/${a.scenarios[s].cases[k].id}"
+}
+
+fn check_gates(all: Vec<Gate>, at: str) fails { Invalid } {
+    let ids: Vec<str> = []
+    for g in all {
+        ids.push(g.id.clone())
+        if g.name == "" { fail bad("$at gate ${g.id}", "needs a name") }
+        if !among(["criteria", "tests", "results", "pictures", "link", "picture", "number"], g.needs) { fail bad("$at gate ${g.id}", "`${g.needs}` isn't evidence Garden knows") }
+        if (g.needs == "number") != (g.under is .Some(_) || g.over is .Some(_)) { fail bad("$at gate ${g.id}", "a number gate, and no other, has a limit: `under` or `over`") }
+    }
+    unique(ids, "$at gates")?
+}
+
+fn check_where(w: Where, at: str) fails { Invalid } {
+    if w.git != "" && !(w.git.starts_with("https://") || w.git.starts_with("git@") || w.git.starts_with("ssh://")) { fail bad(at, "`git` is a repository's address, such as https://github.com/OWNER/REPO.git") }
+    if w.folder.starts_with("/") || w.folder.contains("..") { fail bad(at, "`folder` is a folder inside the repository") }
+}
+
+/// What must be true of everything kept. Every change is checked before it is.
+pub fn Garden.check(g: Garden) fails { Invalid } {
+    let ids: Vec<str> = []
+    for a in g.apps { ids.push(a.id.clone()) }
+    unique(ids, "applications")?
+    for a in g.apps {
+        if a.name == "" { fail bad(a.id, "needs a name") }
+        if a.id == "track" || a.id == "team" || a.id == "runs" || a.id == "queues" { fail bad(a.id, "is what one of Garden's own pages is called") }
+        check_gates(a.gates, a.id)?
+        check_where(a.project, "${a.id} project")?
+        check_where(a.tests, "${a.id} tests")?
+        let inner: Vec<str> = []
+        for s in a.scenarios { inner.push(s.id.clone()) }
+        unique(inner, a.id)?
+        for s in a.scenarios {
+            let at = "${a.id}/${s.id}"
+            if s.name == "" { fail bad(at, "needs a name") }
+            let cases: Vec<str> = []
+            for k in s.cases { cases.push(k.id.clone()) }
+            unique(cases, at)?
+            for k in s.cases { if k.name == "" { fail bad("$at/${k.id}", "needs a name") } }
+        }
+    }
+    check_tickets(g)?
+}
+
+// Changes. What is left out stays as it was; nothing is ever removed by leaving it out.
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AppChange {
+    pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub symbol: Option<str> = .None
+    pub project: Option<Where> = .None, pub tests: Option<Where> = .None, pub screen: Option<bool> = .None, pub gates: Option<Vec<Gate>> = .None
+}
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None }
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ScenarioChange { pub app: str, pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub cases: Vec<CaseChange> = [] }
+
+pub fn Garden.save_app(g: Garden, a: AppChange) -> Garden fails { Invalid } {
+    let out = g.clone()
+    let i = match out.app(a.id) { .Some(i) => i, .None => { out.apps.push(App { id: a.id.clone() }); out.apps.len() - 1 } }
+    if a.name is .Some(x) { out.apps[i].name = x.clone() }
+    if a.about is .Some(x) { out.apps[i].about = x.clone() }
+    if a.symbol is .Some(x) { out.apps[i].symbol = x.clone() }
+    if a.project is .Some(x) { out.apps[i].project = x.clone() }
+    if a.tests is .Some(x) { out.apps[i].tests = x.clone() }
+    if a.screen is .Some(x) { out.apps[i].screen = x }
+    if a.gates is .Some(x) { out.apps[i].gates = x.clone() }
+    out.check()?
+    out
+}
+
+pub fn Garden.save_scenario(g: Garden, s: ScenarioChange) -> Garden fails { Invalid } {
+    let out = g.clone()
+    let a = out.app(s.app) ?? fail bad(s.app, "there is no such application")
+    let i = match out.apps[a].scenario(s.id) { .Some(i) => i, .None => { out.apps[a].scenarios.push(Scenario { id: s.id.clone() }); out.apps[a].scenarios.len() - 1 } }
+    if s.name is .Some(x) { out.apps[a].scenarios[i].name = x.clone() }
+    if s.about is .Some(x) { out.apps[a].scenarios[i].about = x.clone() }
+    for k in s.cases {
+        let j = match out.apps[a].scenarios[i].case(k.id) { .Some(j) => j, .None => { out.apps[a].scenarios[i].cases.push(Case { id: k.id.clone() }); out.apps[a].scenarios[i].cases.len() - 1 } }
+        if k.name is .Some(x) { out.apps[a].scenarios[i].cases[j].name = x.clone() }
+        if k.about is .Some(x) { out.apps[a].scenarios[i].cases[j].about = x.clone() }
+    }
+    out.check()?
+    out
+}
+
+/// The ids something went by, now that it goes by `now`.
+fn moved(was: Vec<str>, from: str, now: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in was { if w != now && w != from { out.push(w.clone()) } }
+    if from != now { out.push(from.clone()) }
+    out
+}
+
+/// Gives anything another name, another id, or both. An empty one stays. Tickets follow, and tests
+/// tagged with an old id still count.
+pub fn Garden.rename(g: Garden, p: Path, name: str, id: str) -> Garden fails { Invalid } {
+    let out = g.clone()
+    let at = out.find(p)?
+    if at.scenario is .Some(s) {
+        if at.case is .Some(k) {
+            let old = out.apps[at.app].scenarios[s].cases[k].clone()
+            if name != "" { out.apps[at.app].scenarios[s].cases[k].name = name.clone() }
+            if id != "" { out.apps[at.app].scenarios[s].cases[k].was = moved(old.was, old.id, id); out.apps[at.app].scenarios[s].cases[k].id = id.clone() }
+        } else {
+            let old = out.apps[at.app].scenarios[s].clone()
+            if name != "" { out.apps[at.app].scenarios[s].name = name.clone() }
+            if id != "" { out.apps[at.app].scenarios[s].was = moved(old.was, old.id, id); out.apps[at.app].scenarios[s].id = id.clone() }
+        }
+    } else {
+        let old = out.apps[at.app].clone()
+        if name != "" { out.apps[at.app].name = name.clone() }
+        if id != "" {
+            out.apps[at.app].was = moved(old.was, old.id, id)
+            out.apps[at.app].id = id.clone()
+            for i in 0..out.tickets.len() { if out.tickets[i].app == old.id { out.tickets[i].app = id.clone() } }
+        }
+    }
+    out.follow(g)
+    out.check()?
+    out
+}
+
+/// Takes something out. A ticket that is about a removed application goes with it.
+pub fn Garden.remove(g: Garden, p: Path) -> Garden fails { Invalid } {
+    let out = g.clone()
+    let at = out.find(p)?
+    if at.scenario is .Some(s) {
+        if at.case is .Some(k) { let _ = try out.apps[at.app].scenarios[s].cases.remove(k) } else { let _ = try out.apps[at.app].scenarios.remove(s) }
+    } else {
+        let gone = out.apps[at.app].id.clone()
+        let _ = try out.apps.remove(at.app)
+        let kept: Vec<Ticket> = []
+        for t in out.tickets { if t.app != gone { kept.push(t.clone()) } }
+        out.tickets = kept
+    }
+    out.follow(g)
+    out.check()?
+    out
+}
+
+/// Whether a tag such as `case:shop/buy/pay` is about this use case, by any id it ever had.
+pub fn is_about(tag: str, a: App, s: Scenario, k: Case) -> bool {
+    if !tag.lower().starts_with("case:") { return false }
+    let parts = tag[5..].trim().split("/")
+    parts.len() == 3 && known(a.id, a.was, parts[0]) && known(s.id, s.was, parts[1]) && known(k.id, k.was, parts[2])
+}
