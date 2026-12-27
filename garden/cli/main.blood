@@ -8,6 +8,7 @@ usage: garden status                      how far every application is
        garden ticket ID [--check]         one ticket; --check looks at its pull request first
        garden ask PATH                    leaves tests for `garden work` to run, as the Mac app does
        garden work [--once]               runs what the Mac app asks for, until stopped
+       garden doctor                      what this machine needs for the tests, and what the team's have
        garden mcp                         serves all of this to agents, over standard input
        garden import FILE.json...
        garden list
@@ -21,7 +22,7 @@ run:   --no-benchmarks  --only BENCHMARK  --samples N  --candidate NAME  --json 
        --here           don't use the application's runner; for the runner itself
 all:   --catalog FILE, or the nearest catalog.toml at or above this folder
        --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
-`ticket` exits 0 only if the ticket is ready to merge.
+`ticket` exits 0 only if the ticket is ready to merge; `doctor` only if nothing is missing.
 `run` exits 0 only if everything it ran passed and, for a whole application, every guardrail holds.
 A machine that has joined a team shares its runs, its catalogue and what is asked for by itself.
 """
@@ -159,6 +160,8 @@ fn import(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     if keep(argv, runs) { 0 } else { 2 }
 }
 
+const LOOK_NS: u64 = 600_000_000_000
+
 /// Runs what was asked for in an app on any of the team's devices, one at a time: its tests, never
 /// its benchmarks. Only what this folder's catalogue says is ever started, whatever the request;
 /// requests about applications of another catalogue, or that need another system, are left for
@@ -167,11 +170,14 @@ fn work(argv: Vec<str>, file: str) -> u8 needs { std.sys.Net, std.sys.Dns, std.s
     let once = has(argv, "--once")
     if !once { std.sys.Stdio.eprintln("garden: running what the app asks for; stop with Ctrl-C") }
     let first = true
+    let looked: u64 = 0
     loop {
         let heard = false
         try {
             let next: Option<garden.records.Asked> = .None
             let h = Home.read(file)?
+            // What this machine has for the tests, so the apps can say where they can run.
+            if first || std.sys.Clock.now() > looked + LOOK_NS { report(argv, examine(h, true)); looked = std.sys.Clock.now() }
             {
                 let book = garden.records.Book.open(book_path(argv))?
                 defer book.close()
@@ -242,7 +248,7 @@ pub fn main() -> u8 {
             "login" => return login(argv)
             "logout" => return logout(argv)
             "mcp" => return serve(argv)
-            "status" | "show" | "run" | "tickets" | "ticket" | "work" | "ask" => {}
+            "status" | "show" | "run" | "tickets" | "ticket" | "work" | "ask" | "doctor" => {}
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
         let home = Home.find(argv) catch { e => return complain(e.text()) }
@@ -251,6 +257,7 @@ pub fn main() -> u8 {
         if argv[0] == "status" { std.sys.Stdio.write_out(home.catalog.status(history(argv))) ?? (); return 0 }
         if argv[0] == "tickets" { std.sys.Stdio.write_out(home.catalog.describe_tickets(history(argv))) ?? (); return 0 }
         if argv[0] == "work" { return work(argv, home.file) }
+        if argv[0] == "doctor" { return doctor(argv, home) }
         if argv.len() < 2 || argv[1].starts_with("-") { return complain("which one? `garden ${argv[0]} PATH`") }
         if argv[0] == "ask" {
             return try {

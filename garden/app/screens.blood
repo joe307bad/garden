@@ -11,6 +11,7 @@ pub struct Model {
     pub view: u64 = 0, pub ticket: Option<u64> = .None, pub release: Option<u64> = .None
     pub runs_here: bool = false, pub asked: Vec<(str, bool)> = []
     pub team: Team = Team {}, pub team_open: bool = false, pub rest_until: u64 = 0
+    pub machines: Vec<garden.core.Machine> = []
 }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
@@ -20,7 +21,7 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
-/// Turns to a main view: tickets, tests or releases.
+/// Turns to a main view: tickets, tests, releases or diagnostics.
 pub const VIEW: u32 = 3
 pub const TICKET: u32 = 4
 pub const RELEASE: u32 = 5
@@ -44,6 +45,8 @@ pub const SIGNOUT: u32 = 15
 const TICKETS: u64 = 0
 const TESTS: u64 = 1
 const RELEASES: u64 = 2
+const DIAGNOSTICS: u64 = 3
+const VIEWS: u64 = 4
 
 /// Runs without a catalogue still show, as applications without scenarios.
 pub fn Model.new(move catalog: garden.core.Catalog, move runs: Vec<garden.core.Record>) -> Model {
@@ -68,6 +71,7 @@ pub fn Model.path(m: Model) -> str {
     if m.team_open { return "team" }
     if m.view == TICKETS { return if m.ticket is .Some(i) { "tickets/${m.catalog.tickets[i].id}" } else { "tickets" } }
     if m.view == RELEASES { return if m.release is .Some(i) { "releases/${m.catalog.apps[i].id}" } else { "releases" } }
+    if m.view == DIAGNOSTICS { return "diagnostics" }
     if m.spots.is_empty() { return "" }
     let at = m.spots[m.showing]
     let a = m.catalog.apps[at.app]
@@ -83,6 +87,7 @@ pub fn Model.go(mut m: Model, path: str) {
     }
     if path == "team" { m.team_open = true; return }
     if path == "tests" { turn(mut m, TESTS); return }
+    if path == "diagnostics" { turn(mut m, DIAGNOSTICS); return }
     if path == "releases" || path.starts_with("releases/") {
         turn(mut m, RELEASES)
         if path.len() > 9 { m.release = m.catalog.app(path[9..]) }
@@ -104,7 +109,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
 /// Every screen there is, the first of each main view included.
 pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
-    for i in 0..3u64 { out.push(plasma.Msg { kind: VIEW, arg: i }) }
+    for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..m.catalog.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }) }
     for i in 0..m.catalog.apps.len() { out.push(plasma.Msg { kind: RELEASE, arg: i }) }
@@ -383,6 +388,62 @@ fn release_page(m: Model, i: u64, mut s: plasma.Screen) {
     }
 }
 
+/// What each machine has for running the tests, as it last found, and so which applications can be
+/// tested where. The apps can't look themselves: `garden doctor` and `garden work` do.
+fn diagnostics_page(m: Model, mut s: plasma.Screen) {
+    if m.machines.is_empty() {
+        s.body.push(plasma.text("No machine has looked yet", .Title2))
+        s.body.push(plasma.note("Run `garden doctor` in the project's folder to see what this machine needs for the tests. `garden work` looks too, every ten minutes, and the team sees what it found."))
+        return
+    }
+    let ready: u64 = 0
+    for x in m.machines { if x.ready() { ready += 1 } }
+    s.subtitle = "$ready of ${count(m.machines.len(), "machine", "machines")} ready"
+    if m.catalog.apps.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for a in m.catalog.apps {
+            let (fit, able): (Vec<str>, Vec<str>) = ([], [])
+            for x in m.machines {
+                if a.on != "" && a.on != x.system { continue }
+                fit.push(x.name.clone())
+                if x.ready_for(a.id) { able.push(x.name.clone()) }
+            }
+            let good = able.len() > 0
+            let said = if good { "Can be tested on ${garden.core.joined(able, ", ")}" } else if fit.is_empty() { "No ${if a.on == "" { "machine" } else { a.on.clone() }} has looked yet" } else { "Something is missing on ${garden.core.joined(fit, ", ")}" }
+            items.push(.Row { space: .Snug, items: [
+                .Image { symbol: if good { plasma.Symbol.Check } else { plasma.Symbol.Warning }, color: if good { plasma.Color.Good } else { plasma.Color.Caution }, spoken: .Says { text: if good { "can be tested" } else { "can't be tested yet" } } }
+                plasma.text(titled(a.name), .Body)
+                plasma.note(said)
+            ] })
+        }
+        s.body.push(.Group { title: "Applications", items })
+    }
+    for x in m.machines {
+        let bad = x.missing()
+        let about: Vec<str> = []
+        if x.os != "" { about.push(x.os.clone()) }
+        about.push("looked ${moment(x.at)}")
+        about.push(if x.working { "runs what the apps ask for" } else { "not running `garden work`" })
+        s.body.push(verdict(bad.is_empty(), x.name, if bad.is_empty() { "Ready for every test. ${garden.core.joined(about, ", ")}" } else { "${count(bad.len(), "thing", "things")} missing. ${garden.core.joined(about, ", ")}" }))
+        let items: Vec<plasma.View> = []
+        // What is missing first: that is what somebody came here for.
+        for pass in [false, true] {
+            for p in x.probes {
+                if p.passed != pass { continue }
+                let said = if p.apps.is_empty() { p.found.clone() } else if p.found == "" { "For ${garden.core.joined(p.apps, ", ")}" } else { "${p.found}. For ${garden.core.joined(p.apps, ", ")}" }
+                items.push(.Row { space: .Snug, items: [
+                    .Image { symbol: if p.passed { plasma.Symbol.Check } else { plasma.Symbol.Failed }, color: if p.passed { plasma.Color.Good } else { plasma.Color.Bad }, spoken: .Says { text: if p.passed { "there" } else { "missing" } } }
+                    plasma.text(p.name, .Body)
+                    plasma.note(said)
+                ] })
+                // How to get it, on a line of its own: it is often long.
+                if !p.passed && p.fix != "" { items.push(.Text { text: p.fix.clone(), style: .Callout, color: .Accent }) }
+            }
+        }
+        s.body.push(.Group { title: "On ${x.name}", items })
+    }
+}
+
 fn nothing(mut s: plasma.Screen) {
     s.body.push(plasma.text("No applications yet", .Title2))
     s.body.push(plasma.note("Connect an agent to `garden mcp`, or run `garden status` in a folder with a catalog.toml. Then refresh."))
@@ -393,6 +454,7 @@ fn tabs() -> Vec<plasma.Tab> {
         plasma.Tab { title: "Tickets", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TICKETS } }
         plasma.Tab { title: "Tests", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: TESTS } }
         plasma.Tab { title: "Releases", symbol: .Speedometer, message: plasma.Msg { kind: VIEW, arg: RELEASES } }
+        plasma.Tab { title: "Diagnostics", symbol: .Stethoscope, message: plasma.Msg { kind: VIEW, arg: DIAGNOSTICS } }
     ]
 }
 
@@ -480,6 +542,7 @@ fn draw_view(m: Model) -> plasma.Screen {
         if m.ticket is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: TICKETS }); ticket_page(m, i, mut s) } else { tickets_page(m, mut s) }
         return s
     }
+    if m.view == DIAGNOSTICS { let s = screen(m, "Diagnostics", .None); diagnostics_page(m, mut s); return s }
     if m.view == RELEASES {
         let s = screen(m, if m.release is .Some(i) { m.catalog.apps[i].name } else { "Releases" }, .None)
         if m.release is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: RELEASES }); release_page(m, i, mut s) } else { releases_page(m, mut s) }
@@ -494,7 +557,7 @@ fn draw_view(m: Model) -> plasma.Screen {
     let run: Option<plasma.Button> = if m.runs_here { .Some(plasma.Button.icon(.Play, "Run", plasma.Msg { kind: RUN }).enabled_if(waiting is .None && testable(m, at))) } else { .None }
     let s = screen(m, if title == "" { a.id } else { title }, run)
     places(m, mut s)
-    if waiting is .Some(begun) { s.body.push(plasma.note(if begun { "Running now." } else { "Waiting to run. `garden work`, started in the project's folder on any of the team's machines, does that." })) }
+    if waiting is .Some(begun) { s.body.push(plasma.note(if begun { "Running now." } else { "Waiting to run. `garden work`, started in the project's folder on any of the team's machines, does that. Diagnostics shows which machines can." })) }
     if at.scenario is .Some(j) { if at.case is .Some(k) { case_page(m, at.app, j, k, mut s) } else { scenario_page(m, at.app, j, mut s) } } else { app_page(m, at.app, mut s) }
     s
 }
@@ -503,7 +566,7 @@ fn draw_view(m: Model) -> plasma.Screen {
 pub fn on(mut m: Model, msg: plasma.Msg) {
     match msg.kind {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, TESTS); m.showing = msg.arg }
-        VIEW => if msg.arg < 3 { turn(mut m, msg.arg) }
+        VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.catalog.tickets.len() { turn(mut m, TICKETS); m.ticket = .Some(msg.arg) }
         RELEASE => if msg.arg < m.catalog.apps.len() { turn(mut m, RELEASES); m.release = .Some(msg.arg) }
         TEAM => m.team_open = true
@@ -537,6 +600,7 @@ test "every screen Garden can show passes Plasma's audit" {
             m.runs_here = here
             if here { m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" } }
             if here { m.asked = [("engine/start", true), ("engine", false)] }
+            if here { m.machines = [garden.core.Machine { name: "mac", system: "mac", os: "macOS 15.3", at: "2026-12-27T13:00:00Z", working: true, probes: [garden.core.Probe { id: "a", name: "Xcode", passed: true, found: "Xcode 16.2" }, garden.core.Probe { id: "b", name: "An iOS 26 simulator", passed: false, fix: "Install it in Xcode", apps: ["engine"] }] }, garden.core.Machine { name: "box", system: "linux", at: "2026-12-27T13:00:00Z" }] }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }
     }

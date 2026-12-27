@@ -7,5 +7,7 @@ for t in runs catalogues asks; do
   [ "$(sql -c "select count(*) from pg_index where indrelid = '$t'::regclass and indisprimary and indnatts = 2")" = 1 ] ||
     { sql -c "begin; alter table $t drop constraint ${t}_pkey; alter table $t add primary key (team, id); commit"; echo "migrate: $t is kept by team"; }
 done
+# What each machine has for running the tests, since version 0.0.3.
+sql -c "create table if not exists machines (id text NOT NULL, team text NOT NULL, at text NOT NULL, report text NOT NULL, PRIMARY KEY (team, id))"
 sql -c "set client_min_messages = warning; create schema if not exists keycloak"
 echo "migrate: done"

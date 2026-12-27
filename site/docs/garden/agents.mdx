@@ -97,6 +97,10 @@ Takes whatever is at `path`, or a `ticket`, out of the catalogue. Its past runs 
 
 Runs the tests at `path` and records the result. `benchmarks` also measures and judges a whole application. `with_needs` first runs the applications it is built on.
 
+### diagnose
+
+Looks at this machine for everything the catalogue's tests need here, as `garden doctor` does, and records it for the team. Answers with what every machine of the team last found, and how to get what is missing.
+
 ### history
 
 An `app`'s runs, newest first: when, where, which version, and what failed. `limit` says how many.

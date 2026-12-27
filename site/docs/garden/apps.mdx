@@ -4,13 +4,14 @@ order: 9
 description: "What the apps show, and where they get it."
 ---
 
-Both apps show the same screens, from one description in `garden/app/`. There are three main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
+Both apps show the same screens, from one description in `garden/app/`. There are four main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
 
 | View | Shows | Sidebar |
 |---|---|---|
 | **Tickets** | Every ticket and the [gates](/docs/garden/tickets/) it has passed | no |
 | **Tests** | Applications, scenarios and use cases, and how each test went | yes |
 | **Releases** | Which applications are ready for people, and their benchmarks and limits | no |
+| **Diagnostics** | Which machines can run which tests, and what each one is missing | no |
 
 <Note>
 
@@ -29,6 +30,8 @@ garden work
 ```
 
 It runs one request at a time: the use cases, never the benchmarks. The app shows the result by itself.
+
+**Diagnostics** shows what each machine found it has for the tests, and how to get what it lacks. The apps can't look themselves: `garden work` does when it starts and every ten minutes, and so does [`garden doctor`](/docs/garden/command-line/#what-doctor-looks-for).
 
 **Refresh** looks for news at once and stays where you are. In a team the app also looks by itself.
 

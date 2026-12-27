@@ -39,6 +39,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. History, dependencies and tickets follow it, and an old path keeps working.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), out of the catalogue. Past runs are kept.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("run", "Run tests", "Runs the tests at a path and records the result. An application can take minutes, and with benchmarks much longer.", "$PATH,\"benchmarks\":{\"type\":\"boolean\",\"description\":\"also measure and judge a whole application's guardrails\"},\"with_needs\":{\"type\":\"boolean\",\"description\":\"first run the applications it is built on\"}", "\"path\"")?
+        tool("diagnose", "What machines need for the tests", "Looks at this machine for everything the catalogue's tests need here: the commands and files they name, what their scripts call, Xcode and an iOS simulator, a compiler new enough for Blood, Docker, and the team's hub. Records it for the team, and shows what every machine of the team last found, with how to get what is missing.", "", "")?
         tool("history", "Past runs", "An application's runs, newest first: when, where, which version, and what failed.", r#""app":{"type":"string"},"limit":{"type":"integer"}"#, "\"app\"")?
     ]
 }
@@ -51,7 +52,7 @@ struct Which { ticket: str }
 struct Drop { path: str = "", ticket: str = "" }
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
-fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
+fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
     let h = Home.find(argv)?
     let c = h.catalog.clone()
     match call.name {
@@ -78,6 +79,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
         "tickets" => { h.remember(argv); return c.describe_tickets(history(argv)) }
         "show_ticket" => { let id = call.decode<Which>()?.ticket; return c.describe_ticket(history(argv), c.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }) }
         "check_ticket" => return look(argv, h, call.decode<Which>()?.ticket)?
+        "diagnose" => { let m = examine(h, false); report(argv, m); return diagnosis(argv, m) }
         "run" => {
             let go = call.decode<Go>()?
             let p = garden.core.Path.parse(go.path)?

@@ -79,7 +79,7 @@ fn one(h: Home, at: garden.core.Spot, how: Options) -> garden.core.Record needs 
     let started = std.sys.Clock.wall()
     let r = garden.core.Record {
         id: "", product: a.id.clone(), candidate: if how.candidate != "" { how.candidate.clone() } else if commit == "" { "working-copy" } else { commit }
-        started: std.time.format_rfc3339(started), ready: false, place: place(std.os.env("GARDEN_INSTANCE") ?? "unnamed")
+        started: std.time.format_rfc3339(started), ready: false, place: place(machine_name())
     }
     let failed: u64 = 0
     if how.only == "" {

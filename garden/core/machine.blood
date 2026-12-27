@@ -1,0 +1,142 @@
+/// Whether a machine has what the tests need. `garden` looks, since the apps are sandboxed and start
+/// nothing; the apps and agents read what it found, for every machine of the team.
+namespace garden.core
+
+/// One thing the tests need: whether this machine has it, what was found, and how to get it.
+/// `apps` are the applications whose tests need it; none means every test does.
+@derive(Eq, Show, std.Json)
+pub struct Probe { pub id: str, pub name: str, pub passed: bool, pub found: str = "", pub fix: str = "", pub apps: Vec<str> = [] }
+
+/// What one machine found when it last looked. `working` says that `garden work` looked, so
+/// requests from the apps are picked up there.
+@derive(Eq, Show, std.Json)
+pub struct Machine { pub name: str, pub system: str, pub os: str = "", pub at: str, pub seconds: u64 = 0, pub working: bool = false, pub probes: Vec<Probe> = [] }
+
+pub fn Machine.missing(m: Machine) -> Vec<Probe> { let out: Vec<Probe> = []; for p in m.probes { if !p.passed { out.push(p.clone()) } }; out }
+pub fn Machine.ready(m: Machine) -> bool { m.missing().is_empty() }
+/// Whether the tests of one application can run here: those it needs, and those every test needs.
+pub fn Machine.ready_for(m: Machine, app: str) -> bool {
+    for p in m.probes { if !p.passed && (p.apps.is_empty() || p.apps.contains(app)) { return false } }
+    true
+}
+
+/// As `garden doctor` and agents read it.
+pub fn Machine.text(m: Machine) -> str {
+    let bad = m.missing()
+    let out = "${m.name} (${m.system}${if m.os != "" { ", ${m.os}" } else { "" }}), looked ${m.at}${if m.working { ", running `garden work`" } else { "" }}: "
+    out.push(if bad.is_empty() { "ready for every test\n" } else { "${bad.len()} of ${m.probes.len()} missing\n" })
+    for p in m.probes {
+        out.push("  ${if p.passed { "ok     " } else { "MISSING" }} ${p.name}${if p.found != "" { ": ${p.found}" } else { "" }}${if p.apps.is_empty() { "" } else { " (for ${joined(p.apps, ", ")})" }}\n")
+        if !p.passed && p.fix != "" { out.push("          ${p.fix}\n") }
+    }
+    out
+}
+
+/// What a test's command starts, and the files it names, so both can be looked for before it runs.
+/// Only what is plain to see counts: a word built from variables or quotes is left alone.
+@derive(Eq, Show)
+pub struct Needed { pub commands: Vec<str> = [], pub files: Vec<str> = [] }
+
+const BUILTIN: [str; 24] = ["exit", "export", "cd", "echo", "true", "false", "set", "test", "[", ".", "source", "eval", "exec", ":", "unset", "shift", "return", "local", "if", "then", "else", "fi", "!", "trap"]
+const SHELLS: [str; 4] = ["sh", "bash", "zsh", "python3"]
+
+fn builtin(w: str) -> bool { for b in BUILTIN { if b == w { return true } }; false }
+fn shell(w: str) -> bool { for b in SHELLS { if b == w { return true } }; false }
+
+fn plain_word(w: str) -> bool {
+    if w == "" { return false }
+    let raw: [u8] = w
+    for b in raw { for s in b"\"'$`(){}<>*?\\" { if b == s { return false } } }
+    true
+}
+fn push_new(mut v: Vec<str>, x: str) { if !v.contains(x) { v.push(x.clone()) } }
+
+/// The parts of a line between `|`, `;`, `&` and new lines, outside quotes.
+fn pieces(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let raw: [u8] = line
+    let (from, quote): (u64, u8) = (0, 0)
+    for i in 0..raw.len() {
+        let b = raw[i]
+        if quote != 0 { if b == quote { quote = 0 }; continue }
+        if b == 39 || b == 34 { quote = b; continue }
+        if b == 124 || b == 59 || b == 38 || b == 10 { out.push(line[from..i].clone()); from = i + 1 }
+    }
+    out.push(line[from..].clone())
+    out
+}
+
+/// A file is a word with a folder in it that ends in a name with a dot: `target/Garden.app` or
+/// `plasma/x/check.sh`, but not `target/shots`, which a test may make itself.
+fn looks_like_file(w: str) -> bool {
+    if !plain_word(w) || w.starts_with("-") || w.starts_with("/") || w.contains("://") || w.contains("=") || w.contains("..") { return false }
+    let slash = w.rfind("/") ?? return false
+    let last = w[slash + 1..]
+    last.contains(".") && !last.starts_with(".")
+}
+
+pub fn needed(line: str) -> Needed {
+    let out = Needed {}
+    for piece in pieces(line) {
+        let ws: Vec<str> = []
+        for w in piece.split(" ") { if w.trim() != "" { ws.push(w.trim().clone()) } }
+        // Settings before a command, such as `A=1 run`.
+        let i: u64 = 0
+        while i < ws.len() && ws[i].contains("=") && !ws[i].starts_with("-") { i += 1 }
+        if i >= ws.len() { continue }
+        let first = ws[i]
+        if plain_word(first) && !builtin(first) && !first.contains("=") {
+            if looks_like_file(first) { push_new(mut out.files, first) } else if !first.contains("/") { push_new(mut out.commands, first) }
+        }
+        for j in i + 1..ws.len() {
+            if looks_like_file(ws[j]) || shell(first) && j == i + 1 && plain_word(ws[j]) && !ws[j].starts_with("-") && ws[j].contains("/") { push_new(mut out.files, ws[j]) }
+        }
+    }
+    out
+}
+
+/// Commands that matter and that a script starts as a command of its own, so a test that only
+/// says `sh check.sh` still asks for what check.sh needs.
+const KNOWN: [str; 10] = ["blood", "xcrun", "xcodebuild", "docker", "gh", "git", "curl", "sqlite3", "qemu-system-x86_64", "limactl"]
+
+pub fn mentioned(script: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in script.split("\n") {
+        let t = l.trim()
+        if t.starts_with("#") { continue }
+        for k in KNOWN {
+            let at: u64 = 0
+            while at + k.len() <= t.len() {
+                let found = t[at..].find("$k ") ?? break
+                let start = at + found
+                let before: u8 = if start == 0 { 32 } else { t.byte(start - 1) }
+                if before == 32 || before == 40 || before == 59 || before == 124 || before == 38 || before == 96 || before == 9 { push_new(mut out, k); break }
+                at = start + 1
+            }
+        }
+    }
+    out
+}
+
+test "a test's command says what it starts and which files it needs" {
+    let n = needed("plasma-window Garden open -n target/Garden.app; code=$$?; pkill -x Garden; exit $$code")
+    assert n.commands == ["plasma-window", "pkill"] && n.files == ["target/Garden.app"]
+    let c = needed("curl -fsSL https://plasma.joebad.com/ | grep -i '<h1[^>]*>plasma'")
+    assert c.commands == ["curl", "grep"] && c.files == []
+    let s = needed("sh plasma/phone/photograph.sh target/phone/Garden.app com.joebad.garden target/shots")
+    assert s.commands == ["sh"] && s.files == ["plasma/phone/photograph.sh", "target/phone/Garden.app"]
+    assert needed("GARDEN_X=1 ./run.sh 'a | b'").files == ["./run.sh"] && needed("\"$$X\" go").commands == []
+}
+
+test "a script's own commands are found, but not in comments or inside other words" {
+    assert mentioned("# needs blood on PATH\nout=$$(cd x && blood check app 2>&1)\nxcrun simctl boot \"$$p\"") == ["blood", "xcrun"]
+    assert mentioned("bloodhound go\nmygit status") == []
+}
+
+test "a machine is ready for an application when nothing it needs is missing" {
+    let m = Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z", probes: [
+        Probe { id: "a", name: "Xcode", passed: true }
+        Probe { id: "b", name: "an iOS 26 simulator", passed: false, fix: "install it", apps: ["plasma"] }
+    ] }
+    assert !m.ready() && m.ready_for("vessel") && !m.ready_for("plasma") && m.text().contains("1 of 2 missing") && m.text().contains("install it")
+}

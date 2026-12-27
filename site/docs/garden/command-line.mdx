@@ -12,12 +12,19 @@ garden tickets                     every ticket, and what is left before it may 
 garden ticket ID [--check]         one ticket; --check looks at its pull request first
 garden ask PATH                    leaves tests for garden work, as the apps do
 garden work [--once]               runs what was asked for, until stopped
+garden doctor                      what this machine needs for the tests, and what the team's have
 garden mcp                         serves all of this to agents
 garden import FILE.json...         adds records from elsewhere
 garden list                        past runs
 garden join LINK                   shares with a team from now on
 garden sync [--watch]              sends and fetches now, or until stopped
 ```
+
+## What doctor looks for
+
+`garden doctor` reads what each test needs from the catalogue itself: the commands and files its `run` names, and the commands the scripts it starts call. Then it looks for what the system needs underneath them: Xcode and an iOS 26 simulator for `xcrun`, a C compiler that Blood can link with for `blood`, and Docker that answers for `docker`. It also checks the team's hub and the git checkout. Every missing thing comes with how to get it.
+
+It only looks at applications whose `on` fits this machine. It exits with `0` only if nothing is missing. What it finds goes to the team, and the apps show it under **Diagnostics**. `garden work` looks too, when it starts and every ten minutes.
 
 ## Options for run
 

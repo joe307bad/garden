@@ -8,20 +8,23 @@ const TABLE: str = "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, produc
 
 pub linear struct Book { pub db: bsqlite.Database }
 
-/// What a team shares, as Sync sees it: runs, catalogues with their tickets, and tests somebody asked for.
+/// What a team shares, as Sync sees it: runs, catalogues with their tickets, tests somebody asked
+/// for, and what each machine has for running them.
 pub fn synced() -> Vec<sync.local.Table> {
     [
         sync.local.Table { name: "runs", columns: ["id", "product", "candidate", "instance", "started", "ready", "record"] }
         sync.local.Table { name: "catalogues", columns: ["id", "at", "catalog"] }
         sync.local.Table { name: "asks", columns: ["id", "at", "running"] }
+        sync.local.Table { name: "machines", columns: ["id", "at", "report"] }
     ]
 }
 
 /// `catalogs` is what was last read from each file here; `catalogues` is what the team has.
-const MORE: [str; 5] = [
+const MORE: [str; 6] = [
     "CREATE TABLE IF NOT EXISTS catalogs (source TEXT PRIMARY KEY, catalog TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS catalogues (id TEXT PRIMARY KEY, at TEXT NOT NULL, catalog TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, at TEXT NOT NULL, running INTEGER NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, at TEXT NOT NULL, report TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS team (id INTEGER PRIMARY KEY, url TEXT NOT NULL, token TEXT NOT NULL, synced TEXT NOT NULL, trouble TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS login (id INTEGER PRIMARY KEY, url TEXT NOT NULL, issuer TEXT NOT NULL, client TEXT NOT NULL, secret TEXT NOT NULL, page TEXT NOT NULL, until INTEGER NOT NULL)"
 ]
@@ -125,6 +128,18 @@ pub fn Book.asked(mut b: Book) -> Vec<Asked> needs { std.sys.Fs } fails { Error 
 pub fn Book.take(mut b: Book, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.change("UPDATE asks SET running = 1 WHERE id = ? AND running = 0", [bsqlite.OwnedVal.text(path)], "asks", path, false)? > 0 }
 pub fn Book.done(mut b: Book, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM asks WHERE id = ?", [bsqlite.OwnedVal.text(path)], "asks", path, true)? }
 
+/// Keeps what a machine found it has, in place of what it found before, and shares it.
+pub fn Book.report(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = b.change("INSERT OR REPLACE INTO machines VALUES (?, ?, ?)", [bsqlite.OwnedVal.text(m.name), bsqlite.OwnedVal.text(m.at), bsqlite.OwnedVal.text(std.json.encode(m))], "machines", m.name, false)?
+}
+/// What every machine of the team last found, the newest first. One this version can't read is skipped.
+pub fn Book.machines(mut b: Book) -> Vec<garden.core.Machine> needs { std.sys.Fs } fails { Error } {
+    let rows = b.db.query("SELECT report FROM machines ORDER BY at DESC, id") catch { e => fail from_db(e) }
+    let out: Vec<garden.core.Machine> = []
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { try { out.push(std.json.decode_bytes<garden.core.Machine>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    out
+}
+
 /// The team this device has joined, when it last heard from the hub, and what went wrong since.
 @derive(Eq, Show)
 pub struct Joined { pub team: garden.core.Team, pub synced: str, pub trouble: str }
@@ -197,7 +212,7 @@ fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Log
     b.begin()?
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
-    if forget { for x in ["runs", "catalogues", "asks", "catalogs"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
+    if forget { for x in ["runs", "catalogues", "asks", "catalogs", "machines"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
     if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
     for x in ["team", "login"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }

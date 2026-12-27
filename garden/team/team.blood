@@ -32,6 +32,7 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 pub fn model(mut b: garden.records.Book) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
     let m = garden.app.Model.new(b.catalog()?, b.all()?)
     for a in b.asked()? { m.asked.push((a.path.clone(), a.running)) }
+    m.machines = b.machines()?
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
     if b.offer()? is .Some(t) { m.team.offer = t.host() }

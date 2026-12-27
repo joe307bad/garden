@@ -6,8 +6,10 @@ bucket_definitions:
       - SELECT * FROM runs WHERE team = bucket.team
       - SELECT * FROM catalogues WHERE team = bucket.team
       - SELECT * FROM asks WHERE team = bucket.team
+      - SELECT * FROM machines WHERE team = bucket.team
 
 writes:
   runs: team = request.jwt() ->> 'team'
   catalogues: team = request.jwt() ->> 'team'
   asks: team = request.jwt() ->> 'team'
+  machines: team = request.jwt() ->> 'team'
