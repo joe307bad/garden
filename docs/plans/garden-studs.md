@@ -4,7 +4,7 @@ Garden stops running things. It holds plans, the gates each plan must pass, and 
 
 ## How work flows
 1. **Plan:** the agent opens a ticket with a plan through MCP: the goal, what users will see, mockups, and numbered acceptance criteria (AC). The apps show it as a readable page.
-2. **Gates:** each plan picks its own. The usual set: plan approved, every AC has a test, every test passed, every AC has a screenshot, PR linked.
+2. **Gates:** each plan picks its own. The usual set: AC written, every AC has a test, every test passed, every AC has a screenshot, PR added.
 3. **Build and test:** the agent runs Robot Framework itself, with its own shell. Tests are tagged `AC-1`, `AC-2` and so on.
 4. **Evidence:** the agent hands Garden Robot's `output.xml` and screenshots. Garden works out the gates from those files, never from the agent's word. This catches mistakes, not a forged file.
 5. **Stale results:** each result names the code commit it tested. New commits on the PR reopen the test and screenshot gates.
@@ -13,14 +13,16 @@ Garden stops running things. It holds plans, the gates each plan must pass, and 
 - **Apps:** a nested sidebar of apps, their scenarios, and each scenario's use cases. A use case shows its newest result and screenshots, its Robot test, and the tickets that touch it.
 - **Track:** every ticket, with how many gates it has passed. Opening one shows its plan, each gate as passed or not passed and why, and each AC with its test and screenshot.
 - A ticket is where a plan lives: one plan per ticket, linked to the use cases it adds or changes.
-- These replace today's Tickets, Releases and Diagnostics views. Both sections are the same on Mac and iPhone, and only show things.
+- These replace today's Tickets, Releases and Diagnostics views. Both sections are the same on Mac and iPhone.
+- Pressing something only moves around the app. There is no Run, Approve or edit button; every change comes from an agent through MCP.
 
-## Where it lives (recommended)
-- **One private GitHub repo per team**, in a free GitHub organization, not a second personal account. Access is then just GitHub membership. You create the organization; `blood` stays public and holds only Garden's code.
-- **`main` branch:** `catalog.toml` (apps, scenarios, use cases), `tickets/<id>/` with `plan.md` and `gates.toml`, `tests/<app>/<scenario>/*.robot`, and shared Robot keywords in `keywords/`.
-- **`results` branch:** `output.xml`, screenshots and a summary per run. Kept apart so old images can be pruned without touching plans.
-- **Approval is a merge:** each plan arrives as a PR in that repo, and merging it approves the plan.
-- **The apps** sign in with GitHub, read the repo, and keep a copy for offline use.
+## Where it lives: a setting
+- **Garden's config names a folder**, and everything is in it. Where that folder is, is each team's choice: a repo of its own, public or private, or a folder beside the product's code.
+- **An example:** `path = "../garden-tests"`, and optionally `repo = "your-org/garden-tests"`, the same folder on GitHub.
+- **In the folder:** `catalog.toml` (apps, scenarios, use cases), `tickets/<id>/` with `plan.md` and `gates.toml`, `tests/<app>/<scenario>/*.robot`, shared Robot keywords in `keywords/`, and `results/` with `output.xml` and screenshots.
+- **Sharing is git:** the agent commits and pushes the folder. There is no hub or server of ours.
+- **The apps:** with `repo` set, both read it from GitHub, sign in if it is private, and keep a copy for offline use. Without it, the Mac app shows what this Mac's agent wrote, and the iPhone has nothing to read.
+- **To watch:** screenshots make a git repo grow. Garden keeps only the newest results of each ticket in the folder; if history still gets too big, results move to a branch of their own.
 
 ## Screenshots
 - Web: Robot's Browser library (Playwright). Mac and iPhone: AppiumLibrary. I'd prove Appium on one Plasma screen first, as it is the riskiest part.
@@ -33,12 +35,13 @@ Garden stops running things. It holds plans, the gates each plan must pass, and 
 ## Order of PRs
 1. This plan, as `docs/plans/garden-studs.md` in `joe307bad/blood`.
 2. Move CI off `garden run`. `ci.yml` and `bench.yml` use it to test and measure Vessel, Marrow and Sync, so a small separate script must take over first.
-3. The team repo's layout and the new MCP tools, tried on one real Plasma plan with one Robot test.
+3. The config, the folder's layout and the new MCP tools, tried on one real Plasma plan with one Robot test.
 4. The apps, rebuilt as Apps and Track.
 5. Delete the runner, the hub and their docs. Export existing tickets and runs before this.
 
+## Decided
+- A setting says where the plans, Robot tests and results live. It replaces the hub.
+- The apps have no actions. A plan needs no approval step; a PR being added is one of the gates.
+
 ## Still to decide
-- Is GitHub replacing the hub right? It drops a server to look after, but the apps then need GitHub and refresh by polling.
-- Should Robot tests live in the team repo, as above, or beside each product's code? Central is easier to share; beside the code keeps test and code in one PR.
-- Is approving by merging fine, or do you want an Approve button in the apps? That would be their only write.
-- Are speed limits really going, or should a benchmark result be allowed as evidence for a gate?
+- Are speed limits really going, or can a benchmark result be evidence for a gate? Suggested: benchmarks move to a small script in `blood`, and a result can be evidence.
