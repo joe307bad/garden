@@ -1,17 +1,16 @@
 namespace garden.app
 
-/// What the app knows: the catalogue, the runs on this machine, newest first, and what is showing.
-/// Everything that can be shown has a number: its position when applications, their scenarios and
-/// those scenarios' use cases are counted in order.
+/// What the app knows, all of it from the database: the applications and tickets, the tests the
+/// agents have run, and every machine's queue. Everything in the Apps section has a number: its
+/// position when applications, their scenarios and those scenarios' use cases are counted in order.
 ///
-/// `ticket` and `release` say which one is open, if any. `runs_here` is whether this device can ask
-/// for a test; `asked` are the paths it has asked for, and whether each has begun.
+/// Garden's apps only show. Agents do the work, through `garden mcp`: nothing here runs a test.
+/// `files` is the folder where this device keeps the pictures and videos it has fetched.
 pub struct Model {
-    pub catalog: garden.core.Catalog, pub runs: Vec<garden.core.Record>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
-    pub view: u64 = 0, pub ticket: Option<u64> = .None, pub release: Option<u64> = .None
-    pub runs_here: bool = false, pub asked: Vec<(str, bool)> = []
+    pub garden: garden.core.Garden, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
+    pub view: u64 = 0, pub ticket: Option<u64> = .None
+    pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
     pub team: Team = Team {}, pub team_open: bool = false, pub rest_until: u64 = 0
-    pub machines: Vec<garden.core.Machine> = []
 }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
@@ -21,12 +20,9 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
-/// Turns to a main view: tickets, tests, releases or diagnostics.
+/// Turns to a section: Apps or Track.
 pub const VIEW: u32 = 3
 pub const TICKET: u32 = 4
-pub const RELEASE: u32 = 5
-/// Asks for the tests that are showing to be run. The app itself does that.
-pub const RUN: u32 = 6
 pub const TEAM: u32 = 7
 /// Agrees to join the team that a link offered, or not.
 pub const JOIN: u32 = 8
@@ -42,25 +38,25 @@ pub const SIGNIN: u32 = 13
 pub const PAGE: u32 = 14
 pub const SIGNOUT: u32 = 15
 
-const TICKETS: u64 = 0
-const TESTS: u64 = 1
-const RELEASES: u64 = 2
-const DIAGNOSTICS: u64 = 3
-const VIEWS: u64 = 4
+const APPS: u64 = 0
+const TRACK: u64 = 1
+pub const VIEWS: u64 = 2
 
-/// Runs without a catalogue still show, as applications without scenarios.
-pub fn Model.new(move catalog: garden.core.Catalog, move runs: Vec<garden.core.Record>) -> Model {
-    let c = catalog
-    for r in runs { if c.app(r.product) is .None { c.apps.push(garden.core.App { id: r.product.clone(), name: r.product.clone() }) } }
+/// How a use case stands, by the newest results of the tests tagged with it.
+@derive(Eq, Show)
+enum State { Passing, Failing, Untested, Planned }
+fn State.text(s: State) -> str { match s { .Passing => "passing", .Failing => "failing", .Untested => "not run yet", .Planned => "no test yet" } }
+
+pub fn Model.new(move g: garden.core.Garden, move tests: Vec<garden.core.Test>) -> Model {
     let spots: Vec<garden.core.Spot> = []
-    for a in 0..c.apps.len() {
+    for a in 0..g.apps.len() {
         spots.push(garden.core.Spot { app: a })
-        for s in 0..c.apps[a].scenarios.len() {
+        for s in 0..g.apps[a].scenarios.len() {
             spots.push(garden.core.Spot { app: a, scenario: .Some(s) })
-            for k in 0..c.apps[a].scenarios[s].cases.len() { spots.push(garden.core.Spot { app: a, scenario: .Some(s), case: .Some(k) }) }
+            for k in 0..g.apps[a].scenarios[s].cases.len() { spots.push(garden.core.Spot { app: a, scenario: .Some(s), case: .Some(k) }) }
         }
     }
-    Model { catalog: c, runs, spots }
+    Model { garden: g, tests, spots }
 }
 
 fn number(m: Model, at: garden.core.Spot) -> u64 { for i in 0..m.spots.len() { if m.spots[i] == at { return i } }; 0 }
@@ -69,65 +65,51 @@ fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW,
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
     if m.team_open { return "team" }
-    if m.view == TICKETS { return if m.ticket is .Some(i) { "tickets/${m.catalog.tickets[i].id}" } else { "tickets" } }
-    if m.view == RELEASES { return if m.release is .Some(i) { "releases/${m.catalog.apps[i].id}" } else { "releases" } }
-    if m.view == DIAGNOSTICS { return "diagnostics" }
-    if m.spots.is_empty() { return "" }
-    let at = m.spots[m.showing]
-    let a = m.catalog.apps[at.app]
-    let p = garden.core.Path { app: a.id.clone() }
-    if at.scenario is .Some(s) { p.scenario = a.scenarios[s].id.clone(); if at.case is .Some(k) { p.case = a.scenarios[s].cases[k].id.clone() } }
-    p.text()
+    if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.garden.tickets[i].id}" } else { "track" } }
+    if m.spots.is_empty() { return "apps" }
+    m.garden.path_of(m.spots[m.showing])
 }
 pub fn Model.go(mut m: Model, path: str) {
-    if path == "tickets" || path.starts_with("tickets/") {
-        turn(mut m, TICKETS)
-        if path.len() > 8 { m.ticket = m.catalog.ticket(path[8..]) }
+    if path == "track" || path.starts_with("track/") {
+        turn(mut m, TRACK)
+        if path.len() > 6 { m.ticket = m.garden.ticket(path[6..]) }
         return
     }
     if path == "team" { m.team_open = true; return }
-    if path == "tests" { turn(mut m, TESTS); return }
-    if path == "diagnostics" { turn(mut m, DIAGNOSTICS); return }
-    if path == "releases" || path.starts_with("releases/") {
-        turn(mut m, RELEASES)
-        if path.len() > 9 { m.release = m.catalog.app(path[9..]) }
-        return
-    }
-    let at = try { m.catalog.find(garden.core.Path.parse(path)?)? } catch { _ => return }
-    turn(mut m, TESTS)
+    if path == "apps" { turn(mut m, APPS); return }
+    let at = try { m.garden.find(garden.core.Path.parse(path)?)? } catch { _ => return }
+    turn(mut m, APPS)
     m.showing = number(m, at)
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.release = .None; m.team_open = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.team_open = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
     if m.team_open { return plasma.Msg { kind: TEAM } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
-    if m.release is .Some(i) { return plasma.Msg { kind: RELEASE, arg: i } }
-    if m.view == TESTS && m.spots.len() > 0 { plasma.Msg { kind: SHOW, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
+    if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: SHOW, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
 }
-/// Every screen there is, the first of each main view included.
+/// Every screen there is, the first of each section included.
 pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
-    for i in 0..m.catalog.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    for i in 0..m.garden.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }) }
-    for i in 0..m.catalog.apps.len() { out.push(plasma.Msg { kind: RELEASE, arg: i }) }
     out.push(plasma.Msg { kind: TEAM })
     out
 }
 
 fn icon(symbol: str) -> plasma.Symbol { match symbol { "container" => .Container, "cycle" => .Cycle, "server" => .Server, "drop" => .Drop, "leaf" => .Leaf, _ => .Cube } }
 fn titled(name: str) -> str { if name == "" { "" } else if name.byte(0) >= 128 { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
-fn reading(value: f64, unit: str) -> str { "${garden.core.fixed(value, if value < 100.0 { 1 } else { 0 })} $unit" }
-fn date(started: str) -> str { started[..std.num.min(16, started.len())].clone().replace("T", " ") }
+fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
+fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+/// "2026-12-26 14:05 UTC", from the time as it is stored.
+fn moment(t: str) -> str { if t.len() < 16 { t.clone() } else { "${t[..10]} ${t[11..16]} UTC" } }
 
-fn mark(s: garden.core.State) -> (plasma.Symbol, plasma.Color) {
+fn mark(s: State) -> (plasma.Symbol, plasma.Color) {
     match s { .Passing => (plasma.Symbol.Check, plasma.Color.Good), .Failing => (plasma.Symbol.Failed, plasma.Color.Bad), .Untested => (plasma.Symbol.Circle, plasma.Color.Secondary), .Planned => (plasma.Symbol.Dashed, plasma.Color.Secondary) }
 }
-/// The one word for many: failing beats everything, and passing means all of them.
-fn overall(p: garden.core.Progress) -> garden.core.State { if p.failing > 0 { .Failing } else if p.done() { .Passing } else if p.untested > 0 { .Untested } else { .Planned } }
-fn says(s: garden.core.State) -> plasma.Spoken { plasma.Spoken.Says { text: s.text() } }
+fn says(s: State) -> plasma.Spoken { plasma.Spoken.Says { text: s.text() } }
 
 fn verdict(good: bool, head: str, detail: str) -> plasma.View {
     let (mark, tone) = if good { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (plasma.Symbol.Warning, plasma.Color.Caution) }
@@ -137,51 +119,35 @@ fn verdict(good: bool, head: str, detail: str) -> plasma.View {
     ] }
 }
 
-fn progress(p: garden.core.Progress) -> plasma.View {
-    .Meter { label: "Use cases", value: p.passing.to_f64(), most: std.num.max(p.total(), 1).to_f64(), reads: "${p.passing} of ${p.total()} pass", color: if p.failing > 0 { .Bad } else if p.done() { .Good } else { .Accent } }
-}
+/// Where this device keeps a file, if it has fetched it; the renderer says so when it hasn't.
+fn kept(m: Model, f: garden.core.File) -> str { if f.name == "" || m.files == "" { "" } else { "${m.files}/${f.name}" } }
 
-fn bench(b: garden.core.BenchmarkResult, own: str) -> plasma.View {
-    let most = 0.0
-    for c in b.contenders { if c.median > most { most = c.median } }
-    let items: Vec<plasma.View> = []
-    for i in 0..b.contenders.len() {
-        let c = b.contenders[i]
-        let name = if i == 0 { own } else { titled(c.name) }
-        if c.samples.is_empty() { items.push(plasma.note("$name: every run failed")); continue }
-        items.push(.Meter { label: name, value: c.median, most, color: if i == 0 { .Accent } else { .Secondary }, reads: reading(c.median, b.unit) })
-    }
-    .Group { title: titled(b.name), items }
-}
+// Use cases and their tests.
 
-fn rails(r: garden.core.Record) -> plasma.View {
-    let items: Vec<plasma.View> = []
-    for g in r.guardrails {
-        let (mark, tone) = match g.verdict { "holds" => (plasma.Symbol.Check, plasma.Color.Good), "unsure" => (plasma.Symbol.Warning, plasma.Color.Caution), _ => (plasma.Symbol.Failed, plasma.Color.Bad) }
-        items.push(.Row { space: .Snug, items: [.Image { symbol: mark, color: tone, spoken: .Says { text: g.verdict.clone() } }, plasma.text(titled(g.what), .Body), plasma.note(g.why)] })
-    }
-    .Group { title: "Guardrails", items }
+fn tests_of(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> Vec<garden.core.Test> {
+    let out: Vec<garden.core.Test> = []
+    for t in m.tests { if t.app != a.id { continue }; for g in t.tags { if garden.core.is_about(g, a, s, k) { out.push(t.clone()); break } } }
+    out
 }
+fn state_of(tests: Vec<garden.core.Test>) -> State {
+    if tests.is_empty() { return .Planned }
+    let never = false
+    for t in tests { if t.last is .Some(o) { if !o.passed { return .Failing } } else { never = true } }
+    if never { .Untested } else { .Passing }
+}
+fn case_state(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> State { state_of(tests_of(m, a, s, k)) }
 
-/// Unlike machines can't be compared, so a run from another one says so.
-fn history(m: Model, runs: Vec<u64>) -> plasma.View {
-    let latest = m.runs[runs[0]]
-    let items: Vec<plasma.View> = []
-    for i in runs {
-        let r = m.runs[i]
-        if items.len() >= 8 { break }
-        let failed: u64 = 0
-        for c in r.scenarios { if !c.passed { failed += 1 } }
-        for g in r.guardrails { if g.verdict != "holds" { failed += 1 } }
-        let (mark, tone, said) = if failed == 0 { (plasma.Symbol.Check, plasma.Color.Good, "all well") } else { (plasma.Symbol.Warning, plasma.Color.Caution, "$failed not holding") }
-        let other = if r.place.machine == latest.place.machine { "" } else { ", a different machine" }
-        items.push(.Row { space: .Snug, items: [
-            .Image { symbol: mark, color: tone, spoken: .Says { text: said } }
-            plasma.text(r.candidate, .Body)
-            plasma.note("${date(r.started)} on ${r.place.instance}$other")
-        ] })
-    }
-    .Group { title: "History", items }
+/// How many use cases pass, of how many.
+struct Tally { passing: u64 = 0, failing: u64 = 0, untested: u64 = 0, planned: u64 = 0 }
+fn Tally.total(t: Tally) -> u64 { t.passing + t.failing + t.untested + t.planned }
+fn Tally.add(mut t: Tally, s: State) { match s { .Passing => t.passing += 1, .Failing => t.failing += 1, .Untested => t.untested += 1, .Planned => t.planned += 1 } }
+/// The one word for many: failing beats everything, and passing means all of them.
+fn Tally.state(t: Tally) -> State { if t.failing > 0 { .Failing } else if t.total() > 0 && t.passing == t.total() { .Passing } else if t.untested > 0 { .Untested } else { .Planned } }
+fn scenario_tally(m: Model, a: garden.core.App, s: garden.core.Scenario) -> Tally { let t = Tally {}; for k in s.cases { t.add(case_state(m, a, s, k)) }; t }
+fn app_tally(m: Model, a: garden.core.App) -> Tally { let t = Tally {}; for s in a.scenarios { for k in s.cases { t.add(case_state(m, a, s, k)) } }; t }
+
+fn meter(t: Tally) -> plasma.View {
+    .Meter { label: "Use cases", value: t.passing.to_f64(), most: std.num.max(t.total(), 1).to_f64(), reads: "${t.passing} of ${t.total()} pass", color: if t.failing > 0 { .Bad } else if t.total() > 0 && t.passing == t.total() { .Good } else { .Accent } }
 }
 
 /// Applications, the open one's scenarios, and the open scenario's use cases.
@@ -189,305 +155,298 @@ fn places(m: Model, mut s: plasma.Screen) {
     let here = m.spots[m.showing]
     for i in 0..m.spots.len() {
         let at = m.spots[i]
-        let a = m.catalog.apps[at.app]
+        let a = m.garden.apps[at.app]
         let message = plasma.Msg { kind: SHOW, arg: i }
         if i == m.showing { s.selected = s.places.len() }
         if at.scenario is .None { s.places.push(plasma.Place { title: titled(a.name), symbol: icon(a.symbol), message }); continue }
         if at.app != here.app { continue }
         let n = at.scenario ?? 0
+        let sc = a.scenarios[n]
         if at.case is .Some(k) {
             if here.scenario != .Some(n) { continue }
-            let state = garden.core.seen(m.runs, a, a.scenarios[n], a.scenarios[n].cases[k]).state
+            let state = case_state(m, a, sc, sc.cases[k])
             let (symbol, color) = mark(state)
-            s.places.push(plasma.Place { title: titled(a.scenarios[n].cases[k].name), symbol, color, spoken: says(state), message, level: 2 })
+            s.places.push(plasma.Place { title: titled(sc.cases[k].name), symbol, color, spoken: says(state), message, level: 2 })
         } else {
-            let state = overall(garden.core.scenario_progress(m.runs, a, a.scenarios[n]))
+            let state = scenario_tally(m, a, sc).state()
             let (symbol, color) = mark(state)
-            s.places.push(plasma.Place { title: titled(a.scenarios[n].name), symbol, color, spoken: says(state), message, level: 1 })
+            s.places.push(plasma.Place { title: titled(sc.name), symbol, color, spoken: says(state), message, level: 1 })
         }
     }
+}
+
+fn where_text(w: garden.core.Where, usual: str) -> str {
+    if w.git == "" && w.folder == "" { return usual.clone() }
+    let repo = if w.git == "" { "the project's repository" } else { w.git.clone() }
+    if w.folder == "" { repo } else { "${w.folder} in $repo" }
+}
+
+fn ticket_link(m: Model, i: u64) -> plasma.View {
+    let t = m.garden.tickets[i]
+    let all = standing(m, i)
+    let good = garden.core.all_passed(all)
+    let through: u64 = 0
+    for x in all { if x.passed { through += 1 } }
+    let (symbol, color) = if good { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (plasma.Symbol.Ticket, plasma.Color.Secondary) }
+    .Link { title: titled(t.name), note: if good { "Through every gate" } else { "$through of ${all.len()} gates" }, symbol, color, spoken: .Decorative, message: plasma.Msg { kind: TICKET, arg: i } }
 }
 
 fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let a = m.catalog.apps[i]
-    let p = garden.core.app_progress(m.runs, a)
-    let left = m.catalog.missing(m.runs, i)
-    s.body.push(verdict(left.is_empty(), if left.is_empty() { "Feature complete" } else { "Not feature complete" }, if left.is_empty() { "Every use case passes" } else { titled(garden.core.joined(left, ", ")) }))
+    let a = m.garden.apps[i]
+    let t = app_tally(m, a)
+    let left = t.total() - t.passing
+    s.subtitle = if a.id == a.name { "" } else { a.id.clone() }
+    s.body.push(verdict(t.total() > 0 && left == 0, if t.total() == 0 { "No use cases yet" } else if left == 0 { "Every use case passes" } else if t.failing > 0 { "Something fails" } else { "Not finished" }, "${t.passing} of ${count(t.total(), "use case", "use cases")} pass"))
     if a.about != "" { s.body.push(plasma.text(a.about, .Body)) }
     if a.scenarios.len() > 0 {
-        let items: Vec<plasma.View> = [progress(p)]
+        let items: Vec<plasma.View> = [meter(t)]
         for j in 0..a.scenarios.len() {
-            let one = garden.core.scenario_progress(m.runs, a, a.scenarios[j])
-            let (symbol, color) = mark(overall(one))
-            items.push(.Link { title: titled(a.scenarios[j].name), note: "${one.passing} of ${one.total()}", symbol, color, spoken: says(overall(one)), message: show(m, garden.core.Spot { app: i, scenario: .Some(j) }) })
+            let one = scenario_tally(m, a, a.scenarios[j])
+            let (symbol, color) = mark(one.state())
+            items.push(.Link { title: titled(a.scenarios[j].name), note: "${one.passing} of ${one.total()}", symbol, color, spoken: says(one.state()), message: show(m, garden.core.Spot { app: i, scenario: .Some(j) }) })
         }
         s.body.push(.Group { title: "Scenarios", items })
     }
-    if a.needs.len() > 0 {
-        let items: Vec<plasma.View> = []
-        for n in a.needs {
-            let j = m.catalog.app(n) ?? continue
-            let done = m.catalog.missing(m.runs, j).is_empty()
-            items.push(.Link { title: titled(m.catalog.apps[j].name), note: if done { "Complete" } else { "Not complete" }, symbol: icon(m.catalog.apps[j].symbol), color: .Accent, spoken: .Decorative, message: show(m, garden.core.Spot { app: j }) })
+    let tickets: Vec<plasma.View> = []
+    for k in 0..m.garden.tickets.len() { if m.garden.tickets[k].app == a.id { tickets.push(ticket_link(m, k)) } }
+    if tickets.len() > 0 { s.body.push(.Group { title: "Tickets", items: tickets }) }
+    let gates: Vec<plasma.View> = []
+    for g in a.all_gates() { gates.push(.Row { space: .Snug, items: [plasma.text(g.name, .Body), plasma.note(gate_rule(g))] }) }
+    s.body.push(.Group { title: "Gates", items: gates })
+    let found: u64 = 0
+    for x in m.tests { if x.app == a.id { found += 1 } }
+    s.body.push(.Group { title: "Where It Lives", items: [
+        .Row { space: .Snug, items: [plasma.text("Project", .Body), plasma.note(where_text(a.project, "Wherever the agent works"))] }
+        .Row { space: .Snug, items: [plasma.text("Tests", .Body), plasma.note(where_text(a.tests, "In the project"))] }
+        plasma.note("${count(found, "Robot test", "Robot tests")} found${if a.screen { ". They need the whole screen, so nothing runs beside them." } else { "" }}")
+    ] })
+}
+
+fn gate_rule(g: garden.core.Gate) -> str {
+    match g.needs {
+        "criteria" => "Acceptance criteria are written"
+        "tests" => "Every criterion has a test tagged with it"
+        "results" => "Those tests passed at the newest commit"
+        "pictures" => "Every criterion has a screenshot"
+        "link" => "An address is handed in"
+        "picture" => "A picture is handed in"
+        _ => {
+            let rule = if g.under is .Some(x) { "under ${garden.core.fixed(x, 1)}" } else if g.over is .Some(x) { "over ${garden.core.fixed(x, 1)}" } else { "a number" }
+            "Measured: $rule${if g.unit == "" { "" } else { " ${g.unit}" }}"
         }
-        if items.len() > 0 { s.body.push(.Group { title: "Built On", items }) }
     }
-    let all = garden.core.runs_of(m.runs, a)
-    if all.len() > 0 { s.subtitle = "${m.runs[all[0]].candidate} on ${m.runs[all[0]].place.instance}"; s.body.push(history(m, all)) } else { s.subtitle = "Never run" }
 }
 
 fn scenario_page(m: Model, i: u64, j: u64, mut s: plasma.Screen) {
-    let a = m.catalog.apps[i]
+    let a = m.garden.apps[i]
     let one = a.scenarios[j]
-    let p = garden.core.scenario_progress(m.runs, a, one)
+    let t = scenario_tally(m, a, one)
     s.subtitle = titled(a.name)
-    s.body.push(verdict(p.done(), if p.done() { "Every use case passes" } else if p.failing > 0 { "Something fails" } else { "Not finished" }, "${p.passing} of ${p.total()} use cases pass"))
+    s.body.push(verdict(t.total() > 0 && t.passing == t.total(), if t.total() > 0 && t.passing == t.total() { "Every use case passes" } else if t.failing > 0 { "Something fails" } else { "Not finished" }, "${t.passing} of ${count(t.total(), "use case", "use cases")} pass"))
     if one.about != "" { s.body.push(plasma.text(one.about, .Body)) }
     if one.cases.is_empty() { s.body.push(plasma.note("No use cases yet.")); return }
     let items: Vec<plasma.View> = []
     for k in 0..one.cases.len() {
-        let state = garden.core.seen(m.runs, a, one, one.cases[k]).state
+        let state = case_state(m, a, one, one.cases[k])
         let (symbol, color) = mark(state)
         items.push(.Link { title: titled(one.cases[k].name), note: titled(state.text()), symbol, color, spoken: .Decorative, message: show(m, garden.core.Spot { app: i, scenario: .Some(j), case: .Some(k) }) })
     }
     s.body.push(.Group { title: "Use Cases", items })
 }
 
+/// One test: how it last went, its video and screenshots, and its steps as the Robot file has them.
+fn test_views(m: Model, t: garden.core.Test, mut body: Vec<plasma.View>) {
+    let items: Vec<plasma.View> = []
+    match t.last {
+        .Some(o) => {
+            let (symbol, color) = mark(if o.passed { State.Passing } else { State.Failing })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if o.passed { "passed" } else { "failed" } } }, plasma.text(if o.passed { "Passed" } else { "Failed" }, .Headline), plasma.note("${if o.branch == "" { "" } else { "${o.branch}, " }}${short(o.commit)}, ${moment(o.at)} on ${o.machine}")] })
+            if !o.passed && o.why != "" { items.push(.Text { text: o.why.clone(), style: .Callout, color: .Bad }) }
+            match o.video {
+                .Some(v) => items.push(.Video { file: kept(m, v), spoken: .Says { text: "A video of “${t.name}”" } })
+                .None => if o.no_video != "" { items.push(plasma.note("No video: ${o.no_video}")) }
+            }
+            for shot in o.shots { items.push(.Picture { file: kept(m, shot.file), spoken: .Says { text: if shot.step == "" { "A screenshot of “${t.name}”" } else { "After “${shot.step}”" } } }) }
+        }
+        .None => items.push(plasma.note("Never run"))
+    }
+    if t.steps.len() > 0 {
+        let steps: str = ""
+        for l in t.steps { if steps != "" { steps.push("\n") }; steps.push(l) }
+        items.push(.Text { text: steps, style: .Footnote, color: .Secondary })
+    }
+    items.push(plasma.note(t.file))
+    body.push(.Group { title: titled(t.name), items })
+}
+
 fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
-    let a = m.catalog.apps[i]
-    let c = a.scenarios[j].cases[k]
-    let now = garden.core.seen(m.runs, a, a.scenarios[j], c)
-    s.subtitle = titled(a.scenarios[j].name)
-    s.body.push(verdict(now.state == .Passing, titled(now.state.text()), if now.started == "" { "No run yet" } else { "${now.candidate}, ${date(now.started)} on ${now.instance}, ${reading(now.ms, "ms")}" }))
-    if now.why != "" { s.body.push(.Group { title: "What Went Wrong", items: [plasma.text(now.why, .Body)] }) }
-    if c.run == "" { s.body.push(plasma.note("This use case is needed, but nobody has written its test. It keeps ${titled(a.name)} from being feature complete.")); return }
-    let expects = if c.expect_output == "" { "Exit code ${c.expect_code}" } else { "Exit code ${c.expect_code} and the text \"${c.expect_output}\"" }
-    s.body.push(.Group { title: "Test", items: [plasma.text(c.run, .Body), plasma.note(expects)] })
+    let a = m.garden.apps[i]
+    let sc = a.scenarios[j]
+    let c = sc.cases[k]
+    let tests = tests_of(m, a, sc, c)
+    let state = state_of(tests)
+    s.subtitle = titled(sc.name)
+    s.body.push(verdict(state == .Passing, titled(state.text()), if tests.is_empty() { "No Robot test is tagged case:${a.id}/${sc.id}/${c.id} yet" } else { count(tests.len(), "test", "tests") }))
+    if c.about != "" { s.body.push(plasma.text(c.about, .Body)) }
+    for t in tests { test_views(m, t, mut s.body) }
+    let tickets: Vec<plasma.View> = []
+    let path = "${a.id}/${sc.id}/${c.id}"
+    for x in 0..m.garden.tickets.len() { if garden.core.among(m.garden.tickets[x].cases, path) { tickets.push(ticket_link(m, x)) } }
+    if tickets.len() > 0 { s.body.push(.Group { title: "Tickets", items: tickets }) }
+}
+
+// Track: the queues, and tickets with their gates.
+
+fn standing(m: Model, i: u64) -> Vec<garden.core.Standing> {
+    let t = m.garden.tickets[i]
+    match m.garden.app(t.app) { .Some(a) => garden.core.standings(m.garden.apps[a], t, m.tests), .None => [] }
 }
 
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
     let items: Vec<plasma.Step> = []
-    for x in all { let (symbol, color) = mark(x.state); items.push(plasma.Step { title: x.gate.name.clone(), symbol, color, state: x.text() }) }
+    for x in all {
+        if items.len() >= 8 { break }
+        let (symbol, color) = mark(if x.passed { State.Passing } else { State.Untested })
+        items.push(plasma.Step { title: x.name.clone(), symbol, color, state: if x.passed { "passed" } else { "not passed" } })
+    }
     .Steps { items }
 }
-fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
 
-/// Which application a ticket is about, unless it is about several.
-fn belongs(m: Model, t: garden.core.Ticket) -> Option<u64> {
-    let id = ""
-    for c in t.cases {
-        let app = c[..c.find("/") ?? c.len()].clone()
-        if id != "" && id != app { return .None }
-        id = app
+/// One card for each machine: what runs on it, and what waits.
+fn queues(m: Model, mut s: plasma.Screen) {
+    let names: Vec<str> = []
+    for x in m.machines { names.push(x.name.clone()) }
+    for t in m.turns { if !garden.core.among(names, t.machine) { names.push(t.machine.clone()) } }
+    if names.is_empty() { return }
+    s.body.push(plasma.text("Queues", .Title2))
+    for n in names {
+        let q = garden.core.queue_of(n, m.turns)
+        let seen: str = ""
+        for x in m.machines { if x.name == n { seen = x.at.clone() } }
+        let items: Vec<plasma.View> = []
+        if q.is_empty() { items.push(plasma.note("Nothing is running${if seen == "" { "" } else { ". Last heard from ${moment(seen)}" }}")) }
+        for t in q {
+            let running = t.started != ""
+            let what = "${titled(t.app)}${if t.branch == "" { "" } else { ", ${t.branch}" }}${if t.commit == "" { "" } else { " at ${short(t.commit)}" }}"
+            items.push(.Row { space: .Snug, items: [
+                .Image { symbol: if running { plasma.Symbol.Play } else { plasma.Symbol.Clock }, color: if running { plasma.Color.Accent } else { plasma.Color.Secondary }, spoken: .Says { text: if running { "running" } else { "waiting" } } }
+                plasma.text(what, .Body)
+                plasma.note("${t.agent}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}, ${if running { "since ${moment(t.started)}" } else { "waiting since ${moment(t.asked)}" }}")
+            ] })
+        }
+        s.body.push(.Group { title: n.clone(), items })
     }
-    for i in 0..m.catalog.apps.len() { if m.catalog.apps[i].id == id { return .Some(i) } }
-    .None
-}
-/// The tickets about one application, or those about several.
-fn about(m: Model, app: Option<u64>) -> Vec<u64> {
-    let out: Vec<u64> = []
-    for i in 0..m.catalog.tickets.len() { if belongs(m, m.catalog.tickets[i]) == app { out.push(i) } }
-    out
-}
-fn ticket_link(m: Model, i: u64, good: bool) -> plasma.View {
-    let t = m.catalog.tickets[i]
-    let (symbol, color) = if good { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (plasma.Symbol.Ticket, plasma.Color.Secondary) }
-    .Link { title: titled(t.name), note: if good { "Ready to merge" } else { count(t.cases.len(), "use case", "use cases") }, symbol, color, spoken: .Decorative, message: plasma.Msg { kind: TICKET, arg: i } }
 }
 
-fn tickets_page(m: Model, mut s: plasma.Screen) {
-    if m.catalog.tickets.is_empty() {
+fn track_page(m: Model, mut s: plasma.Screen) {
+    queues(m, mut s)
+    if m.garden.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
-        s.body.push(plasma.note("A ticket holds use cases, and the gates they must pass to be merged. An agent adds one with `save_ticket`."))
+        s.body.push(plasma.note("A ticket is a plan with acceptance criteria, and the gates it must pass. An agent adds one with `save_ticket`."))
         return
     }
-    let ready: u64 = 0
-    let parts: Vec<Option<u64>> = [.None]
-    for i in 0..m.catalog.apps.len() { parts.push(.Some(i)) }
-    for part in parts {
-        let these = about(m, part)
+    let through: u64 = 0
+    for a in m.garden.apps {
+        let these: Vec<u64> = []
+        for i in 0..m.garden.tickets.len() { if m.garden.tickets[i].app == a.id { these.push(i) } }
         if these.is_empty() { continue }
-        s.body.push(plasma.text(if part is .Some(i) { titled(m.catalog.apps[i].name) } else { "Several applications" }, .Title2))
+        s.body.push(plasma.text(titled(a.name), .Title2))
         for i in these {
-            let all = m.catalog.gates_of(m.runs, m.catalog.tickets[i])
-            let good = garden.core.may_merge(m.catalog.tickets[i], all)
-            if good { ready += 1 }
-            s.body.push(.Group { title: "", items: [ticket_link(m, i, good), gates(all)] })
+            let all = standing(m, i)
+            if garden.core.all_passed(all) { through += 1 }
+            let items: Vec<plasma.View> = [ticket_link(m, i)]
+            if all.len() > 0 { items.push(gates(all)) }
+            s.body.push(.Group { title: "", items })
         }
     }
-    s.subtitle = "$ready of ${m.catalog.tickets.len()} ready to merge"
+    s.subtitle = "$through of ${count(m.garden.tickets.len(), "ticket", "tickets")} through every gate"
 }
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let t = m.catalog.tickets[i]
-    let all = m.catalog.gates_of(m.runs, t)
-    let good = garden.core.may_merge(t, all)
+    let t = m.garden.tickets[i]
+    let all = standing(m, i)
+    let good = garden.core.all_passed(all)
     let through: u64 = 0
-    for x in all { if x.state == .Passing { through += 1 } }
+    for x in all { if x.passed { through += 1 } }
     s.subtitle = t.id.clone()
-    s.body.push(verdict(good, if good { "Ready to merge" } else { "Not ready to merge" }, "$through of ${all.len()} gates passed"))
-    if t.about != "" { s.body.push(plasma.text(t.about, .Body)) }
-    let items: Vec<plasma.View> = []
-    for x in all {
-        let (symbol, color) = mark(x.state)
-        items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: x.text() } }, plasma.text(x.gate.name, .Body), plasma.note(titled(x.why))] })
-    }
-    s.body.push(.Group { title: "Gates", items })
-    if t.criteria.len() > 0 {
+    s.body.push(verdict(good, if good { "Through every gate" } else { "Not through every gate" }, "$through of ${all.len()} gates passed${if t.head == "" { "" } else { " at ${short(t.head)}" }}"))
+    if t.plan.goal != "" || t.plan.users_see != "" {
         let items: Vec<plasma.View> = []
-        for x in t.criteria { items.push(plasma.text(x, .Body)) }
-        s.body.push(.Group { title: "Acceptance Criteria", items })
+        if t.plan.goal != "" { items.push(plasma.text(t.plan.goal, .Body)) }
+        if t.plan.users_see != "" { items.push(plasma.text("What people will see", .Headline)); items.push(plasma.text(t.plan.users_see, .Body)) }
+        s.body.push(.Group { title: "Plan", items })
+    }
+    if all.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for x in all {
+            let (symbol, color) = mark(if x.passed { State.Passing } else { State.Failing })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.passed { "passed" } else { "not passed" } } }, plasma.text(x.name, .Body), plasma.note(titled(x.why))] })
+        }
+        s.body.push(.Group { title: "Gates", items })
+    }
+    for c in t.plan.criteria {
+        let items: Vec<plasma.View> = [plasma.text(c.text, .Body)]
+        let proof = garden.core.proving(t, c, m.tests)
+        if proof.is_empty() { items.push(plasma.note("No test is tagged ${c.id} yet")) }
+        for x in proof {
+            let state = state_of([x.clone()])
+            let (symbol, color) = mark(state)
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: says(state) }, plasma.text(titled(x.name), .Body), plasma.note(titled(state.text()))] })
+            if x.last is .Some(o) { if o.shots.len() > 0 { let shot = o.shots[o.shots.len() - 1]; items.push(.Picture { file: kept(m, shot.file), spoken: .Says { text: "The last screenshot of “${x.name}”" } }) } }
+        }
+        s.body.push(.Group { title: c.id.clone(), items })
     }
     let cases: Vec<plasma.View> = []
     for x in t.cases {
-        let at = try { m.catalog.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
-        let a = m.catalog.apps[at.app]
+        let at = try { m.garden.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
+        let a = m.garden.apps[at.app]
         let one = a.scenarios[at.scenario ?? 0]
-        let state = garden.core.seen(m.runs, a, one, one.cases[at.case ?? 0]).state
+        let state = case_state(m, a, one, one.cases[at.case ?? 0])
         let (symbol, color) = mark(state)
-        cases.push(.Link { title: titled(one.cases[at.case ?? 0].name), note: titled(a.name), symbol, color, spoken: says(state), message: show(m, at) })
+        cases.push(.Link { title: titled(one.cases[at.case ?? 0].name), note: titled(one.name), symbol, color, spoken: says(state), message: show(m, at) })
     }
     if cases.len() > 0 { s.body.push(.Group { title: "Use Cases", items: cases }) }
-    if t.shots.len() > 0 {
+    if t.plan.mockups.len() > 0 {
         let items: Vec<plasma.View> = []
-        for x in t.shots { items.push(plasma.note(x)) }
-        s.body.push(.Group { title: "Screenshots", items })
+        for f in t.plan.mockups { if f.address != "" { items.push(plasma.text(f.address, .Body)) } else { items.push(.Picture { file: kept(m, f), spoken: .Says { text: if f.about == "" { "A mockup" } else { f.about.clone() } } }) } }
+        s.body.push(.Group { title: "Mockups", items })
     }
-    if t.pr != "" { s.body.push(.Group { title: "Pull Request", items: [plasma.text(t.pr, .Body)] }) }
-}
-
-fn releases_page(m: Model, mut s: plasma.Screen) {
-    if m.catalog.apps.is_empty() { nothing(mut s); return }
-    let items: Vec<plasma.View> = []
-    let ready: u64 = 0
-    for i in 0..m.catalog.apps.len() {
-        let left = m.catalog.unreleased(m.runs, i)
-        if left.is_empty() { ready += 1 }
-        let (symbol, color) = if left.is_empty() { (plasma.Symbol.SealFill, plasma.Color.Good) } else { (icon(m.catalog.apps[i].symbol), plasma.Color.Accent) }
-        items.push(.Link { title: titled(m.catalog.apps[i].name), note: if left.is_empty() { "Ready to release" } else { titled(left[0]) }, symbol, color, spoken: .Decorative, message: plasma.Msg { kind: RELEASE, arg: i } })
-    }
-    s.subtitle = "$ready of ${m.catalog.apps.len()} ready"
-    s.body.push(.Group { title: "Applications", items })
-}
-
-/// Whether an application is ready for people to use, and how it does against its rivals.
-fn release_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let a = m.catalog.apps[i]
-    let left = m.catalog.unreleased(m.runs, i)
-    s.subtitle = "Release"
-    s.body.push(verdict(left.is_empty(), if left.is_empty() { "Ready to release" } else { "Not ready to release" }, if left.is_empty() { "Every use case passes and every limit holds" } else { titled(garden.core.joined(left, ", ")) }))
-    let todo: Vec<plasma.View> = []
-    for t in about(m, .Some(i)) { if !garden.core.may_merge(m.catalog.tickets[t], m.catalog.gates_of(m.runs, m.catalog.tickets[t])) { todo.push(ticket_link(m, t, false)) } }
-    if todo.len() > 0 { s.body.push(.Group { title: "Still To Do", items: todo }) }
-    if garden.core.measured(m.runs, a) is .Some(k) {
-        let r = m.runs[k]
-        for b in r.benchmarks { s.body.push(bench(b, titled(a.name))) }
-        if r.guardrails.len() > 0 { s.body.push(rails(r)) }
-        s.body.push(plasma.note("Measured on ${r.place.machine}, ${r.place.cores} threads, ${r.place.os}"))
-    }
-}
-
-/// What each machine has for running the tests, as it last found, and so which applications can be
-/// tested where. The apps can't look themselves: `garden doctor` and `garden work` do.
-fn diagnostics_page(m: Model, mut s: plasma.Screen) {
-    if m.machines.is_empty() {
-        s.body.push(plasma.text("No machine has looked yet", .Title2))
-        s.body.push(plasma.note("Run `garden doctor` in the project's folder to see what this machine needs for the tests. `garden work` looks too, every ten minutes, and the team sees what it found."))
-        return
-    }
-    let ready: u64 = 0
-    for x in m.machines { if x.ready() { ready += 1 } }
-    s.subtitle = "$ready of ${count(m.machines.len(), "machine", "machines")} ready"
-    if m.catalog.apps.len() > 0 {
-        let items: Vec<plasma.View> = []
-        for a in m.catalog.apps {
-            let (fit, able): (Vec<str>, Vec<str>) = ([], [])
-            for x in m.machines {
-                if a.on != "" && a.on != x.system { continue }
-                fit.push(x.name.clone())
-                if x.ready_for(a.id) { able.push(x.name.clone()) }
-            }
-            let good = able.len() > 0
-            let said = if good { "Can be tested on ${garden.core.joined(able, ", ")}" } else if fit.is_empty() { "No ${if a.on == "" { "machine" } else { a.on.clone() }} has looked yet" } else { "Something is missing on ${garden.core.joined(fit, ", ")}" }
-            items.push(.Row { space: .Snug, items: [
-                .Image { symbol: if good { plasma.Symbol.Check } else { plasma.Symbol.Warning }, color: if good { plasma.Color.Good } else { plasma.Color.Caution }, spoken: .Says { text: if good { "can be tested" } else { "can't be tested yet" } } }
-                plasma.text(titled(a.name), .Body)
-                plasma.note(said)
-            ] })
-        }
-        s.body.push(.Group { title: "Applications", items })
-    }
-    for x in m.machines {
-        let bad = x.missing()
-        let about: Vec<str> = []
-        if x.os != "" { about.push(x.os.clone()) }
-        about.push("looked ${moment(x.at)}")
-        about.push(if x.working { "runs what the apps ask for" } else { "not running `garden work`" })
-        s.body.push(verdict(bad.is_empty(), x.name, if bad.is_empty() { "Ready for every test. ${garden.core.joined(about, ", ")}" } else { "${count(bad.len(), "thing", "things")} missing. ${garden.core.joined(about, ", ")}" }))
-        let items: Vec<plasma.View> = []
-        // What is missing first: that is what somebody came here for.
-        for pass in [false, true] {
-            for p in x.probes {
-                if p.passed != pass { continue }
-                let said = if p.apps.is_empty() { p.found.clone() } else if p.found == "" { "For ${garden.core.joined(p.apps, ", ")}" } else { "${p.found}. For ${garden.core.joined(p.apps, ", ")}" }
-                items.push(.Row { space: .Snug, items: [
-                    .Image { symbol: if p.passed { plasma.Symbol.Check } else { plasma.Symbol.Failed }, color: if p.passed { plasma.Color.Good } else { plasma.Color.Bad }, spoken: .Says { text: if p.passed { "there" } else { "missing" } } }
-                    plasma.text(p.name, .Body)
-                    plasma.note(said)
-                ] })
-                // How to get it, on a line of its own: it is often long.
-                if !p.passed && p.fix != "" { items.push(.Text { text: p.fix.clone(), style: .Callout, color: .Accent }) }
-            }
-        }
-        s.body.push(.Group { title: "On ${x.name}", items })
-    }
+    let links: Vec<plasma.View> = []
+    if t.pr != "" { links.push(.Row { space: .Snug, items: [plasma.text("Pull request", .Body), plasma.note(t.pr)] }) }
+    if t.branch != "" { links.push(.Row { space: .Snug, items: [plasma.text("Branch", .Body), plasma.note(t.branch)] }) }
+    if t.checked != "" { links.push(plasma.note("Gates last checked ${moment(t.checked)}")) }
+    if links.len() > 0 { s.body.push(.Group { title: "Where It Is", items: links }) }
 }
 
 fn nothing(mut s: plasma.Screen) {
     s.body.push(plasma.text("No applications yet", .Title2))
-    s.body.push(plasma.note("Connect an agent to `garden mcp`, or run `garden status` in a folder with a catalog.toml. Then refresh."))
+    s.body.push(plasma.note("Connect an agent to `garden mcp`: it adds applications with `save_app`, and the tests it runs show here. Then refresh."))
 }
 
 fn tabs() -> Vec<plasma.Tab> {
     [
-        plasma.Tab { title: "Tickets", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TICKETS } }
-        plasma.Tab { title: "Tests", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: TESTS } }
-        plasma.Tab { title: "Releases", symbol: .Speedometer, message: plasma.Msg { kind: VIEW, arg: RELEASES } }
-        plasma.Tab { title: "Diagnostics", symbol: .Stethoscope, message: plasma.Msg { kind: VIEW, arg: DIAGNOSTICS } }
+        plasma.Tab { title: "Apps", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: APPS } }
+        plasma.Tab { title: "Track", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TRACK } }
     ]
 }
 
-/// Whether there is a test to run at `at`.
-fn testable(m: Model, at: garden.core.Spot) -> bool {
-    let a = m.catalog.apps[at.app]
-    for i in 0..a.scenarios.len() {
-        if at.scenario is .Some(s) { if s != i { continue } }
-        for j in 0..a.scenarios[i].cases.len() { if at.case is .Some(k) { if k != j { continue } }; if a.scenarios[i].cases[j].run != "" { return true } }
-    }
-    false
-}
-
-/// `pressed` is the main action, and Refresh when there is none better.
-fn screen(m: Model, title: str, pressed: Option<plasma.Button>) -> plasma.Screen {
+/// Garden shows; it has nothing to press but Refresh and the team.
+fn screen(m: Model, title: str) -> plasma.Screen {
     let refresh = plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH })
-    let name = if title == "" { NAME } else { titled(title) }
-    let s = if pressed is .Some(b) { let s = plasma.Screen.new(name, plasma.Primary.action(b.clone())); s.tools.push(refresh); s } else { plasma.Screen.new(name, plasma.Primary.action(refresh)) }
+    let s = plasma.Screen.new(if title == "" { NAME } else { titled(title) }, plasma.Primary.action(refresh))
     if !m.team_open { s.tools.push(plasma.Button.icon(.People, "Team", plasma.Msg { kind: TEAM })) }
     s.tabs = tabs()
     s.tab = m.view
     s
 }
 
-/// "2026-12-26 14:05 UTC", from the time as it is stored.
-fn moment(t: str) -> str { if t.len() < 16 { t.clone() } else { "${t[..10]} ${t[11..16]} UTC" } }
-
 fn team_page(m: Model, mut s: plasma.Screen) {
     let t = m.team
     if t.offer != "" {
         s.body.push(.Group { title: "Join This Team", items: [
             plasma.text(t.offer, .Headline)
-            plasma.text("Runs, tickets and catalogues on this device will be shared with it, and its own will show here. Only join a hub you know.", .Body)
+            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a hub you know.", .Body)
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
         ] })
     }
@@ -511,7 +470,7 @@ fn team_page(m: Model, mut s: plasma.Screen) {
     if t.team != "" {
         let who: Vec<plasma.View> = [plasma.text(t.team, .Headline), plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" })]
         who.push(.Press { button: plasma.Button.new(if t.who == "" { "Leave Team" } else { "Sign Out" }, plasma.Msg { kind: SIGNOUT }) })
-        who.push(plasma.note("This takes the team's tickets and runs off this device. The team keeps them."))
+        who.push(plasma.note("This takes the team's applications and tickets off this device. The team keeps them."))
         s.body.push(.Group { title: "Team", items: who })
     }
     let items: Vec<plasma.View> = [plasma.text(t.hub, .Body), plasma.note(if t.waiting == 0 { "Nothing is waiting to be sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
@@ -530,77 +489,85 @@ fn hub_setting(t: Team, mut s: plasma.Screen) {
 
 pub fn draw(m: Model) -> plasma.Screen {
     let s = draw_view(m)
-    // Things change by themselves while a test was asked for, or when others may have news.
-    if m.team.hub != "" || m.team.page != "" || m.asked.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
+    // Others' agents change things all the time when there is a team, and a sign-in finishes by itself.
+    if m.team.hub != "" || m.team.page != "" || m.turns.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
     s
 }
 
 fn draw_view(m: Model) -> plasma.Screen {
-    if m.team_open { let s = screen(m, "Team", .None); s.back = .Some(plasma.Msg { kind: VIEW, arg: m.view }); team_page(m, mut s); return s }
-    if m.view == TICKETS {
-        let s = screen(m, if m.ticket is .Some(i) { m.catalog.tickets[i].name } else { "Tickets" }, .None)
-        if m.ticket is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: TICKETS }); ticket_page(m, i, mut s) } else { tickets_page(m, mut s) }
+    if m.team_open { let s = screen(m, "Team"); s.back = .Some(plasma.Msg { kind: VIEW, arg: m.view }); team_page(m, mut s); return s }
+    if m.view == TRACK {
+        let s = screen(m, if m.ticket is .Some(i) { m.garden.tickets[i].name } else { "Track" })
+        if m.ticket is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: TRACK }); ticket_page(m, i, mut s) } else { track_page(m, mut s) }
         return s
     }
-    if m.view == DIAGNOSTICS { let s = screen(m, "Diagnostics", .None); diagnostics_page(m, mut s); return s }
-    if m.view == RELEASES {
-        let s = screen(m, if m.release is .Some(i) { m.catalog.apps[i].name } else { "Releases" }, .None)
-        if m.release is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: RELEASES }); release_page(m, i, mut s) } else { releases_page(m, mut s) }
-        return s
-    }
-    if m.spots.is_empty() { let s = screen(m, "Tests", .None); nothing(mut s); return s }
+    if m.spots.is_empty() { let s = screen(m, "Apps"); nothing(mut s); return s }
     let at = m.spots[m.showing]
-    let a = m.catalog.apps[at.app]
+    let a = m.garden.apps[at.app]
     let title = if at.scenario is .Some(s) { if at.case is .Some(k) { a.scenarios[s].cases[k].name.clone() } else { a.scenarios[s].name.clone() } } else { a.name.clone() }
-    let waiting: Option<bool> = .None
-    for x in m.asked { if x.0 == m.path() { waiting = .Some(x.1) } }
-    let run: Option<plasma.Button> = if m.runs_here { .Some(plasma.Button.icon(.Play, "Run", plasma.Msg { kind: RUN }).enabled_if(waiting is .None && testable(m, at))) } else { .None }
-    let s = screen(m, if title == "" { a.id } else { title }, run)
+    let s = screen(m, if title == "" { a.id } else { title })
     places(m, mut s)
-    if waiting is .Some(begun) { s.body.push(plasma.note(if begun { "Running now." } else { "Waiting to run. `garden work`, started in the project's folder on any of the team's machines, does that. Diagnostics shows which machines can." })) }
     if at.scenario is .Some(j) { if at.case is .Some(k) { case_page(m, at.app, j, k, mut s) } else { scenario_page(m, at.app, j, mut s) } } else { app_page(m, at.app, mut s) }
     s
 }
 
-/// What a message changes. Refreshing and running need the disk, so the app does those itself.
+/// What a message changes. Refreshing needs the disk, so the app does that itself.
 pub fn on(mut m: Model, msg: plasma.Msg) {
     match msg.kind {
-        SHOW => if msg.arg < m.spots.len() { turn(mut m, TESTS); m.showing = msg.arg }
+        SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); m.showing = msg.arg }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
-        TICKET => if msg.arg < m.catalog.tickets.len() { turn(mut m, TICKETS); m.ticket = .Some(msg.arg) }
-        RELEASE => if msg.arg < m.catalog.apps.len() { turn(mut m, RELEASES); m.release = .Some(msg.arg) }
+        TICKET => if msg.arg < m.garden.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         TEAM => m.team_open = true
         _ => {}
     }
 }
 
-fn sample(product: str, passed: bool) -> garden.core.Record {
-    garden.core.Record {
-        id: "1", product: product.clone(), candidate: "abc123", started: "2026-12-26T00:00:00Z", ready: passed
-        place: garden.core.Place { instance: "a", machine: "m", os: "Linux", cores: 8 }
-        scenarios: [garden.core.CaseResult { name: "it runs", at: "$product/start/runs", passed, why: if passed { "" } else { "exit code 1" } }]
-        benchmarks: [garden.core.BenchmarkResult { name: "start", unit: "ms", contenders: [garden.core.ContenderResult { name: "us", run: "x", median: 1.0, samples: [1.0] }, garden.core.ContenderResult { name: "them", run: "y", median: 2.0, samples: [2.0] }] }]
-        guardrails: [garden.core.GuardrailResult { what: "start beats them", verdict: "holds", why: "0.5x" }]
+/// The files a screen shows, so an app can fetch them before it draws.
+pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
+    let out: Vec<garden.core.File> = []
+    if m.team_open { return out }
+    if m.ticket is .Some(i) {
+        let t = m.garden.tickets[i]
+        for f in t.plan.mockups { if f.name != "" { out.push(f.clone()) } }
+        for c in t.plan.criteria { for x in garden.core.proving(t, c, m.tests) { if x.last is .Some(o) { if o.shots.len() > 0 { out.push(o.shots[o.shots.len() - 1].file.clone()) } } } }
+        return out
     }
+    if m.view != APPS || m.spots.is_empty() { return out }
+    let at = m.spots[m.showing]
+    if at.case is .Some(k) {
+        let a = m.garden.apps[at.app]
+        let sc = a.scenarios[at.scenario ?? 0]
+        for t in tests_of(m, a, sc, sc.cases[k]) { if t.last is .Some(o) { for s in o.shots { out.push(s.file.clone()) }; if o.video is .Some(v) { out.push(v.clone()) } } }
+    }
+    out
 }
-fn two() -> garden.core.Catalog {
-    let cases: Vec<garden.core.Case> = [garden.core.Case { id: "runs", name: "it runs", run: "true" }, garden.core.Case { id: "later", name: "it waits" }]
-    let one = garden.core.App { id: "engine", name: "engine", about: "What moves it.", scenarios: [garden.core.Scenario { id: "start", name: "it starts", cases }, garden.core.Scenario { id: "stop", name: "it stops" }] }
+
+fn sample() -> (garden.core.Garden, Vec<garden.core.Test>) {
+    let cases: Vec<garden.core.Case> = [garden.core.Case { id: "runs", name: "it runs" }, garden.core.Case { id: "later", name: "it waits" }]
+    let engine = garden.core.App { id: "engine", name: "engine", about: "What moves it.", screen: true, scenarios: [garden.core.Scenario { id: "start", name: "it starts", cases }, garden.core.Scenario { id: "stop", name: "it stops" }] }
     let tickets: Vec<garden.core.Ticket> = [
-        garden.core.Ticket { id: "go", name: "it goes", about: "At last.", criteria: ["It goes"], cases: ["engine/start/runs", "engine/start/later"], shots: ["a.png"], pr: "https://example.org/pull/1" }
-        garden.core.Ticket { id: "bare", name: "a bare one" }
+        garden.core.Ticket { id: "go", name: "it goes", app: "engine", plan: garden.core.Plan { goal: "At last.", users_see: "It moves.", criteria: garden.core.criteria(["It goes", "It stops"]), mockups: [garden.core.File { name: "abc.png", about: "The engine running" }, garden.core.File { address: "https://example.org/a.png" }] }, cases: ["engine/start/runs", "engine/start/later"], pr: "https://example.org/pull/1", head: "abcdef1234" }
+        garden.core.Ticket { id: "bare", name: "a bare one", app: "car" }
     ]
-    garden.core.Catalog { apps: [one, garden.core.App { id: "car", name: "car", needs: ["engine"] }], tickets }
+    let o = garden.core.Outcome { passed: true, commit: "abcdef1234", branch: "main", at: "2026-12-27T13:00:00Z", machine: "mac", shots: [garden.core.Shot { file: garden.core.File { name: "s1.png" }, step: "Open It" }], video: .Some(garden.core.File { name: "v.mp4" }) }
+    let tests: Vec<garden.core.Test> = [
+        garden.core.Test { id: "engine-1", app: "engine", name: "it runs", file: "engine.robot", tags: ["case:engine/start/runs", "AC-1"], steps: ["Open It", "Should Run"], last: .Some(o) }
+        garden.core.Test { id: "engine-2", app: "engine", name: "it waits", file: "engine.robot", tags: ["case:engine/start/later", "AC-2"], last: .Some(garden.core.Outcome { passed: false, why: "it didn't", no_video: "ffmpeg isn't installed" }) }
+    ]
+    (garden.core.Garden { apps: [engine, garden.core.App { id: "car", name: "car" }], tickets }, tests)
 }
 
 test "every screen Garden can show passes Plasma's audit" {
-    let all = [Model.new(garden.core.Catalog {}, []), Model.new(garden.core.Catalog {}, [sample("engine", true)]), Model.new(two(), []), Model.new(two(), [sample("engine", true), sample("car", false)]), Model.new(two(), [sample("engine", false)])]
+    let (g, tests) = sample()
+    let all = [Model.new(garden.core.Garden {}, []), Model.new(g.clone(), []), Model.new(g, tests)]
     for m in mut all {
         for here in [false, true] {
-            m.runs_here = here
-            if here { m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" } }
-            if here { m.asked = [("engine/start", true), ("engine", false)] }
-            if here { m.machines = [garden.core.Machine { name: "mac", system: "mac", os: "macOS 15.3", at: "2026-12-27T13:00:00Z", working: true, probes: [garden.core.Probe { id: "a", name: "Xcode", passed: true, found: "Xcode 16.2" }, garden.core.Probe { id: "b", name: "An iOS 26 simulator", passed: false, fix: "Install it in Xcode", apps: ["engine"] }] }, garden.core.Machine { name: "box", system: "linux", at: "2026-12-27T13:00:00Z" }] }
+            if here {
+                m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
+                m.files = "/tmp/files"
+                m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux" }]
+                m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", screen: true }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
+            }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }
     }
@@ -609,13 +576,11 @@ test "every screen Garden can show passes Plasma's audit" {
 fn levels(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for p in draw(m).places { out.push(p.level) }; out }
 
 test "the sidebar opens three levels, one application and one scenario at a time" {
-    let m = Model.new(two(), [sample("engine", true)])
-    // Tickets and releases have no sidebar.
-    assert levels(m) == []
-    m.go("releases/engine")
-    assert levels(m) == [] && draw(m).back is .Some(_)
-    m.go("engine")
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
     assert levels(m) == [0, 1, 1, 0]
+    m.go("track/go")
+    assert levels(m) == [] && draw(m).back is .Some(_)
     m.go("engine/start")
     assert levels(m) == [0, 1, 2, 2, 1, 0]
     m.go("engine/start/later")
@@ -624,44 +589,49 @@ test "the sidebar opens three levels, one application and one scenario at a time
     assert levels(m) == [0, 0]
 }
 
+test "a use case shows its test's video, screenshots and steps, and only the files it shows are fetched" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.files = "/f"
+    m.go("engine/start/runs")
+    let body = "${draw(m).body}"
+    assert body.contains("/f/v.mp4") && body.contains("/f/s1.png") && body.contains("Should Run") && body.contains("It goes")
+    assert m.files_shown().len() == 2
+    m.go("engine/start/later")
+    assert "${draw(m).body}".contains("ffmpeg isn't installed") && m.files_shown().is_empty()
+    m.go("track/go")
+    assert m.files_shown().len() == 2 && "${draw(m).body}".contains("AC-2")
+}
+
 test "a refresh and a rename both lead back to the same place, and a bad choice changes nothing" {
-    let m = Model.new(two(), [])
+    let (g, tests) = sample()
+    let m = Model.new(g.clone(), tests)
     m.go("engine/start/later")
     assert m.path() == "engine/start/later"
     on(mut m, plasma.Msg { kind: SHOW, arg: 99 })
     m.go("nowhere")
     assert m.path() == "engine/start/later"
-    let renamed = two().rename(garden.core.Path { app: "engine" }, "Motor", "motor") catch { _ => garden.core.Catalog {} }
+    let renamed = g.rename(garden.core.Path { app: "engine" }, "Motor", "motor") catch { _ => garden.core.Garden {} }
     let next = Model.new(renamed, [])
     next.go("engine/start/later")
     assert next.path() == "motor/start/later"
-    for p in ["team", "tickets", "tickets/go", "releases", "releases/motor"] { next.go(p); assert next.path() == p }
+    for p in ["team", "track", "track/go", "apps"] { next.go(p); assert next.path() == p || p == "apps" }
 }
 
-test "a test that was asked for says so, and can't be asked for twice" {
-    let m = Model.new(two(), [])
-    m.runs_here = true
-    m.go("engine/start/later")
-    assert !draw(m).primary()[0].is_enabled()
-    m.go("engine/start/runs")
-    assert draw(m).primary()[0].is_enabled() && draw(m).follow is .None
-    m.asked = [("engine/start/runs", false)]
-    assert !draw(m).primary()[0].is_enabled() && draw(m).follow is .Some(_)
-}
-
-test "a hub is only joined after a question, and the team page is always one press away" {
-    let m = Model.new(two(), [])
+test "Garden has nothing to press but Refresh and the team, and keeps up while others work" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
     assert draw(m).tools.len() == 1 && draw(m).follow is .None
-    // Somebody is busy signing in in the browser: the app has to notice when they are done.
+    m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", asked: "2026-12-27T13:00:00Z" }]
+    assert draw(m).follow is .Some(_)
+    m.turns = []
     m.team.page = "http://127.0.0.1/device?user_code=ABCD-EFGH"
     assert draw(m).follow is .Some(_)
     m.team.page = ""
     m.go("team")
     assert "${draw(m).body}".contains("Not in a team") && !"${draw(m).body}".contains("kind: 8")
     m.team.offer = "100.64.0.2:8437"
-    assert "${draw(m).body}".contains("kind: 8") && draw(m).follow is .None
-    m.team = Team { hub: "100.64.0.2:8437" }
-    assert draw(m).follow is .Some(_)
-    on(mut m, plasma.Msg { kind: VIEW, arg: 0 })
-    assert m.path() == "tickets"
+    assert "${draw(m).body}".contains("kind: 8")
+    on(mut m, plasma.Msg { kind: VIEW, arg: 1 })
+    assert m.path() == "track"
 }

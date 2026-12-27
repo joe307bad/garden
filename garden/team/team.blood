@@ -28,15 +28,32 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
     news
 }
 
-/// What the apps show from this device's database, or .None while it has nothing.
-pub fn model(mut b: garden.records.Book) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
-    let m = garden.app.Model.new(b.catalog()?, b.all()?)
-    for a in b.asked()? { m.asked.push((a.path.clone(), a.running)) }
+/// What the apps show from this device's database. `db` is where it is, so the files it has
+/// fetched can be found beside it.
+pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
+    let m = garden.app.Model.new(b.garden()?, b.tests()?)
+    m.turns = b.turns()?
     m.machines = b.machines()?
+    m.files = files_folder(db)
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
     if b.offer()? is .Some(t) { m.team.offer = t.host() }
     m
+}
+
+/// Fetches the pictures and videos that a screen shows and this device doesn't have yet. Answers
+/// whether any arrived, so the screen is worth drawing again.
+pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let missing: Vec<garden.core.File> = []
+    for f in files { if !(std.sys.Fs.exists("${files_folder(db)}/${f.name}") ?? false) { missing.push(f.clone()) } }
+    if missing.is_empty() { return false }
+    try {
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        let got = false
+        for f in missing { let _ = fetch_file(mut b, db, f)?; got = true }
+        got
+    } catch { _ => false }
 }
 
 /// Does what an event of an app asks for, on the database at `path`: everything that isn't only a
@@ -64,7 +81,6 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 return Done { changed: true, reached: true }
             }
             garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
-            garden.app.RUN => b.ask(what)?
             _ => {}
         }
         if b.signing_in()? is .Some(_) {

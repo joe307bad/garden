@@ -1,4 +1,4 @@
-/// Garden for iPhone: shows the runs it has, and works offline.
+/// Garden for iPhone: shows what the team's agents planned and tested, and works offline.
 Package {
     name: "garden.phone"
     src: "."

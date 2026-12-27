@@ -14,28 +14,20 @@ fn book_path() -> str needs { std.sys.Env, std.sys.Fs } {
     "$folder/garden.db"
 }
 
-/// This phone's catalogue and runs, or, before it has any, those the app was built with.
+/// What this phone's database holds. A phone runs nothing: it shows what the team's agents did.
 fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
-    let team = garden.app.Team {}
     try {
         let book = garden.records.Book.open(book_path())?
         defer book.close()
-        let m = garden.team.model(mut book)?
-        // A phone runs nothing itself, but it can ask the team's machines to.
-        m.runs_here = m.team.hub != ""
-        if m.catalog.apps.len() + m.runs.len() > 0 { return m }
-        team = m.team
+        return garden.team.model(mut book, book_path())?
     } catch { _ => () }
-    let (catalog, runs) = garden.records.bundled("${plasma.phone.app_folder()}/records")
-    let m = garden.app.Model.new(catalog, runs)
-    m.team = team
-    m
+    garden.app.Model.new(garden.core.Garden {}, [])
 }
 
 /// Draws everything again after something changed, and stays where the person is.
 fn redraw(this: plasma.phone.Obj, at: str, typed: str = "", refused: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let m = load()
-    for i in 0..3u64 { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
+    for i in 0..garden.app.VIEWS { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
     if !plasma.phone.is_deep(this) { return }
     m.team.typed = typed.clone()
     m.team.refused = refused.clone()
@@ -73,14 +65,14 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let first: Vec<plasma.Screen> = []
-        for i in 0..3u64 { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
+        for i in 0..garden.app.VIEWS { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
         if plasma.phone.asked_for() is .Some(path) {
             let m = load()
             m.go(path)
             plasma.phone.turn(this, m.view)
-            // `tests` is the list itself, not its first application.
-            if path != "tests" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
+            // `apps` is the list itself, not its first application.
+            if path != "apps" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         }
         if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
         plasma.phone.act_as_asked(this)
@@ -112,15 +104,22 @@ fn audit(this: plasma.phone.Obj, at: u64) needs { std.sys.Fs, std.sys.Clock, std
     plasma.phone.soon(this, plasma.Msg { kind: AUDIT, arg: found << 16 | i + 1 })
 }
 
+/// Fetches the pictures and videos that a screen shows, before it opens.
+fn shown(m: plasma.Msg) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Env, plasma.phone.Kit } {
+    let model = load()
+    garden.app.on(mut model, m)
+    let _ = garden.team.fetch_shown(book_path(), model.files_shown())
+}
+
 fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
 
 /// The first screen lists applications only, so its rows are the places at level 0.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let left = plasma.phone.chosen_row(table, path)
-        for p in screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 1 })).places {
+        for p in screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })).places {
             if p.level > 0 { continue }
-            if left == 0 { go(this, p.message, true); return }
+            if left == 0 { shown(p.message); go(this, p.message, true); return }
             left -= 1
         }
     }
@@ -130,7 +129,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
     provide { std.sys.Host, plasma.phone.Kit } {
         let m = plasma.phone.message_of(this, control) ?? return
         match m.kind {
-            garden.app.REFRESH | garden.app.TICK | garden.app.RUN | garden.app.JOIN | garden.app.DECLINE => {
+            garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE => {
                 let at = place(this)
                 let busy = load().team.page != ""
                 let done = garden.team.act(book_path(), m.kind, at)
@@ -149,7 +148,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.changed { redraw(this, "team") } else { redraw(this, "team", typed, done.why) }
             }
             AUDIT => audit(this, m.arg)
-            _ => go(this, m, true)
+            _ => { shown(m); go(this, m, true) }
         }
     }
 }

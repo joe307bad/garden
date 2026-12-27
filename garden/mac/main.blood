@@ -9,22 +9,15 @@ fn book_path() -> str needs { std.sys.Env } {
     "${home[..end]}/.garden/garden.db"
 }
 
-/// This Mac's catalogue and runs, or, before it has any, those the app was built with.
+/// What this Mac's database holds. A database that can't be read shows as an empty Garden.
 fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
     std.sys.Fs.create_dir(std.path.parent(path) ?? ".") ?? ()
-    let team = garden.app.Team {}
     try {
         let book = garden.records.Book.open(path)?
         defer book.close()
-        let m = garden.team.model(mut book)?
-        m.runs_here = true
-        if m.catalog.apps.len() + m.runs.len() > 0 { return m }
-        team = m.team
+        return garden.team.model(mut book, path)?
     } catch { e => std.sys.Stdio.eprintln("can't read $path: ${e.why}") }
-    let (catalog, runs) = garden.records.bundled("${plasma.mac.app_folder()}/records")
-    let m = garden.app.Model.new(catalog, runs)
-    m.team = team
-    m
+    garden.app.Model.new(garden.core.Garden {}, [])
 }
 
 const SECOND: u64 = 1_000_000_000
@@ -36,12 +29,14 @@ pub fn main() {
         // `--show PATH` opens at a ticket, an application, a scenario or a use case.
         let argv = std.os.args()
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
+        let _ = garden.team.fetch_shown(path, first.files_shown())
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
-            let ours = match msg.kind { garden.app.RUN | garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => true, _ => false }
-            if !ours { garden.app.on(mut m, msg); return }
+            let ours = match msg.kind { garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => true, _ => false }
+            // The pictures and videos a page shows come from the hub the first time it opens.
+            if !ours { garden.app.on(mut m, msg); let _ = garden.team.fetch_shown(path, m.files_shown()); return }
             let now = std.sys.Clock.now()
-            // A test that somebody waits for is worth asking about often; otherwise news can wait,
-            // and a hub that didn't answer gets a minute's peace.
+            // While agents are testing, the queues are worth asking about often; otherwise news can
+            // wait, and a hub that didn't answer gets a minute's peace.
             if msg.kind == garden.app.TICK && now < m.rest_until { return }
             let types = msg.kind == garden.app.HUB || msg.kind == garden.app.SIGNIN
             let typed = if types { plasma.mac.typed() } else { "" }
@@ -50,8 +45,9 @@ pub fn main() {
             if msg.kind == garden.app.PAGE { return }
             if (types || msg.kind == garden.app.SIGNOUT) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-            let rest = now + (if !done.reached { 60 } else if m.asked.len() > 0 { 1 } else if m.team.page != "" || done.page != "" { 5 } else { 10 }) * SECOND
-            let local = msg.kind == garden.app.TICK && m.asked.len() > 0
+            let rest = now + (if !done.reached { 60 } else if m.turns.len() > 0 { 2 } else if m.team.page != "" || done.page != "" { 5 } else { 10 }) * SECOND
+            // Agents on this Mac write to the same database, without a hub to say so.
+            let local = msg.kind == garden.app.TICK
             // Drawing again would take away what somebody is typing.
             if msg.kind == garden.app.TICK && m.team_open && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }
             if done.changed || local || done.reached != (m.team.trouble == "") || m.team.page != "" && done.why != "" {
@@ -59,6 +55,7 @@ pub fn main() {
                 m = load(path)
                 m.go(at)
                 if msg.kind == garden.app.LINK && m.team.offer != "" { m.go("team") }
+                let _ = garden.team.fetch_shown(path, m.files_shown())
             }
             m.rest_until = rest
         }, .Some(plasma.Msg { kind: garden.app.LINK }))
