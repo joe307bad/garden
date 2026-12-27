@@ -1,6 +1,6 @@
 /// Work to be merged: one plan, the use cases it adds or changes, and the evidence for its gates.
 ///
-/// Nobody ticks a gate off by hand: Garden works each one out from the plan, the Robot results and
+/// Nobody ticks a gate off by hand: Board works each one out from the plan, the Robot results and
 /// what was handed in, and only from the pull request's newest commit.
 namespace garden.core
 
@@ -34,9 +34,9 @@ pub struct Ticket {
     pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
 }
 
-pub fn Garden.ticket(g: Garden, id: str) -> Option<u64> { for i in 0..g.tickets.len() { if g.tickets[i].id == id { return .Some(i) } }; .None }
+pub fn Board.ticket(g: Board, id: str) -> Option<u64> { for i in 0..g.tickets.len() { if g.tickets[i].id == id { return .Some(i) } }; .None }
 
-fn check_tickets(g: Garden) fails { Invalid } {
+fn check_tickets(g: Board) fails { Invalid } {
     let ids: Vec<str> = []
     for t in g.tickets {
         ids.push(t.id.clone())
@@ -74,7 +74,7 @@ pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
 }
 
 /// `mockups`, when given, replace the old ones; they are already in the store.
-pub fn Garden.save_ticket(g: Garden, x: TicketChange, mockups: Option<Vec<File>>) -> Garden fails { Invalid } {
+pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>) -> Board fails { Invalid } {
     let out = g.clone()
     let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: x.id.clone() }); out.tickets.len() - 1 } }
     if x.name is .Some(v) { out.tickets[i].name = v.clone() }
@@ -92,7 +92,7 @@ pub fn Garden.save_ticket(g: Garden, x: TicketChange, mockups: Option<Vec<File>>
     out
 }
 
-pub fn Garden.rename_ticket(g: Garden, id: str, name: str, now: str) -> Garden fails { Invalid } {
+pub fn Board.rename_ticket(g: Board, id: str, name: str, now: str) -> Board fails { Invalid } {
     let out = g.clone()
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
     if name != "" { out.tickets[i].name = name.clone() }
@@ -100,14 +100,14 @@ pub fn Garden.rename_ticket(g: Garden, id: str, name: str, now: str) -> Garden f
     out.check()?
     out
 }
-pub fn Garden.remove_ticket(g: Garden, id: str) -> Garden fails { Invalid } {
+pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {
     let out = g.clone()
     let _ = try out.tickets.remove(g.ticket(id) ?? fail bad(id, "there is no such ticket"))
     out
 }
 
 /// Keeps something handed in. A newer one for the same gate replaces the older.
-pub fn Garden.hand_in(g: Garden, id: str, e: Evidence) -> Garden fails { Invalid } {
+pub fn Board.hand_in(g: Board, id: str, e: Evidence) -> Board fails { Invalid } {
     let out = g.clone()
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
     let a = out.apps[out.app(out.tickets[i].app) ?? fail bad(id, "has no application")]
@@ -123,7 +123,7 @@ pub fn Garden.hand_in(g: Garden, id: str, e: Evidence) -> Garden fails { Invalid
 }
 
 /// Tickets follow use cases that got another id, and forget those that are gone.
-fn Garden.follow(mut g: Garden, before: Garden) {
+fn Board.follow(mut g: Board, before: Board) {
     for i in 0..g.tickets.len() {
         let now: Vec<str> = []
         for x in g.tickets[i].cases {

@@ -39,7 +39,7 @@ agent() {
 # `empty DEVICE`: it has no applications.
 empty() { case "$(on "$1" garden status)" in "No applications yet"*) ;; *) return 1 ;; esac; }
 # `add_app ID`: an application called ID, as an agent adds one.
-make() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
+add_app() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
 
 login desk dev dev || fail "dev can't sign in"; has "$(cat "$work/desk.log")" "signed in as dev, in the team home"
 on desk add_app ours

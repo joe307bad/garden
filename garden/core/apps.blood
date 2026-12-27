@@ -62,12 +62,12 @@ pub fn Path.text(p: Path) -> str { if p.scenario == "" { p.app.clone() } else if
 
 /// Everything a team keeps: its applications and its tickets.
 @derive(Eq, Show, std.Json)
-pub struct Garden { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [] }
+pub struct Board { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [] }
 
 fn known(id: str, was: Vec<str>, asked: str) -> bool { id == asked || among(was, asked) }
 
 /// Current ids win over old ones, so an id that was given up can be used again.
-pub fn Garden.app(g: Garden, id: str) -> Option<u64> {
+pub fn Board.app(g: Board, id: str) -> Option<u64> {
     for i in 0..g.apps.len() { if g.apps[i].id == id { return .Some(i) } }
     for i in 0..g.apps.len() { if among(g.apps[i].was, id) { return .Some(i) } }
     .None
@@ -87,7 +87,7 @@ pub fn Scenario.case(s: Scenario, id: str) -> Option<u64> {
 @derive(Copy, Eq, Show)
 pub struct Spot { pub app: u64, pub scenario: Option<u64> = .None, pub case: Option<u64> = .None }
 
-pub fn Garden.find(g: Garden, p: Path) -> Spot fails { Invalid } {
+pub fn Board.find(g: Board, p: Path) -> Spot fails { Invalid } {
     let app = g.app(p.app) ?? fail bad(p.text(), "there is no application `${p.app}`")
     if p.scenario == "" { return Spot { app } }
     let s = g.apps[app].scenario(p.scenario) ?? fail bad(p.text(), "`${p.app}` has no scenario `${p.scenario}`")
@@ -96,7 +96,7 @@ pub fn Garden.find(g: Garden, p: Path) -> Spot fails { Invalid } {
     Spot { app, scenario: .Some(s), case: .Some(k) }
 }
 /// The path of a spot, with today's ids.
-pub fn Garden.path_of(g: Garden, at: Spot) -> str {
+pub fn Board.path_of(g: Board, at: Spot) -> str {
     let a = g.apps[at.app]
     let s = at.scenario ?? return a.id.clone()
     let k = at.case ?? return "${a.id}/${a.scenarios[s].id}"
@@ -120,7 +120,7 @@ fn check_where(w: Where, at: str) fails { Invalid } {
 }
 
 /// What must be true of everything kept. Every change is checked before it is.
-pub fn Garden.check(g: Garden) fails { Invalid } {
+pub fn Board.check(g: Board) fails { Invalid } {
     let ids: Vec<str> = []
     for a in g.apps { ids.push(a.id.clone()) }
     unique(ids, "applications")?
@@ -160,7 +160,7 @@ pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: O
 @std.Json(deny_unknown_fields)
 pub struct ScenarioChange { pub app: str, pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub cases: Vec<CaseChange> = [] }
 
-pub fn Garden.save_app(g: Garden, a: AppChange) -> Garden fails { Invalid } {
+pub fn Board.save_app(g: Board, a: AppChange) -> Board fails { Invalid } {
     let out = g.clone()
     let i = match out.app(a.id) { .Some(i) => i, .None => { out.apps.push(App { id: a.id.clone() }); out.apps.len() - 1 } }
     if a.name is .Some(x) { out.apps[i].name = x.clone() }
@@ -174,7 +174,7 @@ pub fn Garden.save_app(g: Garden, a: AppChange) -> Garden fails { Invalid } {
     out
 }
 
-pub fn Garden.save_scenario(g: Garden, s: ScenarioChange) -> Garden fails { Invalid } {
+pub fn Board.save_scenario(g: Board, s: ScenarioChange) -> Board fails { Invalid } {
     let out = g.clone()
     let a = out.app(s.app) ?? fail bad(s.app, "there is no such application")
     let i = match out.apps[a].scenario(s.id) { .Some(i) => i, .None => { out.apps[a].scenarios.push(Scenario { id: s.id.clone() }); out.apps[a].scenarios.len() - 1 } }
@@ -199,7 +199,7 @@ fn moved(was: Vec<str>, from: str, now: str) -> Vec<str> {
 
 /// Gives anything another name, another id, or both. An empty one stays. Tickets follow, and tests
 /// tagged with an old id still count.
-pub fn Garden.rename(g: Garden, p: Path, name: str, id: str) -> Garden fails { Invalid } {
+pub fn Board.rename(g: Board, p: Path, name: str, id: str) -> Board fails { Invalid } {
     let out = g.clone()
     let at = out.find(p)?
     if at.scenario is .Some(s) {
@@ -227,7 +227,7 @@ pub fn Garden.rename(g: Garden, p: Path, name: str, id: str) -> Garden fails { I
 }
 
 /// Takes something out. A ticket that is about a removed application goes with it.
-pub fn Garden.remove(g: Garden, p: Path) -> Garden fails { Invalid } {
+pub fn Board.remove(g: Board, p: Path) -> Board fails { Invalid } {
     let out = g.clone()
     let at = out.find(p)?
     if at.scenario is .Some(s) {

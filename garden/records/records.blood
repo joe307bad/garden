@@ -87,15 +87,15 @@ fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.F
 }
 
 /// Applications and tickets. A row this version can't read is skipped, not fatal.
-pub fn Book.garden(mut b: Book) -> garden.core.Garden needs { std.sys.Fs } fails { Error } {
-    let g = garden.core.Garden {}
+pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs } fails { Error } {
+    let g = garden.core.Board {}
     for t in b.texts("apps", "id")? { try { g.apps.push(std.json.decode<garden.core.App>(t)?) } catch { std.json.Bad { .. } => {} } }
     for t in b.texts("tickets", "at, id")? { try { g.tickets.push(std.json.decode<garden.core.Ticket>(t)?) } catch { std.json.Bad { .. } => {} } }
     g
 }
 
 /// Writes what changed between `before` and `after`, and takes away what is gone.
-pub fn Book.keep(mut b: Book, before: garden.core.Garden, after: garden.core.Garden) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
     for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
@@ -165,9 +165,9 @@ struct OldTicket { id: str, name: str = "", about: str = "", criteria: Vec<str> 
 struct OldCatalog { apps: Vec<OldApp> = [], tickets: Vec<OldTicket> = [] }
 
 /// What an old catalogue holds, as applications and tickets. Mac apps need the whole screen.
-pub fn carried(text: str) -> garden.core.Garden fails { std.json.Bad } {
+pub fn carried(text: str) -> garden.core.Board fails { std.json.Bad } {
     let old = std.json.decode<OldCatalog>(text)?
-    let g = garden.core.Garden {}
+    let g = garden.core.Board {}
     for a in old.apps {
         let app = garden.core.App { id: a.id.clone(), name: a.name.clone(), about: a.about.clone(), symbol: a.symbol.clone(), screen: a.on == "mac", was: a.was.clone() }
         for s in a.scenarios {
@@ -193,7 +193,7 @@ fn Book.has_table(mut b: Book, name: str) -> bool needs { std.sys.Fs } fails { E
 fn Book.carry_over(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     if !b.has_table("catalogues")? { return }
     let rows = b.db.query("SELECT catalog FROM catalogues ORDER BY at DESC, id") catch { e => fail from_db(e) }
-    let before = b.garden()?
+    let before = b.board()?
     let after = before.clone()
     for i in 0..rows.len() {
         if rows.cell(i, 0) is .Some(.Text(t)) {

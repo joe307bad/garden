@@ -7,7 +7,7 @@ namespace garden.app
 /// Garden's apps only show. Agents do the work, through `garden mcp`: nothing here runs a test.
 /// `files` is the folder where this device keeps the pictures and videos it has fetched.
 pub struct Model {
-    pub garden: garden.core.Garden, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
+    pub board: garden.core.Board, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
     pub view: u64 = 0, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
     pub team: Team = Team {}, pub team_open: bool = false, pub rest_until: u64 = 0
@@ -47,7 +47,7 @@ pub const VIEWS: u64 = 2
 enum State { Passing, Failing, Untested, Planned }
 fn State.text(s: State) -> str { match s { .Passing => "passing", .Failing => "failing", .Untested => "not run yet", .Planned => "no test yet" } }
 
-pub fn Model.new(move g: garden.core.Garden, move tests: Vec<garden.core.Test>) -> Model {
+pub fn Model.new(move g: garden.core.Board, move tests: Vec<garden.core.Test>) -> Model {
     let spots: Vec<garden.core.Spot> = []
     for a in 0..g.apps.len() {
         spots.push(garden.core.Spot { app: a })
@@ -56,7 +56,7 @@ pub fn Model.new(move g: garden.core.Garden, move tests: Vec<garden.core.Test>) 
             for k in 0..g.apps[a].scenarios[s].cases.len() { spots.push(garden.core.Spot { app: a, scenario: .Some(s), case: .Some(k) }) }
         }
     }
-    Model { garden: g, tests, spots }
+    Model { board: g, tests, spots }
 }
 
 fn number(m: Model, at: garden.core.Spot) -> u64 { for i in 0..m.spots.len() { if m.spots[i] == at { return i } }; 0 }
@@ -65,19 +65,19 @@ fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW,
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
     if m.team_open { return "team" }
-    if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.garden.tickets[i].id}" } else { "track" } }
+    if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.spots.is_empty() { return "apps" }
-    m.garden.path_of(m.spots[m.showing])
+    m.board.path_of(m.spots[m.showing])
 }
 pub fn Model.go(mut m: Model, path: str) {
     if path == "track" || path.starts_with("track/") {
         turn(mut m, TRACK)
-        if path.len() > 6 { m.ticket = m.garden.ticket(path[6..]) }
+        if path.len() > 6 { m.ticket = m.board.ticket(path[6..]) }
         return
     }
     if path == "team" { m.team_open = true; return }
     if path == "apps" { turn(mut m, APPS); return }
-    let at = try { m.garden.find(garden.core.Path.parse(path)?)? } catch { _ => return }
+    let at = try { m.board.find(garden.core.Path.parse(path)?)? } catch { _ => return }
     turn(mut m, APPS)
     m.showing = number(m, at)
 }
@@ -93,7 +93,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
 pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
-    for i in 0..m.garden.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }) }
     out.push(plasma.Msg { kind: TEAM })
     out
@@ -155,7 +155,7 @@ fn places(m: Model, mut s: plasma.Screen) {
     let here = m.spots[m.showing]
     for i in 0..m.spots.len() {
         let at = m.spots[i]
-        let a = m.garden.apps[at.app]
+        let a = m.board.apps[at.app]
         let message = plasma.Msg { kind: SHOW, arg: i }
         if i == m.showing { s.selected = s.places.len() }
         if at.scenario is .None { s.places.push(plasma.Place { title: titled(a.name), symbol: icon(a.symbol), message }); continue }
@@ -182,7 +182,7 @@ fn where_text(w: garden.core.Where, usual: str) -> str {
 }
 
 fn ticket_link(m: Model, i: u64) -> plasma.View {
-    let t = m.garden.tickets[i]
+    let t = m.board.tickets[i]
     let all = standing(m, i)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
@@ -192,7 +192,7 @@ fn ticket_link(m: Model, i: u64) -> plasma.View {
 }
 
 fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let a = m.garden.apps[i]
+    let a = m.board.apps[i]
     let t = app_tally(m, a)
     let left = t.total() - t.passing
     s.subtitle = if a.id == a.name { "" } else { a.id.clone() }
@@ -208,7 +208,7 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
         s.body.push(.Group { title: "Scenarios", items })
     }
     let tickets: Vec<plasma.View> = []
-    for k in 0..m.garden.tickets.len() { if m.garden.tickets[k].app == a.id { tickets.push(ticket_link(m, k)) } }
+    for k in 0..m.board.tickets.len() { if m.board.tickets[k].app == a.id { tickets.push(ticket_link(m, k)) } }
     if tickets.len() > 0 { s.body.push(.Group { title: "Tickets", items: tickets }) }
     let gates: Vec<plasma.View> = []
     for g in a.all_gates() { gates.push(.Row { space: .Snug, items: [plasma.text(g.name, .Body), plasma.note(gate_rule(g))] }) }
@@ -238,7 +238,7 @@ fn gate_rule(g: garden.core.Gate) -> str {
 }
 
 fn scenario_page(m: Model, i: u64, j: u64, mut s: plasma.Screen) {
-    let a = m.garden.apps[i]
+    let a = m.board.apps[i]
     let one = a.scenarios[j]
     let t = scenario_tally(m, a, one)
     s.subtitle = titled(a.name)
@@ -280,7 +280,7 @@ fn test_views(m: Model, t: garden.core.Test, mut body: Vec<plasma.View>) {
 }
 
 fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
-    let a = m.garden.apps[i]
+    let a = m.board.apps[i]
     let sc = a.scenarios[j]
     let c = sc.cases[k]
     let tests = tests_of(m, a, sc, c)
@@ -291,15 +291,15 @@ fn case_page(m: Model, i: u64, j: u64, k: u64, mut s: plasma.Screen) {
     for t in tests { test_views(m, t, mut s.body) }
     let tickets: Vec<plasma.View> = []
     let path = "${a.id}/${sc.id}/${c.id}"
-    for x in 0..m.garden.tickets.len() { if garden.core.among(m.garden.tickets[x].cases, path) { tickets.push(ticket_link(m, x)) } }
+    for x in 0..m.board.tickets.len() { if garden.core.among(m.board.tickets[x].cases, path) { tickets.push(ticket_link(m, x)) } }
     if tickets.len() > 0 { s.body.push(.Group { title: "Tickets", items: tickets }) }
 }
 
 // Track: the queues, and tickets with their gates.
 
 fn standing(m: Model, i: u64) -> Vec<garden.core.Standing> {
-    let t = m.garden.tickets[i]
-    match m.garden.app(t.app) { .Some(a) => garden.core.standings(m.garden.apps[a], t, m.tests), .None => [] }
+    let t = m.board.tickets[i]
+    match m.board.app(t.app) { .Some(a) => garden.core.standings(m.board.apps[a], t, m.tests), .None => [] }
 }
 
 /// Gates as steps, in the order they are asked.
@@ -341,15 +341,15 @@ fn queues(m: Model, mut s: plasma.Screen) {
 
 fn track_page(m: Model, mut s: plasma.Screen) {
     queues(m, mut s)
-    if m.garden.tickets.is_empty() {
+    if m.board.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
         s.body.push(plasma.note("A ticket is a plan with acceptance criteria, and the gates it must pass. An agent adds one with `save_ticket`."))
         return
     }
     let through: u64 = 0
-    for a in m.garden.apps {
+    for a in m.board.apps {
         let these: Vec<u64> = []
-        for i in 0..m.garden.tickets.len() { if m.garden.tickets[i].app == a.id { these.push(i) } }
+        for i in 0..m.board.tickets.len() { if m.board.tickets[i].app == a.id { these.push(i) } }
         if these.is_empty() { continue }
         s.body.push(plasma.text(titled(a.name), .Title2))
         for i in these {
@@ -360,11 +360,11 @@ fn track_page(m: Model, mut s: plasma.Screen) {
             s.body.push(.Group { title: "", items })
         }
     }
-    s.subtitle = "$through of ${count(m.garden.tickets.len(), "ticket", "tickets")} through every gate"
+    s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} through every gate"
 }
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let t = m.garden.tickets[i]
+    let t = m.board.tickets[i]
     let all = standing(m, i)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
@@ -399,8 +399,8 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     }
     let cases: Vec<plasma.View> = []
     for x in t.cases {
-        let at = try { m.garden.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
-        let a = m.garden.apps[at.app]
+        let at = try { m.board.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
+        let a = m.board.apps[at.app]
         let one = a.scenarios[at.scenario ?? 0]
         let state = case_state(m, a, one, one.cases[at.case ?? 0])
         let (symbol, color) = mark(state)
@@ -497,13 +497,13 @@ pub fn draw(m: Model) -> plasma.Screen {
 fn draw_view(m: Model) -> plasma.Screen {
     if m.team_open { let s = screen(m, "Team"); s.back = .Some(plasma.Msg { kind: VIEW, arg: m.view }); team_page(m, mut s); return s }
     if m.view == TRACK {
-        let s = screen(m, if m.ticket is .Some(i) { m.garden.tickets[i].name } else { "Track" })
+        let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if m.ticket is .Some(i) { s.back = .Some(plasma.Msg { kind: VIEW, arg: TRACK }); ticket_page(m, i, mut s) } else { track_page(m, mut s) }
         return s
     }
     if m.spots.is_empty() { let s = screen(m, "Apps"); nothing(mut s); return s }
     let at = m.spots[m.showing]
-    let a = m.garden.apps[at.app]
+    let a = m.board.apps[at.app]
     let title = if at.scenario is .Some(s) { if at.case is .Some(k) { a.scenarios[s].cases[k].name.clone() } else { a.scenarios[s].name.clone() } } else { a.name.clone() }
     let s = screen(m, if title == "" { a.id } else { title })
     places(m, mut s)
@@ -516,7 +516,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
     match msg.kind {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); m.showing = msg.arg }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
-        TICKET => if msg.arg < m.garden.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
+        TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         TEAM => m.team_open = true
         _ => {}
     }
@@ -527,7 +527,7 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
     let out: Vec<garden.core.File> = []
     if m.team_open { return out }
     if m.ticket is .Some(i) {
-        let t = m.garden.tickets[i]
+        let t = m.board.tickets[i]
         for f in t.plan.mockups { if f.name != "" { out.push(f.clone()) } }
         for c in t.plan.criteria { for x in garden.core.proving(t, c, m.tests) { if x.last is .Some(o) { if o.shots.len() > 0 { out.push(o.shots[o.shots.len() - 1].file.clone()) } } } }
         return out
@@ -535,14 +535,14 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
     if m.view != APPS || m.spots.is_empty() { return out }
     let at = m.spots[m.showing]
     if at.case is .Some(k) {
-        let a = m.garden.apps[at.app]
+        let a = m.board.apps[at.app]
         let sc = a.scenarios[at.scenario ?? 0]
         for t in tests_of(m, a, sc, sc.cases[k]) { if t.last is .Some(o) { for s in o.shots { out.push(s.file.clone()) }; if o.video is .Some(v) { out.push(v.clone()) } } }
     }
     out
 }
 
-fn sample() -> (garden.core.Garden, Vec<garden.core.Test>) {
+fn sample() -> (garden.core.Board, Vec<garden.core.Test>) {
     let cases: Vec<garden.core.Case> = [garden.core.Case { id: "runs", name: "it runs" }, garden.core.Case { id: "later", name: "it waits" }]
     let engine = garden.core.App { id: "engine", name: "engine", about: "What moves it.", screen: true, scenarios: [garden.core.Scenario { id: "start", name: "it starts", cases }, garden.core.Scenario { id: "stop", name: "it stops" }] }
     let tickets: Vec<garden.core.Ticket> = [
@@ -554,12 +554,12 @@ fn sample() -> (garden.core.Garden, Vec<garden.core.Test>) {
         garden.core.Test { id: "engine-1", app: "engine", name: "it runs", file: "engine.robot", tags: ["case:engine/start/runs", "AC-1"], steps: ["Open It", "Should Run"], last: .Some(o) }
         garden.core.Test { id: "engine-2", app: "engine", name: "it waits", file: "engine.robot", tags: ["case:engine/start/later", "AC-2"], last: .Some(garden.core.Outcome { passed: false, why: "it didn't", no_video: "ffmpeg isn't installed" }) }
     ]
-    (garden.core.Garden { apps: [engine, garden.core.App { id: "car", name: "car" }], tickets }, tests)
+    (garden.core.Board { apps: [engine, garden.core.App { id: "car", name: "car" }], tickets }, tests)
 }
 
 test "every screen Garden can show passes Plasma's audit" {
     let (g, tests) = sample()
-    let all = [Model.new(garden.core.Garden {}, []), Model.new(g.clone(), []), Model.new(g, tests)]
+    let all = [Model.new(garden.core.Board {}, []), Model.new(g.clone(), []), Model.new(g, tests)]
     for m in mut all {
         for here in [false, true] {
             if here {
@@ -611,7 +611,7 @@ test "a refresh and a rename both lead back to the same place, and a bad choice 
     on(mut m, plasma.Msg { kind: SHOW, arg: 99 })
     m.go("nowhere")
     assert m.path() == "engine/start/later"
-    let renamed = g.rename(garden.core.Path { app: "engine" }, "Motor", "motor") catch { _ => garden.core.Garden {} }
+    let renamed = g.rename(garden.core.Path { app: "engine" }, "Motor", "motor") catch { _ => garden.core.Board {} }
     let next = Model.new(renamed, [])
     next.go("engine/start/later")
     assert next.path() == "motor/start/later"

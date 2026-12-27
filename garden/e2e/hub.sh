@@ -19,7 +19,7 @@ agent() {
   } | garden mcp
 }
 # `add_app ID`: an application called ID, as an agent adds one.
-make() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
+add_app() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
 sh "$hub" up "127.0.0.1:$port" >/dev/null || fail "the hub didn't start"
 link() { sh "$hub" link "$1"; }
 case $1 in

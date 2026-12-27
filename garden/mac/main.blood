@@ -17,7 +17,7 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
         defer book.close()
         return garden.team.model(mut book, path)?
     } catch { e => std.sys.Stdio.eprintln("can't read $path: ${e.why}") }
-    garden.app.Model.new(garden.core.Garden {}, [])
+    garden.app.Model.new(garden.core.Board {}, [])
 }
 
 const SECOND: u64 = 1_000_000_000

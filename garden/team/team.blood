@@ -31,7 +31,7 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 /// What the apps show from this device's database. `db` is where it is, so the files it has
 /// fetched can be found beside it.
 pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
-    let m = garden.app.Model.new(b.garden()?, b.tests()?)
+    let m = garden.app.Model.new(b.board()?, b.tests()?)
     m.turns = b.turns()?
     m.machines = b.machines()?
     m.files = files_folder(db)

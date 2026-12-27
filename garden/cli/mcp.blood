@@ -122,7 +122,7 @@ fn case_tests(a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case, 
     out
 }
 
-fn status(g: garden.core.Garden, tests: Vec<garden.core.Test>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> str {
+fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> str {
     let out: str = ""
     if g.apps.is_empty() { out.push("No applications yet: add one with save_app.\n") }
     for a in g.apps {
@@ -166,7 +166,7 @@ fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> s
     out
 }
 
-fn show(g: garden.core.Garden, tests: Vec<garden.core.Test>, p: garden.core.Path) -> str fails { garden.core.Invalid } {
+fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path) -> str fails { garden.core.Invalid } {
     let at = g.find(p)?
     let a = g.apps[at.app]
     let out: str = "${a.name} (${a.id})${if a.about == "" { "" } else { ": ${a.about}" }}\n"
@@ -197,7 +197,7 @@ fn show(g: garden.core.Garden, tests: Vec<garden.core.Test>, p: garden.core.Path
     out
 }
 
-fn describe_ticket(g: garden.core.Garden, tests: Vec<garden.core.Test>, i: u64) -> str requires i < g.tickets.len() {
+fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -> str requires i < g.tickets.len() {
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? 0]
     let all = garden.core.standings(a, t, tests)
@@ -237,7 +237,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
 fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, std.json.Bad } {
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
+    let g = book.board() catch { e => fail sorry(e) }
     let tests = book.tests() catch { e => fail sorry(e) }
     match call.name {
         "status" => return .Some(status(g, tests, book.turns() catch { e => fail sorry(e) }, book.machines() catch { e => fail sorry(e) }))
@@ -265,8 +265,8 @@ fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
-    let (said, now): (str, garden.core.Garden) = match call.name {
+    let g = book.board() catch { e => fail sorry(e) }
+    let (said, now): (str, garden.core.Board) = match call.name {
         "save_app" => { let x = call.decode<garden.core.AppChange>()?; ("Saved ${x.id}.", g.save_app(x)?) }
         "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; ("Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.", g.save_scenario(x)?) }
         "save_ticket" => {
@@ -322,7 +322,7 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
+    let g = book.board() catch { e => fail sorry(e) }
     let a = g.apps[g.app(x.app) ?? fail garden.core.Invalid { at: x.app.clone(), why: "there is no such application" }]
     if x.ticket != "" && g.ticket(x.ticket) is .None { fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" } }
     let p = places(a)?
@@ -408,7 +408,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
+    let g = book.board() catch { e => fail sorry(e) }
     let turn = mine(mut book, machine, x.app) catch { e => fail sorry(e) }
     let app_id = if x.app != "" { x.app.clone() } else if turn is .Some(t) { t.app.clone() } else if x.ticket != "" { g.tickets[g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }].app.clone() } else if g.apps.len() == 1 { g.apps[0].id.clone() } else { fail garden.core.Invalid { at: "arguments", why: "which application? give `app`" } }
     let a = g.apps[g.app(app_id) ?? fail garden.core.Invalid { at: app_id, why: "there is no such application" }]
@@ -454,7 +454,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
 fn prune(mut book: garden.records.Book, argv: Vec<str>) needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
     let keep: Vec<str> = []
     for t in book.tests()? { if t.last is .Some(o) { keep.push(o.recording.clone()) } }
-    let g = book.garden()?
+    let g = book.board()?
     for t in g.tickets { for r in t.relied { keep.push(r.clone()) } }
     let all = book.recordings()?
     let needed: Vec<str> = []
@@ -479,7 +479,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
+    let g = book.board() catch { e => fail sorry(e) }
     let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
@@ -503,7 +503,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    let g = book.garden() catch { e => fail sorry(e) }
+    let g = book.board() catch { e => fail sorry(e) }
     let i = g.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]

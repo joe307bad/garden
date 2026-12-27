@@ -90,7 +90,7 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
         let book = open(argv)?
         defer book.close()
         let _ = garden.team.meet(mut book, 3000, 0) catch { _ => garden.team.News { joined: false } }
-        let g = book.garden()?
+        let g = book.board()?
         let tests = book.tests()?
         match argv[0] {
             "status" => std.sys.Stdio.write_out(status(g, tests, book.turns()?, book.machines()?)) ?? ()

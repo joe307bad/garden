@@ -21,13 +21,13 @@ fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, pl
         defer book.close()
         return garden.team.model(mut book, book_path())?
     } catch { _ => () }
-    garden.app.Model.new(garden.core.Garden {}, [])
+    garden.app.Model.new(garden.core.Board {}, [])
 }
 
 /// Draws everything again after something changed, and stays where the person is.
 fn redraw(this: plasma.phone.Obj, at: str, typed: str = "", refused: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let m = load()
-    for i in 0..garden.app.VIEWS { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
+    for i in 0..VIEWS { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
     if !plasma.phone.is_deep(this) { return }
     m.team.typed = typed.clone()
     m.team.refused = refused.clone()
@@ -65,7 +65,7 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let first: Vec<plasma.Screen> = []
-        for i in 0..garden.app.VIEWS { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
+        for i in 0..VIEWS { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
         if plasma.phone.asked_for() is .Some(path) {
             let m = load()
@@ -159,3 +159,6 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
         plasma.phone.start(plasma.phone.Callbacks { opened: Hooks.opened_cb(), linked: Hooks.linked_cb(), pressed: Hooks.pressed_cb(), chosen: Hooks.chosen_cb() })
     }
 }
+
+/// How many sections the app has. A name of its own: tools/rename.sh renames `garden.` only after a space.
+const VIEWS: u64 = garden.app.VIEWS
