@@ -100,7 +100,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
 }
 
 fn icon(symbol: str) -> plasma.Symbol { match symbol { "container" => .Container, "cycle" => .Cycle, "server" => .Server, "drop" => .Drop, "leaf" => .Leaf, _ => .Cube } }
-fn titled(name: str) -> str { if name == "" { "" } else if name.byte(0) >= 128 { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
+fn titled(name: str) -> str { if name == "" { "" } else if name.byte(0) >= 128 || name.starts_with("http") { name.clone() } else { "${name[..1].upper()}${name[1..]}" } }
 fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
 fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
 /// "2026-12-26 14:05 UTC", from the time as it is stored.
