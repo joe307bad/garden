@@ -4,4 +4,5 @@
 /.blood/
 node_modules/
 /site/dist/
+/site/dist-*/
 /.catalog.toml.lock
