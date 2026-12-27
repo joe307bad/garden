@@ -21,7 +21,7 @@ person() { admin POST /users -d "{\"username\":\"$1\",\"enabled\":true,\"email\"
 person rival '"team":["rivals"]'; person newcomer ''; person other ''
 
 # `on DEVICE COMMAND...`; each device has a project of the same name, `shop`.
-on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_INSTANCE=$d GARDEN_DB="$work/$d.db" "$@" ); }
+on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_MACHINE=$d GARDEN_DB="$work/$d.db" "$@" ); }
 login() { # DEVICE USER PASSWORD
   mkdir -p "$work/$1/shop"; on "$1" garden login "$hub" > "$work/$1.log" 2>&1 & p=$!
   n=0; until grep -q user_code "$work/$1.log"; do n=$((n+1)); [ $n -lt 40 ] || fail "$1 got no page: $(cat "$work/$1.log")"; sleep 0.25; done
@@ -29,30 +29,40 @@ login() { # DEVICE USER PASSWORD
   wait $p; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
 hasnt() { case "$1" in *"$2"*) fail "did not expect \"$2\" in: $1" ;; esac; }
-project() { mkdir -p "$work/$1/shop"; printf '[[app]]\nid = "shop"\nname = "%s"\n[[app.scenario]]\nid = "buy"\nname = "Buy"\n[[app.scenario.case]]\nid = "pay"\nname = "Pay"\nrun = "true"\n' "$2" > "$work/$1/shop/catalog.toml"; }
+# Sends each argument as one tool call, "name {arguments}", in one MCP session, as an agent would.
+agent() {
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    n=1; for call in "$@"; do echo "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"${call%% *}\",\"arguments\":${call#* }}}"; n=$((n+1)); done
+  } | garden mcp
+}
+# `empty DEVICE`: it has no applications.
+empty() { case "$(on "$1" garden status)" in "No applications yet"*) ;; *) return 1 ;; esac; }
+# `add_app ID`: an application called ID, as an agent adds one.
+make() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
 
 login desk dev dev || fail "dev can't sign in"; has "$(cat "$work/desk.log")" "signed in as dev, in the team home"
-project desk "Our Shop"; on desk garden run shop --candidate ours >/dev/null
-login phone dev dev || fail "dev can't sign in twice"; has "$(on phone garden list)" ours; echo "one login, two devices: ok"
+on desk add_app ours
+login phone dev dev || fail "dev can't sign in twice"; has "$(on phone garden status)" ours; echo "one login, two devices: ok"
 if login wrong dev guess 2>/dev/null; then fail "a wrong password was good enough"; fi; echo "a wrong password: ok"
 
-login spy rival rival || fail "the other team can't sign in"; [ -z "$(on spy garden list)" ] || fail "another team sees our runs"
+login spy rival rival || fail "the other team can't sign in"; empty spy || fail "another team sees our applications"
 # The same project name and the same request in both teams: neither may touch the other's.
-project spy "Their Shop"; on spy garden run shop --candidate theirs >/dev/null; on spy garden ask shop/buy/pay; on spy garden sync >/dev/null || fail "the other team can't write"
-on desk garden ask shop/buy/pay; on desk garden sync >/dev/null || fail "two teams can't ask for the same test"
-on phone garden sync >/dev/null; hasnt "$(on phone garden list)" theirs; hasnt "$(on spy garden list)" ours
-on desk garden work --once >/dev/null; on phone garden sync >/dev/null; on spy garden sync >/dev/null
+on spy add_app theirs; on spy add_app shop; on spy garden sync >/dev/null || fail "the other team can't write"
+on desk add_app shop; on desk garden sync >/dev/null || fail "two teams can't have the same application"
+on phone garden sync >/dev/null; hasnt "$(on phone garden status)" theirs; hasnt "$(on spy garden status)" ours
+on phone garden sync >/dev/null; on spy garden sync >/dev/null
 echo "two teams with the same names: ok"
 
 # A device that changes teams takes nothing along.
-login phone rival rival || fail "the phone can't change teams"; hasnt "$(on phone garden list)" ours; has "$(on phone garden list)" theirs
-on phone garden sync >/dev/null; on spy garden sync >/dev/null; hasnt "$(on spy garden list)" ours; echo "changing teams: ok"
-on phone garden logout >/dev/null; [ -z "$(on phone garden list)" ] || fail "signing out left the team's runs here"; echo "signing out: ok"
+login phone rival rival || fail "the phone can't change teams"; hasnt "$(on phone garden status)" ours; has "$(on phone garden status)" theirs
+on phone garden sync >/dev/null; on spy garden sync >/dev/null; hasnt "$(on spy garden status)" ours; echo "changing teams: ok"
+on phone garden logout >/dev/null; empty phone || fail "signing out left the team's applications here"; echo "signing out: ok"
 
 # Somebody nobody has put in a team has one of their own, on all their devices, until they are put in one.
-login new newcomer newcomer || fail "somebody new can't sign in"; has "$(cat "$work/new.log")" "a team of your own"; [ -z "$(on new garden list)" ] || fail "somebody new sees other people's runs"
-project new "My Shop"; on new garden run shop --candidate mine >/dev/null; login new2 newcomer newcomer; has "$(on new2 garden list)" mine
-login else other other; [ -z "$(on else garden list)" ] || fail "two new people share a team"; on desk garden sync >/dev/null; hasnt "$(on desk garden list)" mine; echo "a team of one's own: ok"
+login new newcomer newcomer || fail "somebody new can't sign in"; has "$(cat "$work/new.log")" "a team of your own"; empty new || fail "somebody new sees other people's applications"
+on new add_app mine; login new2 newcomer newcomer; has "$(on new2 garden status)" mine
+login else other other; empty else || fail "two new people share a team"; on desk garden sync >/dev/null; hasnt "$(on desk garden status)" mine; echo "a team of one's own: ok"
 
 # Tokens are renewed, until the person is taken out.
 admin PUT "" -d '{"accessTokenLifespan":33}'; login late dev dev || fail "dev can't sign in"; sleep 40
