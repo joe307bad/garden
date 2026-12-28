@@ -24,9 +24,11 @@ fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, pl
     garden.app.Model.new(garden.core.Board {}, [])
 }
 
-/// Draws everything again after something changed, and stays where the person is.
-fn redraw(this: plasma.phone.Obj, at: str, typed: str = "", refused: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+/// Draws everything again after something changed, and stays where the person is, with `toast`
+/// over it all.
+fn redraw(this: plasma.phone.Obj, at: str, toast: Option<plasma.Toast>, typed: str = "", refused: str = "") needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let m = load()
+    m.toast = toast.clone()
     for i in 0..VIEWS { garden.app.on(mut m, plasma.Msg { kind: garden.app.VIEW, arg: i }); plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(m)) }
     if !plasma.phone.is_deep(this) { return }
     m.team.typed = typed.clone()
@@ -48,16 +50,19 @@ fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, 
     let done = garden.team.act(book_path(), garden.app.LINK, link)
     if !done.changed { std.sys.Stdio.eprintln("garden: ${done.why}"); return }
     plasma.phone.home(this)
-    go(this, plasma.Msg { kind: garden.app.TEAM }, false)
+    let m = load()
+    m.go("team")
+    plasma.phone.turn(this, m.view)
 }
 
 @c_fn("garden_linked") pub fn linked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, _scene: plasma.phone.Obj, contexts: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } }
 }
 
-/// The screen a message leads to.
-fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+/// The screen a message leads to, with the toast that is showing.
+fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let model = load()
+    model.toast = plasma.phone.showing_toast(this)
     if m is .Some(x) { garden.app.on(mut model, x) }
     garden.app.draw(model)
 }
@@ -65,7 +70,7 @@ fn screen(m: Option<plasma.Msg>) -> plasma.Screen needs { std.sys.Fs, std.sys.Cl
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let first: Vec<plasma.Screen> = []
-        for i in 0..VIEWS { first.push(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
+        for i in 0..VIEWS { first.push(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
         if plasma.phone.asked_for() is .Some(path) {
             let m = load()
@@ -111,13 +116,13 @@ fn shown(m: plasma.Msg) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.
     let _ = garden.team.fetch_shown(book_path(), model.files_shown())
 }
 
-fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
+fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(this, .Some(m)), animated) }
 
 /// The first screen lists applications only: the picks of the first choice.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let row = plasma.phone.chosen_row(table, path)
-        if plasma.phone.row_message(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })), row) is .Some(m) { shown(m); go(this, m, true) }
+        if plasma.phone.row_message(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })), row) is .Some(m) { shown(m); go(this, m, true) }
     }
 }
 
@@ -125,14 +130,28 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
     provide { std.sys.Host, plasma.phone.Kit } {
         let m = plasma.phone.message_of(this, control) ?? return
         match m.kind {
-            garden.app.REFRESH | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE => {
+            // Refresh says what it is doing first, and its toast asks for SYNC once it shows.
+            garden.app.REFRESH => {
+                let model = load()
+                model.toast = plasma.phone.showing_toast(this)
+                model.syncing()
+                redraw(this, place(this), model.toast)
+            }
+            garden.app.HIDE => redraw(this, place(this), .None)
+            garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE => {
                 let at = place(this)
-                let busy = load().team.page != ""
-                let done = garden.team.act(book_path(), m.kind, at)
+                let before = load()
+                let busy = before.team.page != ""
+                let done = garden.team.act(book_path(), if m.kind == garden.app.SYNC { garden.app.REFRESH } else { m.kind }, at)
+                // How it went, said the same way as on a Mac.
+                let after = load()
+                after.toast = plasma.phone.showing_toast(this)
+                if m.kind == garden.app.SYNC || m.kind == garden.app.TICK && after.team.hub != "" { after.synced(m.kind == garden.app.SYNC, before.team.trouble == "", done.reached && done.why == "", done.why, done.sent, done.received) }
+                let told = after.toast != plasma.phone.showing_toast(this)
                 // Drawing again would take away what somebody is typing.
-                if m.kind == garden.app.TICK && at == "team" && !busy && plasma.phone.typed(this) != load().team.hub { return }
+                if m.kind == garden.app.TICK && at == "team" && !busy && !told && plasma.phone.typed(this) != load().team.hub { return }
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-                if done.changed || !done.reached || busy && done.why != "" { redraw(this, at, "", if busy { done.why } else { "" }) }
+                if done.changed || told || !done.reached || busy && done.why != "" { redraw(this, at, after.toast, "", if busy { done.why } else { "" }) }
                 // Back before the browser was done, or no answer: look again, as nothing else would.
                 if m.kind == garden.app.TICK && busy && !done.changed && load().team.page != "" { plasma.phone.later(this, m, 5.0) }
             }
@@ -142,13 +161,14 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.arg >= tickets.len() { return }
                 let done = garden.team.act(book_path(), m.kind, "${tickets[m.arg].id}\n${plasma.phone.typed(this)}")
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-                redraw(this, "track/${tickets[m.arg].id}")
+                redraw(this, "track/${tickets[m.arg].id}", plasma.phone.showing_toast(this))
             }
             garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {
                 let typed = plasma.phone.typed(this)
                 let done = garden.team.act(book_path(), m.kind, typed)
                 if done.page != "" { plasma.phone.browse(done.page) }
-                if done.changed { redraw(this, "team") } else { redraw(this, "team", typed, done.why) }
+                let toast = plasma.phone.showing_toast(this)
+                if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, typed, done.why) }
             }
             AUDIT => audit(this, m.arg)
             _ => { shown(m); go(this, m, true) }

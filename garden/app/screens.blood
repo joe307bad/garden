@@ -10,7 +10,9 @@ pub struct Model {
     pub board: garden.core.Board, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
     pub view: u64 = 0, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
-    pub team: Team = Team {}, pub team_open: bool = false, pub rest_until: u64 = 0
+    pub team: Team = Team {}, pub rest_until: u64 = 0
+    /// Talking to the hub, or how it went: see `Model.syncing` and `Model.synced`.
+    pub toast: Option<plasma.Toast> = .None
     /// How the sidebar's use cases are sorted: `BY_RUN` or `BY_CREATED`. `now` is the time they are
     /// measured from, as RFC 3339.
     pub sort: u64 = 0, pub rising: bool = false, pub now: str = ""
@@ -51,11 +53,17 @@ pub const HUB: u32 = 12
 pub const SIGNIN: u32 = 13
 pub const PAGE: u32 = 14
 pub const SIGNOUT: u32 = 15
+/// Syncs now, once the toast that says so shows: Refresh's work. The app does it itself.
+pub const SYNC: u32 = 25
+/// Takes the toast away.
+pub const HIDE: u32 = 26
 
 const APPS: u64 = 0
 const TRACK: u64 = 1
 const QUEUES: u64 = 2
-pub const VIEWS: u64 = 3
+/// The team: its hub, who is signed in, and how syncing goes.
+const TEAM_VIEW: u64 = 3
+pub const VIEWS: u64 = 4
 /// Sorts the sidebar's use cases: newest run first, or newest added first.
 pub const SORT: u32 = 16
 /// Turns the sort round: oldest first, or newest first.
@@ -100,9 +108,12 @@ pub fn Model.new(move g: garden.core.Board, move tests: Vec<garden.core.Test>) -
 fn number(m: Model, at: garden.core.Spot) -> u64 { for i in 0..m.spots.len() { if m.spots[i] == at { return i } }; 0 }
 fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW, arg: number(m, at) } }
 
+/// Whether the team's page is showing.
+pub fn Model.team_open(m: Model) -> bool { m.view == TEAM_VIEW }
+
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
-    if m.team_open { return "team" }
+    if m.team_open() { return "team" }
     if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
@@ -116,7 +127,7 @@ pub fn Model.go(mut m: Model, path: str) {
         if path.len() > 6 { m.ticket = m.board.ticket(path[6..]) }
         return
     }
-    if path == "team" { m.team_open = true; return }
+    if path == "team" { turn(mut m, TEAM_VIEW); return }
     if path == "apps" { turn(mut m, APPS); return }
     if path == "queues" { turn(mut m, QUEUES); return }
     // A use case's part, after `#`.
@@ -140,11 +151,10 @@ fn place(mut m: Model, i: u64) {
     m.showing = i
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.team_open = false; m.all = false; m.editing = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.all = false; m.editing = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
-    if m.team_open { return plasma.Msg { kind: TEAM } }
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
 }
@@ -154,7 +164,6 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }); if m.spots[i].scenario is .None { out.push(plasma.Msg { kind: ALL, arg: i }) } }
-    out.push(plasma.Msg { kind: TEAM })
     out
 }
 
@@ -699,15 +708,16 @@ fn tabs() -> Vec<plasma.Tab> {
         plasma.Tab { title: "Apps", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: APPS } }
         plasma.Tab { title: "Track", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TRACK } }
         plasma.Tab { title: "Queues", symbol: .Desktop, message: plasma.Msg { kind: VIEW, arg: QUEUES } }
+        // Only its people on a Mac, after the three sections.
+        plasma.Tab { title: "Team", symbol: .People, message: plasma.Msg { kind: VIEW, arg: TEAM_VIEW }, compact: true }
     ]
 }
 
-/// Garden shows; it has nothing to press but Refresh and the team.
+/// Garden shows; it has nothing to press but Refresh, which waits while a sync is going.
 fn screen(m: Model, title: str) -> plasma.Screen {
-    let refresh = plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH })
+    let refresh = plasma.Button.icon(.Refresh, "Refresh", plasma.Msg { kind: REFRESH }).enabled_if(!(m.toast is .Some(.Working { .. })))
     let s = plasma.Screen.new(if title == "" { NAME } else { titled(title) }, plasma.Primary.action(refresh))
-    // Always there, so the toolbar doesn't move; on the team's page it goes back.
-    s.tools.push(plasma.Button.icon(.People, "Team", if m.team_open { plasma.Msg { kind: VIEW, arg: m.view } } else { plasma.Msg { kind: TEAM } }))
+    s.toast = m.toast.clone()
     s.tabs = tabs()
     s.tab = m.view
     if m.past.len() > 0 { s.back = .Some(plasma.Msg { kind: BACK }) }
@@ -769,7 +779,7 @@ pub fn draw(m: Model) -> plasma.Screen {
 }
 
 fn draw_view(m: Model) -> plasma.Screen {
-    if m.team_open { let s = screen(m, "Team"); team_page(m, mut s); return s }
+    if m.team_open() { let s = screen(m, "Team"); team_page(m, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
@@ -800,22 +810,56 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
-        TEAM => m.team_open = true
+        TEAM => turn(mut m, TEAM_VIEW)
+        REFRESH => m.syncing()
+        HIDE => m.toast = .None
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
         EDIT => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true }
-        PART => if msg.arg < PARTS.len() && m.view == APPS && !m.team_open && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { m.part = msg.arg }
+        PART => if msg.arg < PARTS.len() && m.view == APPS && !m.team_open() && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { m.part = msg.arg }
         CANCEL => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = false }
         _ => {}
     }
     if m.path() != was { m.past.push(was); m.future.clear() }
 }
 
+/// Refresh was pressed. A toast says what is happening, and once it shows Plasma sends `SYNC`, for
+/// the app to sync with the team's hub, or, without a team, to read this device's data again.
+pub fn Model.syncing(mut m: Model) {
+    if m.toast is .Some(.Working { .. }) { return }
+    m.toast = .Some(.Working { text: if m.team.hub == "" { "Reading this device's data again" } else { "Syncing with the team" }, start: plasma.Msg { kind: SYNC } })
+}
+
+/// How a sync went, as a toast; the Mac and the iPhone both say it with this. `asked` is whether
+/// somebody pressed Refresh. A sync in the background, every few seconds, says nothing unless the
+/// hub stops or starts answering: `was_ok` is whether the one before reached it. A failure stays
+/// until it is dismissed; its whole reason is on the Team page.
+pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str, sent: u64, received: u64) {
+    if !asked && (m.toast is .Some(.Working { .. }) || ok == was_ok) { return }
+    let hide = plasma.Msg { kind: HIDE }
+    if ok {
+        let text = if m.team.hub == "" { "Up to date" } else if !asked { "Back in step with the team" } else if sent + received == 0 { "In step with the team" } else { "Synced: $sent sent, $received received" }
+        m.toast = .Some(.Done { text, hide })
+    } else {
+        m.toast = .Some(.Failed { text: "${if asked { "Couldn't sync" } else { "Lost touch with the team" }}: ${reason(why)}", dismiss: hide })
+    }
+}
+
+/// Why a sync failed, in a few words for a toast.
+fn reason(why: str) -> str {
+    let w = why.lower()
+    if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again on the Team page" }
+    if w.contains("403") { return "the hub refused this device's changes" }
+    if w.contains("timed out") || w.contains("timeout") { return "the hub took too long" }
+    if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the hub isn't answering" }
+    "see the Team page"
+}
+
 /// The files a screen shows, so an app can fetch them before it draws.
 pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
     let out: Vec<garden.core.File> = []
-    if m.team_open { return out }
+    if m.team_open() { return out }
     if m.ticket is .Some(i) {
         let t = m.board.tickets[i]
         for f in t.plan.mockups { if f.name != "" { out.push(f.clone()) } }
@@ -952,10 +996,10 @@ test "a refresh and a rename both lead back to the same place, and a bad choice 
     for p in ["team", "track", "track/go", "queues", "apps"] { next.go(p); assert next.path() == p || p == "apps" }
 }
 
-test "Garden has nothing to press but Refresh and the team, and keeps up while others work" {
+test "Garden has nothing to press but Refresh, and keeps up while others work" {
     let (g, tests) = sample()
     let m = Model.new(g, tests)
-    assert draw(m).tools.len() == 1 && draw(m).follow is .None
+    assert draw(m).tools.is_empty() && draw(m).follow is .None
     m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", asked: "2026-12-27T13:00:00Z" }]
     assert draw(m).follow is .Some(_)
     m.turns = []
@@ -1035,4 +1079,48 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     m.machines = [garden.core.Machine { name: "mac", system: "mac" }]
     m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }]
     assert draw(m).subtitle == "1 agent testing, 0 waiting, on 1 machine" && "${draw(m).body}".contains("Engine") && plasma.audit(draw(m)) == []
+}
+
+test "Refresh says it is syncing, then how it went, and a failure waits to be dismissed" {
+    let m = Model.new(garden.core.Board {}, [])
+    m.team.hub = "100.64.0.1:8447"
+    on(mut m, plasma.Msg { kind: REFRESH })
+    assert draw(m).toast == .Some(.Working { text: "Syncing with the team", start: plasma.Msg { kind: SYNC } })
+    // Refresh waits while it works.
+    assert !draw(m).primary()[0].is_enabled()
+    m.synced(true, true, true, "", 3, 10)
+    assert draw(m).toast == .Some(.Done { text: "Synced: 3 sent, 10 received", hide: plasma.Msg { kind: HIDE } })
+    on(mut m, plasma.Msg { kind: HIDE })
+    assert draw(m).toast == .None
+    on(mut m, plasma.Msg { kind: REFRESH })
+    m.synced(true, true, false, "connect: 100.64.0.1:8447: Connection refused", 0, 0)
+    assert draw(m).toast == .Some(.Failed { text: "Couldn't sync: the hub isn't answering", dismiss: plasma.Msg { kind: HIDE } })
+    assert plasma.audit(draw(m)) == []
+}
+
+test "a sync in the background speaks up only when the hub stops or starts answering" {
+    let m = Model.new(garden.core.Board {}, [])
+    m.team.hub = "100.64.0.1:8447"
+    m.synced(false, true, true, "", 0, 4)
+    assert m.toast == .None
+    m.synced(false, true, false, "403 writing to `apps` isn't allowed", 0, 0)
+    assert m.toast is .Some(.Failed { text: "Lost touch with the team: the hub refused this device's changes", .. })
+    // Still failing: the same toast, not another.
+    on(mut m, plasma.Msg { kind: HIDE })
+    m.synced(false, false, false, "403", 0, 0)
+    assert m.toast == .None
+    m.synced(false, false, true, "", 0, 0)
+    assert m.toast is .Some(.Done { text: "Back in step with the team", .. })
+}
+
+test "the team is a main view of its own, after Apps, Track and Queues" {
+    let m = Model.new(garden.core.Board {}, [])
+    let s = draw(m)
+    assert s.tabs.len() == 4 && s.tabs[3].title == "Team" && s.tabs[3].compact && s.tools.is_empty()
+    on(mut m, s.tabs[3].message)
+    assert m.team_open() && m.path() == "team" && draw(m).tab == 3
+    m.go("apps")
+    assert !m.team_open()
+    m.go("team")
+    assert m.team_open()
 }

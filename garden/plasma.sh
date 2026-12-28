@@ -15,6 +15,6 @@ if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
   git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
 fi
 if [ "$(uname)" = Darwin ] && [ ! -x target/bin/plasma-window -o "$dir/.git/HEAD" -nt target/bin/plasma-window ]; then
-  mkdir -p target/bin; (cd "$dir" && blood build plasma.window.main -o ../bin/plasma-window >&2)
+  mkdir -p target/bin; (cd "$dir" && blood pkg fetch >&2 && blood build plasma.window.main -o ../bin/plasma-window >&2)
 fi
 echo "$dir"
