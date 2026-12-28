@@ -1,5 +1,5 @@
 Workspace {
-    members: ["sys", "oci", "runtime", "vessel/runc", "plasma/probe", "layer", "distribution", "store", "vessel/cli", "garden/core", "garden/cli", "plasma/core", "plasma/mac", "garden/app", "garden/records", "garden/team", "garden/mac", "plasma/window", "sync/core", "sync/service", "sync/client", "sync/local", "plasma/phone", "garden/phone", "garden/icon", "sync/load", "marrow/core", "marrow/net", "marrow/init", "marrow/machine", "marrow/watch", "marrow/cli", "tools/checks"]
+    members: ["sys", "oci", "runtime", "vessel/runc", "layer", "distribution", "store", "vessel/cli", "garden/core", "garden/cli", "garden/app", "garden/records", "garden/team", "garden/mac", "sync/core", "sync/service", "sync/client", "sync/local", "garden/phone", "garden/icon", "sync/load", "marrow/core", "marrow/net", "marrow/init", "marrow/machine", "marrow/watch", "marrow/cli", "tools/checks"]
     toolchain: "0.0.23"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

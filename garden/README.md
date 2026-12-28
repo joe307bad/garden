@@ -33,11 +33,11 @@ Robot tests are ordinary `.robot` files in the application's tests folder. The a
 - `case:APP/SCENARIO/CASE`, the use case it proves, such as `case:plasma/mac/opens`.
 - `AC-1`, `AC-2` and so on, the acceptance criteria of a ticket it proves.
 
-Garden learns which tests exist by reading the files, so nothing is registered by hand. Plasma's [`tests/tour.robot`](https://github.com/joe307bad/plasma/blob/main/tests/tour.robot) is a real example.
+Garden learns which tests exist by reading the files, so nothing is registered by hand. Plasma's [`.garden/tests/tour.robot`](https://github.com/joe307bad/plasma/blob/main/.garden/tests/tour.robot) is a real example.
 
-### A project's `garden.toml`
+### A project's `.garden` folder
 
-A project can keep its application's scenarios and use cases in its own repository, in a `garden.toml`, so they change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/blob/main/garden.toml) is the first:
+A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. Both change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
 
 ```toml
 [app]
@@ -51,12 +51,12 @@ name = "Get Plasma production ready"
 [[scenario.case]]
 id = "mac"
 name = "An app opens as a Mac window"
-uses = ["garden"]                       # other applications it needs
+uses = ["vessel"]                       # other applications it needs
 setup = ["blood build tour.mac.main"]   # done before its tests run
 verify = ["A window shows within 20 seconds"]
 ```
 
-The MCP's `sync_app` reads it through GitHub's API at one commit (a branch, tag or hash; `$GITHUB_TOKEN` for a private repository) and makes the application exactly what it says. Garden keeps the commit and its message, shows them on the application's page, and from then on refuses `save_scenario`, `rename` and `remove` for that application's scenarios: they change only in the file. Its tickets and results stay where they are, driven by the MCP as before. `[[benchmark]]` and `[[guardrail]]` in the same file are for `checks`.
+The MCP's `sync_app` reads `.garden/garden.toml`, or another `file`, through GitHub's API at one commit (a branch, tag or hash; `$GITHUB_TOKEN` for a private repository) and makes the application exactly what it says. Garden keeps the commit and its message, shows them on the application's page, and from then on refuses `save_scenario`, `rename` and `remove` for that application's scenarios: they change only in the file. Its tickets and results stay where they are, driven by the MCP as before. `[[benchmark]]` and `[[guardrail]]` in the same file are for `checks`.
 
 Every result records the commit it tested and that commit's message, from GitHub when the application is synced from there, and `check_gates` asks GitHub's API for a pull request's newest commit, so the answer doesn't depend on the machine.
 
@@ -161,7 +161,7 @@ Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's 
 
 ## TestFlight
 
-Garden is built with [Plasma](https://github.com/joe307bad/plasma), which is the `plasma/` submodule here, pinned to a commit; `git submodule update --init` fetches it. Plasma signs and uploads with its `tools/testflight.sh`.
+Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched at a release tag and pinned by `package.lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) checks out the commit the lock pins into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
 
 Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
 

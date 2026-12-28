@@ -36,19 +36,19 @@ if ! [ -x "$tools/blood" ]; then
 fi
 export PATH="$tools:$PATH"
 
-echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood pkg fetch
+echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood pkg fetch; sh garden/plasma.sh >/dev/null
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
 blood build garden.mac.main -o "$out/garden-mac"
-sh plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
-sh plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
+sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
+sh target/plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
 
 failed=
 if ! gh release view "$tag" >/dev/null 2>&1; then
   echo "== the release on GitHub"; notes="$out/notes.md" zip="$out/$APP_NAME-$APP_VERSION-mac.zip"
   { echo "## What's new"; echo; git log --no-merges --format='- %s' "${last:+$last..}HEAD" | sed 's/ \[skip ci\]$//'; } > "$notes"
-  sh plasma/mac/release.sh "$out/mac/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
+  sh target/plasma/mac/release.sh "$out/mac/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
   gh release create "$tag" "$zip" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
 fi
-for kind in $kinds; do echo "== TestFlight: $kind"; sh plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
+for kind in $kinds; do echo "== TestFlight: $kind"; sh target/plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
 [ -z "$failed" ] || stop "failed:$failed"
 echo "== released $tag; TestFlight shows it once Apple has looked at it, usually within minutes"

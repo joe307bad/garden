@@ -1,4 +1,4 @@
-/// A project's `garden.toml`: what the application is, and its scenarios and use cases, kept in its
+/// A project's `.garden/garden.toml`: what the application is, and its scenarios and use cases, kept in its
 /// repository so they change with the code in the same pull request. Garden reads it at one commit
 /// with `sync_app`; from then on that application's scenarios come only from the file.
 ///
@@ -26,7 +26,7 @@ namespace garden.core
 /// Where an application's scenarios come from: a file in a GitHub repository, as it was at one
 /// commit. `message` is that commit's, and `at` when Garden read it.
 @derive(Eq, Show, std.Json)
-pub struct Source { pub repo: str = "", pub file: str = "garden.toml", pub commit: str = "", pub message: str = "", pub at: str = "" }
+pub struct Source { pub repo: str = "", pub file: str = ".garden/garden.toml", pub commit: str = "", pub message: str = "", pub at: str = "" }
 
 /// What a `garden.toml` says.
 @derive(Eq, Show)

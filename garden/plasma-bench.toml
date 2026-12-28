@@ -43,24 +43,24 @@ name = "memory"
 metric = "printed"
 unit = "MB"
 before = "pkill -9 -x Garden; sleep 0.5"
-run = "sh plasma/bench/memory.sh Garden target/Garden.app"
+run = "sh target/plasma/bench/memory.sh Garden target/Garden.app"
 samples = 5
 warmup = 0
 
 [[benchmark.baseline]]
 name = "TextEdit"
 before = "pkill -9 -x TextEdit; sleep 0.5"
-run = "sh plasma/bench/memory.sh TextEdit TextEdit"
+run = "sh target/plasma/bench/memory.sh TextEdit TextEdit"
 
 [[benchmark.baseline]]
 name = "Calculator"
 before = "pkill -9 -x Calculator; sleep 0.5"
-run = "sh plasma/bench/memory.sh Calculator Calculator"
+run = "sh target/plasma/bench/memory.sh Calculator Calculator"
 
 [[benchmark.baseline]]
 name = "Activity Monitor"
 before = "pkill -9 -x 'Activity Monitor'; sleep 0.5"
-run = "sh plasma/bench/memory.sh 'Activity Monitor' 'Activity Monitor'"
+run = "sh target/plasma/bench/memory.sh 'Activity Monitor' 'Activity Monitor'"
 
 [[guardrail]]
 benchmark = "memory"
