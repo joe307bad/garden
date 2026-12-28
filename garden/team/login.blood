@@ -25,13 +25,13 @@ fn encoded(text: str) -> str {
 }
 
 /// Fetches a page, or posts a form to it. Answers the status and the text.
-fn fetch(url: str, form: Vec<(str, str)>, patience: u64) -> (u64, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+fn fetch(url: str, form: Vec<(str, str)>, patience: u64, answer: u64) -> (u64, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
     let parts: Vec<str> = []
     for (k, v) in form { parts.push("$k=${encoded(v)}") }
     let req = if form.is_empty() { http.ClientRequest.get(url) } else {
         http.ClientRequest.post(url).with_text_body(std.text.join(parts, "&")).with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail garden.records.Error { why: "the form can't be sent" } }
     }
-    req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: patience, idle_ms: patience })
+    req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: answer, total_ms: patience + answer, idle_ms: answer })
     provide { http.DnsLookup, http.tls.Live } {
         let r = http.HttpStream.open(req, http.StreamConfig { allow_http: url.starts_with("http://"), allow_private_ips: true, read_chunk_bytes: 65536 }) catch { e => fail garden.records.Error { why: "$url: $e" } }
         let status = r.status().to_u64()
@@ -44,24 +44,28 @@ fn fetch(url: str, form: Vec<(str, str)>, patience: u64) -> (u64, str) needs { s
 /// Begins to sign in at the hub with this address. Answers the page to open.
 pub fn sign_in(mut b: garden.records.Book, typed: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
     let url = garden.core.hub_url(typed)?
-    let (status, text) = fetch("$url/login", [], 8000)?
+    let (status, text) = fetch("$url/login", [], 8000, 8000)?
     if status == 404 { fail garden.records.Error { why: "nobody signs in at this hub; it takes links only" } }
     let place = std.json.decode<Where>(text) catch { _ => fail garden.records.Error { why: "$url isn't a hub of Garden's" } }
     // The hub names where to sign in, and that has to be as private as the hub itself.
     let at = place.issuer.find("/realms/") ?? place.issuer.len()
     if garden.core.hub_url(place.issuer[..at])? != place.issuer[..at] { fail garden.records.Error { why: "the hub's address for signing in is odd" } }
-    let (code, answer) = fetch("${place.issuer}/protocol/openid-connect/auth/device", [("client_id", place.client.clone()), ("scope", "openid offline_access")], 8000)?
+    let (code, answer) = fetch("${place.issuer}/protocol/openid-connect/auth/device", [("client_id", place.client.clone()), ("scope", "openid offline_access")], 8000, 8000)?
     let started = std.json.decode<Started>(answer) catch { _ => fail garden.records.Error { why: "signing in isn't possible now (status $code)" } }
     if !started.verification_uri_complete.starts_with("${place.issuer}/") { fail garden.records.Error { why: "the page for signing in isn't the hub's" } }
     b.begin_login(.Some(garden.records.Login { url, issuer: place.issuer, client: place.client, secret: started.device_code, page: started.verification_uri_complete.clone(), until: wall() + started.expires_in }))?
     started.verification_uri_complete
 }
 
+/// How long, in milliseconds, a hub that was reached may take to hand over a login. It hands it over
+/// once: an answer that is given up on is lost, and the person has to start again.
+const ANSWER: u64 = 20000
+
 /// Whether somebody has signed in on the page by now. If so, this device is in their team.
 pub fn finish(mut b: garden.records.Book, patience: u64) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
     let l = b.signing_in()? ?? return false
     if wall() > l.until { b.begin_login(.None)?; fail garden.records.Error { why: "nobody signed in for ten minutes; start again" } }
-    let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("device_code", l.secret.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")], patience)?
+    let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("device_code", l.secret.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")], patience, ANSWER)?
     if status != 200 {
         let r = std.json.decode<Refused>(text) catch { _ => Refused {} }
         if r.error == "authorization_pending" || r.error == "slow_down" { return false }
@@ -79,7 +83,7 @@ pub fn finish(mut b: garden.records.Book, patience: u64) -> bool needs { std.sys
 fn renew(mut b: garden.records.Book, patience: u64) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
     let l = b.login()? ?? return
     if wall() < l.until - 30 { return }
-    let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("refresh_token", l.secret.clone()), ("grant_type", "refresh_token")], patience)?
+    let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("refresh_token", l.secret.clone()), ("grant_type", "refresh_token")], patience, patience)?
     if status == 400 || status == 401 { fail garden.records.Error { why: "this login has ended; sign in again" } }
     let t = std.json.decode<Tokens>(text) catch { _ => fail garden.records.Error { why: "the login can't be renewed now (status $status)" } }
     // Moved to another team meanwhile: its rows may not mix with the old one's.
