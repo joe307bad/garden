@@ -15,7 +15,13 @@ pub struct Turn {
 /// One test of a run: its steps as its file has them, and which one it is at, or stopped at.
 /// `state` is empty until it starts, then "running", "passed", "failed" or "skipped".
 @derive(Eq, Show, std.Json)
-pub struct LiveTest { pub name: str, pub steps: Vec<str> = [], pub step: u64 = 0, pub state: str = "" }
+pub struct LiveTest { pub name: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub step: u64 = 0, pub state: str = "", pub why: str = ""
+    /// What was recorded of it so far. A file's `about` is its path in Robot's output, so it is
+    /// kept and sent once.
+    pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+}
+/// Every file of a run.
+pub fn Live.files(l: Live) -> Vec<File> { let out: Vec<File> = []; for t in l.tests { for s in t.shots { out.push(s.file.clone()) }; if t.video is .Some(v) { out.push(v.clone()) } }; out }
 
 /// A Robot run as it goes on, told by Garden's listener with every step, and every quarter of a
 /// minute in between. `at` is when it was last heard from.

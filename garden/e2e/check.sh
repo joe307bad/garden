@@ -77,6 +77,13 @@ case $1 in
     run=$(grep -o "cd '[^\\]*robot --listener [^\\]*" said | head -1); sh -c "$run" > robot.log 2>&1 & r=$!
     n=0; until garden status | grep -q 'at test 1 of 2, It pays, step 2 of 3: FOR'; do n=$((n+1)); [ $n -lt 60 ] || fail "it doesn't say where it is: $(garden status; tail -3 robot.log)"; sleep 0.1; done
     wait $r || true; hasnt "$(garden status)" "at test"; has "$(garden status)" "running: shop"
+    # What the run has recorded so far is kept once, and goes with a turn that hands nothing in.
+    turn=$(grep -o 'GARDEN_TURN=[^ ]*' said | head -1 | cut -d= -f2); printf 'a picture' > now.png; kept=$(shasum -a 256 now.png | cut -d' ' -f1).png
+    echo "{\"running\":true,\"tests\":[{\"name\":\"It pays\",\"state\":\"running\",\"shots\":[{\"file\":{\"about\":\"$PWD/now.png\"},\"step\":\"Log\"}]}]}" > live.json
+    garden progress "$turn" live.json; [ -n "$(find "$HOME" . -name "$kept")" ] || fail "the picture isn't kept"
+    rm now.png; garden progress "$turn" live.json
+    call 2 'end_run {"app":"shop"}' >&3; n=0; until ! garden status | grep -q 'running: shop'; do n=$((n+1)); [ $n -lt 50 ] || fail "the turn doesn't end"; sleep 0.1; done
+    n=0; while [ -n "$(find "$HOME" . -name "$kept")" ]; do n=$((n+1)); [ $n -lt 50 ] || fail "the picture stays"; sleep 0.1; done
     exec 3>&-; wait; hasnt "$(garden status)" "running: shop" ;;
   locked) # With the screen locked, as when the lid is closed, a Mac application's window is still recorded.
     [ "$(uname)" = Darwin ] && command -v robot >/dev/null && command -v ffmpeg >/dev/null || { echo "locked: skipped, it needs a Mac with Robot Framework and ffmpeg"; exit 0; }

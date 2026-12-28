@@ -376,6 +376,9 @@ class garden_listener:
             self.now['_last'] = same
             self.now['shots'].append({'file': os.path.relpath(path, self.folder()), 'step': step,
                                       'at_ms': int((time.time() - self.started) * 1000)})
+            if self.at is not None:
+                self.at['shots'].append({'file': {'about': path}, 'step': step, 'at_ms': self.now['shots'][-1]['at_ms']})
+                self.news.set()
 
     def tick(self, step):
         self.shot(step, any_thread=True)
@@ -497,7 +500,7 @@ class garden_listener:
         self.turn = os.environ.get('GARDEN_TURN', '')
         if not self.turn or self.live is not None:
             return
-        self.live = {'running': True, 'tests': [{'name': t.name, 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': ''} for t in suite.all_tests]}
+        self.live = {'running': True, 'tests': [{'name': t.name, 'tags': [str(x) for x in t.tags], 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': '', 'why': '', 'shots': [], 'no_video': ''} for t in suite.all_tests]}
         self.places = {t.id: i for i, t in enumerate(suite.all_tests)}
         self.news, self.done = threading.Event(), False
         self.teller = threading.Thread(target=self.telling, daemon=True)
@@ -518,7 +521,7 @@ class garden_listener:
         try:
             with open(path, 'w') as f:
                 json.dump(self.live, f)
-            subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
         except Exception:
             pass  # Nobody is watching, then; the test goes on.
 
@@ -589,10 +592,16 @@ class garden_listener:
     def end_test(self, data, result):
         if self.live is not None and self.at is not None:
             self.at['state'] = {'PASS': 'passed', 'SKIP': 'skipped'}.get(result.status, 'failed')
-            self.at = None
+            self.at['why'] = '' if result.status == 'PASS' else result.message
             self.news.set()
         self.shot('the end')
         self.now['video'], self.now['no_video'] = self.stop()
+        if self.at is not None:
+            if self.now['video']:
+                self.at['video'] = {'about': os.path.join(self.folder(), self.now['video'])}
+            self.at['no_video'] = self.now['no_video']
+            self.at = None
+            self.news.set()
         self.now.pop('_last', None)
         self.tests.append(self.now)
         self.now = None
@@ -606,7 +615,7 @@ class garden_listener:
         if self.live is not None:
             self.done = True
             self.news.set()
-            self.teller.join(20)
+            self.teller.join(60)
             self.live['running'] = False
             self.tell()
         if self.own:

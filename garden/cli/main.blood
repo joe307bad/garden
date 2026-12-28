@@ -141,19 +141,48 @@ pub fn main() -> u8 {
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if argv.len() < 3 { return complain("usage: garden progress TURN FILE") }
     let live = try { std.json.decode<garden.core.Live>(std.sys.Fs.read_text(argv[2])?)? } catch { _ => return complain("${argv[2]} can't be read") }
-    live.at = now()
     try {
         let book = open(argv)?
         defer book.close()
-        if !keep_progress(argv, mut book, argv[1], live)? { return complain("there is no turn ${argv[1]}") }
+        // What is already here goes first: the step matters now, and new pictures take a moment.
+        let had: Vec<garden.core.File> = []
+        for t in book.turns()? { if t.id == argv[1] { had = t.live.files() } }
+        let (known, all) = with_files(argv, mut book, live, had, false)
+        if !keep_progress(argv, mut book, argv[1], known)? { return complain("there is no turn ${argv[1]}") }
+        if !all { let (whole, _) = with_files(argv, mut book, live, had, true); let _ = keep_progress(argv, mut book, argv[1], whole)? }
         // The next step says it again, so a hub that is away costs nothing but this moment.
         let _ = garden.team.meet(mut book, 3000, 0)?
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
 
+/// The run with the files that `had` has, and with `fetch` also the new ones, which are kept here
+/// and sent to the hub. Answers whether none is left out.
+fn with_files(argv: Vec<str>, mut book: garden.records.Book, live: garden.core.Live, had: Vec<garden.core.File>, fetch: bool) -> (garden.core.Live, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let tests: Vec<garden.core.LiveTest> = []
+    let all = true
+    for t in live.tests {
+        let x = t.clone()
+        x.shots = []
+        for s in t.shots { if kept_file(argv, mut book, s.file, had, fetch) is .Some(f) { x.shots.push(garden.core.Shot { file: f, step: s.step.clone(), at_ms: s.at_ms }) } else { all = false } }
+        if t.video is .Some(v) { x.video = kept_file(argv, mut book, v, had, fetch); if x.video is .None { all = false } }
+        tests.push(x)
+    }
+    let out = live.clone()
+    out.tests = tests
+    (out, all)
+}
+fn kept_file(argv: Vec<str>, mut book: garden.records.Book, f: garden.core.File, had: Vec<garden.core.File>, fetch: bool) -> Option<garden.core.File> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    for h in had { if h.about == f.about { return .Some(h.clone()) } }
+    if !fetch { return .None }
+    let (k, _) = garden.team.keep_file(mut book, book_path(argv), f.about, f.about) catch { _ => return .None }
+    .Some(k)
+}
+
 /// Under the lock, so a turn that is just ending doesn't come back.
 fn keep_progress(argv: Vec<str>, mut book: garden.records.Book, turn: str, live: garden.core.Live) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let live = live.clone()
+    live.at = now()
     let held = lock(argv)?
     defer held.release()
     for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = live.clone(); book.put_turn(u)?; return true } }

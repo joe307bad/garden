@@ -437,20 +437,43 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     lines
 }
 
-fn end_run(argv: Vec<str>, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn end_run(argv: Vec<str>, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let machine = machine_name()
-    let held = lock(argv)?
-    defer held.release()
     let book = open(argv)?
     defer book.close()
+    let left: Vec<garden.core.File> = []
+    let n = end_mine(argv, mut book, machine, app, mut left)?
+    // Pictures of a run that was never handed in go with its turn.
+    if left.len() > 0 {
+        let needed = files_needed(mut book) catch { e => fail sorry(e) }
+        let gone: Vec<str> = []
+        for f in left { if !garden.core.among(needed, f.name) && !garden.core.among(gone, f.name) { gone.push(f.name.clone()) } }
+        garden.team.drop_files(mut book, book_path(argv), gone)
+    }
+    if n == 0 { "You had no turn on $machine${if app == "" { "" } else { " for $app" }}." } else { "Your turn on $machine has ended; the next may start." }
+}
+
+/// Every file that a recording, a ticket or a run that goes on has.
+fn files_needed(mut book: garden.records.Book) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let out: Vec<str> = []
+    for t in book.board()?.tickets { for m in t.plan.mockups { out.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { out.push(f.name.clone()) } } }
+    for r in book.recordings()? { for x in r.tests { for s in x.shots { out.push(s.file.name.clone()) }; if x.video is .Some(v) { out.push(v.name.clone()) } } }
+    for t in book.turns()? { for f in t.live.files() { out.push(f.name.clone()) } }
+    out
+}
+
+fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: str, mut left: Vec<garden.core.File>) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
     let n: u64 = 0
     loop {
         let t = mine(mut book, machine, app) catch { e => fail sorry(e) } ?? break
+        for f in t.live.files() { left.push(f.clone()) }
         book.end_turn(t.id) catch { e => fail sorry(e) }
         n += 1
     }
     book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
-    if n == 0 { "You had no turn on $machine${if app == "" { "" } else { " for $app" }}." } else { "Your turn on $machine has ended; the next may start." }
+    n
 }
 
 /// Every turn this process holds ends with it.

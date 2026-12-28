@@ -52,6 +52,14 @@ fn renew(this: plasma.phone.Obj, m: garden.app.Model, at: str) needs { plasma.ph
     }
 }
 
+/// Whether `m` leads to a part of the use case at `at`.
+fn same_case(at: str, m: plasma.Msg) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let model = load()
+    garden.app.on(mut model, m)
+    let to = model.path()
+    at[..at.find("#") ?? at.len()] == to[..to.find("#") ?? to.len()]
+}
+
 /// Whether the place at `at` shows the same in both. Drawing it again goes back to its top, so a
 /// change elsewhere waits until there is one here.
 fn same(before: garden.app.Model, after: garden.app.Model, at: str) -> bool {
@@ -219,6 +227,8 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                     return
                 }
                 shown(m)
+                // Another part of the use case that is showing takes its place; anything else opens over it.
+                if m.kind == garden.app.PART && same_case(place(this), m) { plasma.phone.update(this, m, screen(this, .Some(m))); return }
                 go(this, m, true)
             }
         }
