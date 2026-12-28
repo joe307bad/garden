@@ -6,15 +6,16 @@ namespace garden.records
 pub struct Joined { pub team: garden.core.Team, pub synced: str, pub trouble: str }
 
 /// Row 1 is the team; row 2 is one that a link offered and nobody has agreed to yet.
-fn Book.team_row(mut b: Book, id: i64) -> Option<Joined> needs { std.sys.Fs } fails { Error } {
-    let r = b.db.query_params("SELECT url, token, synced, trouble FROM team WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => fail from_db(e) }
+fn Book.team_row(mut b: Book, id: i64) -> Option<Joined> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let r = loop { break b.db.query_params("SELECT url, token, synced, trouble FROM team WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => { wait(from, from_db(e))?; continue } } }
     if r.len() == 0 { return .None }
     let all: Vec<str> = []
     for i in 0..4u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
     .Some(Joined { team: garden.core.Team { url: all[0].clone(), token: all[1].clone() }, synced: all[2].clone(), trouble: all[3].clone() })
 }
-pub fn Book.team(mut b: Book) -> Option<Joined> needs { std.sys.Fs } fails { Error } { b.team_row(1)? }
-pub fn Book.offer(mut b: Book) -> Option<garden.core.Team> needs { std.sys.Fs } fails { Error } { if b.team_row(2)? is .Some(j) { .Some(j.team.clone()) } else { .None } }
+pub fn Book.team(mut b: Book) -> Option<Joined> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.team_row(1)? }
+pub fn Book.offer(mut b: Book) -> Option<garden.core.Team> needs { std.sys.Fs, std.sys.Clock } fails { Error } { if b.team_row(2)? is .Some(j) { .Some(j.team.clone()) } else { .None } }
 
 pub fn Book.offered(mut b: Book, t: garden.core.Team) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let _ = b.change("INSERT OR REPLACE INTO team VALUES (2, ?, ?, '', '')", [bsqlite.OwnedVal.text(t.url), bsqlite.OwnedVal.text(t.token)], "", "", false)?
@@ -26,15 +27,16 @@ pub fn Book.decline(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Err
 @derive(Eq, Show)
 pub struct Login { pub url: str, pub issuer: str, pub client: str, pub secret: str, pub page: str = "", pub until: i64 }
 
-fn Book.login_row(mut b: Book, id: i64) -> Option<Login> needs { std.sys.Fs } fails { Error } {
-    let r = b.db.query_params("SELECT url, issuer, client, secret, page, until FROM login WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => fail from_db(e) }
+fn Book.login_row(mut b: Book, id: i64) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let r = loop { break b.db.query_params("SELECT url, issuer, client, secret, page, until FROM login WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => { wait(from, from_db(e))?; continue } } }
     if r.len() == 0 { return .None }
     let all: Vec<str> = []
     for i in 0..5u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
     .Some(Login { url: all[0].clone(), issuer: all[1].clone(), client: all[2].clone(), secret: all[3].clone(), page: all[4].clone(), until: if r.cell(0, 5) is .Some(.Int(n)) { n } else { 0 } })
 }
-pub fn Book.login(mut b: Book) -> Option<Login> needs { std.sys.Fs } fails { Error } { b.login_row(1)? }
-pub fn Book.signing_in(mut b: Book) -> Option<Login> needs { std.sys.Fs } fails { Error } { b.login_row(2)? }
+pub fn Book.login(mut b: Book) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.login_row(1)? }
+pub fn Book.signing_in(mut b: Book) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.login_row(2)? }
 fn login_values(id: i64, l: Login) -> Vec<bsqlite.OwnedVal> {
     [bsqlite.OwnedVal.Int(id), bsqlite.OwnedVal.text(l.url), bsqlite.OwnedVal.text(l.issuer), bsqlite.OwnedVal.text(l.client), bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.text(l.page), bsqlite.OwnedVal.Int(l.until)]
 }
@@ -65,7 +67,7 @@ pub fn Book.leave(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error
     b.all_sent()?
     b.replace_team(.None, .None, true, true)?
 }
-fn Book.all_sent(mut b: Book) needs { std.sys.Fs } fails { Error } {
+fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let n = b.waiting()?
     if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
 }
@@ -86,7 +88,10 @@ pub fn Book.heard(mut b: Book, trouble: str) needs { std.sys.Fs, std.sys.Clock }
     if trouble != "" { let _ = b.change("UPDATE team SET trouble = ? WHERE id = 1", [bsqlite.OwnedVal.text(trouble)], "", "", false)?; return }
     let _ = b.change("UPDATE team SET trouble = '', synced = ? WHERE id = 1", [bsqlite.OwnedVal.text(std.time.format_rfc3339(std.sys.Clock.wall()))], "", "", false)?
 }
-pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs } fails { Error } { sync.local.waiting(mut b.db) catch { e => fail from_sync(e) } }
+pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    loop { break sync.local.waiting(mut b.db) catch { e => { wait(from, from_sync(e))?; continue } } }
+}
 
 /// One change in a transaction. With a `table`, the row is queued for the team too.
 fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id: str, gone: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -97,7 +102,9 @@ fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id
     if n > 0 && table != "" {
         try { if gone { sync.local.removed(mut b.db, table, id)? } else { sync.local.changed(mut b.db, table, id)? } } catch { sync.local.Error { why } => fail Error { why } }
     }
-    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
+    // Somebody reading holds this up; what was changed is still there to commit.
+    let from = std.sys.Clock.now()
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e))?; continue } }; break }
     done = true
     n.to_u64()
 }

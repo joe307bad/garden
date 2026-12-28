@@ -40,6 +40,8 @@ pub struct App {
     pub gates: Vec<Gate> = [], pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
     /// Where its scenarios come from, if they are kept in its repository's `garden.toml`.
     pub source: Option<Source> = .None
+    /// What a machine needs before it can be built and tested there. To be read, never run.
+    pub needs: Vec<Need> = []
 }
 
 /// What every application asks for unless it has gates of its own.

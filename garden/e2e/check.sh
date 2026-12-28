@@ -61,6 +61,14 @@ case $1 in
   together) # Several agents at once lose nothing.
     shop; for i in 1 2 3 4 5; do agent "save_scenario {\"app\":\"shop\",\"id\":\"s$i\",\"name\":\"S$i\"}" >/dev/null & done; wait
     out=$(agent 'show {"path":"shop"}'); for i in 1 2 3 4 5; do has "$out" "(shop/s$i)"; done ;;
+  busy) # Agents that hand in results while others, and the app, keep reading are never turned away.
+    shop; ran PASS ""; for i in 1 2 3 4 5 6; do (n=0; while [ ! -e over ]; do garden status; done) > "read$i" 2>&1 & done
+    hand='add_evidence {"app":"shop","output":"output.xml"}'
+    for i in 1 2 3; do agent "$hand" "$hand" "$hand" "$hand" "$hand" "$hand" "$hand" "$hand" "save_ticket {\"id\":\"t$i\",\"name\":\"T$i\",\"app\":\"shop\"}" > "wrote$i" 2>&1 & w="${w:-} $!"; done
+    wait $w; touch over; wait
+    ! grep -i "busy\|isError" read? wrote? > turned || fail "somebody was turned away $(wc -l < turned) times: $(head -2 turned)"
+    [ "$(cat wrote? | grep -c "1 passed, 0 failed")" = 24 ] || fail "not every run was recorded"
+    out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i (t$i)"; done ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
     ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
@@ -95,6 +103,33 @@ case $1 in
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
     garden show shop/buy/pay | grep -q . && has "$(agent 'show {"path":"shop/buy/pay"}')" "1 screenshots" ;;
+  needs) # What a garden.toml says is needed is installed, and what can't be stops a run and says why.
+    export HOME="$work/home"; mkdir -p "$HOME" .garden; shop
+    cat > .garden/garden.toml <<'T'
+[app]
+id = "shop"
+name = "Shop"
+[[need]]
+id = "till"
+name = "Till 1.2"
+check = "till --version"
+expect = "1.2"
+install = "echo x >> installs; mkdir -p ~/tools && printf '#!/bin/sh\necho till 1.2\n' > ~/tools/till && chmod +x ~/tools/till"
+path = ["~/tools"]
+[[need]]
+id = "licence"
+name = "A licence"
+check = "test -f ~/licence"
+help = "Ask the shopkeeper for one."
+T
+    out=$(agent 'diagnose {"app":"shop","fix":false}'); has "$out" "2 of 2 things"; [ ! -e installs ] || fail "only looking installed something"
+    out=$(agent 'start_run {"app":"shop"}'); has "$out" "installed: Till 1.2"; has "$out" "MISSING: A licence"; has "$out" "Ask the shopkeeper"; hasnt "$out" "It is your turn"
+    hasnt "$(garden status)" "running:"; has "$(garden status)" "can't be built and tested on test yet"; has "$(agent 'show_ticket {"ticket":"go"}')" "Ask the shopkeeper"
+    touch "$HOME/licence"; out=$(agent 'start_run {"app":"shop"}'); has "$out" "It is your turn"; has "$out" "PATH='$HOME/tools'"
+    has "$(garden status)" "ready to build and test on test"; [ "$(wc -l < installs | tr -d ' ')" = 1 ] || fail "installed more than once"
+    # Another application's checkout runs none of it.
+    git init -q "$work/other"; cd "$work/other"; mkdir .garden; sed 's/"shop"/"blog"/; s/till --version/touch ran; false/' ../.garden/garden.toml > .garden/garden.toml
+    agent 'diagnose {"app":"shop"}' >/dev/null; [ ! -e ran ] || fail "ran another application's commands" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"

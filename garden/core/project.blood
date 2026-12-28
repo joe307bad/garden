@@ -20,6 +20,7 @@
 /// verify = ["The window has a toolbar"]  # checked after
 /// ```
 ///
+/// `[[need]]` is what a machine needs first: see `Need`.
 /// `[[benchmark]]` and `[[guardrail]]` belong to `checks`, which runs them; Garden leaves them be.
 namespace garden.core
 
@@ -30,7 +31,7 @@ pub struct Source { pub repo: str = "", pub file: str = ".garden/garden.toml", p
 
 /// What a `garden.toml` says.
 @derive(Eq, Show)
-pub struct Project { pub id: str, pub name: str, pub about: str = "", pub scenarios: Vec<Scenario> = [] }
+pub struct Project { pub id: str, pub name: str, pub about: str = "", pub scenarios: Vec<Scenario> = [], pub needs: Vec<Need> = [] }
 
 fn toml_need(v: toml.Value, key: str, at: str) -> str fails { Invalid } {
     match v.get_str(key) { .Some(s) => if s.trim() == "" { fail Invalid { at: at.clone(), why: "`$key` is empty" } } else { s }, .None => fail Invalid { at: at.clone(), why: "needs `$key`" } }
@@ -54,10 +55,10 @@ fn toml_words(v: toml.Value, key: str, at: str) -> Vec<str> fails { Invalid } {
 
 pub fn Project.parse(text: str) -> Project fails { Invalid } {
     let doc = toml.parse(text) catch { e => fail Invalid { at: "garden.toml line ${e.line}", why: e.msg.clone() } }
-    toml_keys(doc, ["app", "scenario", "benchmark", "guardrail"], "garden.toml")?
+    toml_keys(doc, ["app", "need", "scenario", "benchmark", "guardrail"], "garden.toml")?
     let app = doc.get("app") ?? fail Invalid { at: "garden.toml", why: "needs an [app] table" }
     toml_keys(app, ["id", "name", "about"], "[app]")?
-    let p = Project { id: toml_need(app, "id", "[app]")?, name: toml_need(app, "name", "[app]")?, about: app.get_str("about") ?? "" }
+    let p = Project { id: toml_need(app, "id", "[app]")?, name: toml_need(app, "name", "[app]")?, about: app.get_str("about") ?? "", needs: needs_of(doc)? }
     if !is_id(p.id) { fail Invalid { at: "[app]", why: "`id` is lower-case letters, digits and hyphens" } }
     for s in doc.get_array("scenario") ?? [] {
         let id = toml_need(s, "id", "[[scenario]]")?
@@ -92,6 +93,7 @@ pub fn Board.synced(g: Board, p: Project, from: Source, now: str) -> Board fails
     out.apps[i].name = p.name.clone()
     if p.about != "" { out.apps[i].about = p.about.clone() }
     out.apps[i].scenarios = next
+    out.apps[i].needs = p.needs.clone()
     out.apps[i].source = .Some(from.clone())
     out.check()?
     out

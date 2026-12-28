@@ -28,7 +28,14 @@ pub struct Model {
     pub editing: bool = false
     /// Which part of a use case is showing: one of `PARTS`, by number.
     pub part: u64 = 0
+    pub tracked: Tracked = Tracked {}
 }
+
+/// What Track shows on this device: every application but the `hidden` ones, so a new one shows,
+/// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. `sort` is
+/// one of `SORTS`, and `rising` is oldest, A or least done first.
+@derive(Eq, Show, std.Json)
+pub struct Tracked { pub hidden: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -58,6 +65,17 @@ pub const SIGNOUT: u32 = 15
 pub const SYNC: u32 = 25
 /// Takes the toast away.
 pub const HIDE: u32 = 26
+/// What Track shows, and how it is sorted. For `TRACK_APP` and `TRACK_FOLD`, `arg` is twice the
+/// application's place on Track, and one more to show or open it. `TRACK_SORT` with the sort in use
+/// turns it round. All are kept on this device: see `Tracked`.
+pub const UNFINISHED: u32 = 27
+pub const TRACK_SORT: u32 = 28
+pub const TRACK_APP: u32 = 29
+pub const TRACK_FOLD: u32 = 30
+pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD }
+const SORTS: [str; 3] = ["Added", "Name", "Progress"]
+const BY_NAME: u64 = 1
+const BY_PROGRESS: u64 = 2
 
 const APPS: u64 = 0
 const TRACK: u64 = 1
@@ -331,6 +349,7 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.subtitle = if a.id == a.name { "" } else { a.id.clone() }
     s.body.push(verdict(t.total() > 0 && left == 0, if t.total() == 0 { "No use cases yet" } else if left == 0 { "Every use case passes" } else if t.failing > 0 { "Something fails" } else { "Not finished" }, "${t.passing} of ${count(t.total(), "use case", "use cases")} pass"))
     if a.about != "" { s.body.push(plasma.text(a.about, .Body)) }
+    diagnostics(m, a, mut s.body)
     if a.source is .Some(from) {
         // The scenarios are the repository's, as they were at one commit.
         s.body.push(.Group { title: "Source", items: [
@@ -363,6 +382,33 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
         .Row { space: .Snug, items: [plasma.text("Tests", .Body), plasma.note(where_text(a.tests, "In the project"))] }
         plasma.note("${count(found, "Robot test", "Robot tests")} found")
     ] })
+}
+
+/// What the application needs, and which of it each machine has, as its agents last found it.
+fn diagnostics(m: Model, a: garden.core.App, mut body: Vec<plasma.View>) {
+    let any = false
+    for x in m.machines {
+        if !x.checked(a.id) { continue }
+        any = true
+        let left = x.lacking(a.id).len()
+        let at: str = ""
+        let items: Vec<plasma.View> = []
+        for r in x.ready {
+            if r.app != a.id { continue }
+            at = r.at.clone()
+            let (symbol, color) = mark(if r.ok { State.Passing } else { State.Failing })
+            let words: Vec<plasma.View> = [plasma.text(r.name, .Body)]
+            if !r.ok { words.push(plasma.note(r.why)); if r.help != "" { words.push(plasma.text(r.help, .Body)) } } else if r.installed { words.push(plasma.note("Garden installed it")) }
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if r.ok { "ready" } else { "missing" } } }, .Column { space: .Tight, items: words }] })
+        }
+        items.push(plasma.note("${if left == 0 { "Ready to build and test" } else { "Can't be built and tested here until ${if left == 1 { "this is" } else { "these are" }} fixed" }}. Checked ${moment(at)}"))
+        body.push(.Group { title: "Diagnostics: ${x.name}", items })
+    }
+    if any { return }
+    let items: Vec<plasma.View> = []
+    for n in a.needs { items.push(.Row { space: .Snug, items: [.Image { symbol: .Circle, color: .Secondary, spoken: .Says { text: "not checked yet" } }, plasma.text(n.name, .Body)] }) }
+    items.push(plasma.note(if a.needs.is_empty() { "Nothing is named yet. What it needs goes in its garden.toml, as [[need]]." } else { "No machine has been checked yet. An agent does it with `diagnose`, or when it starts a run." }))
+    body.push(.Group { title: "Diagnostics", items })
 }
 
 fn gate_rule(g: garden.core.Gate) -> str {
@@ -574,15 +620,87 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         s.body.push(plasma.note("A ticket is a plan with acceptance criteria, its use cases, and the gates it must pass. An agent adds one with `save_ticket`."))
         return
     }
+    let apps = track_apps(m)
+    let through: u64 = 0
+    for t in m.board.tickets { if t.green != "" { through += 1 } }
+    s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
+    // One line: which applications, whether only unfinished tickets, and the sort.
+    let line: Vec<plasma.Toggle> = []
+    if apps.len() > 1 { for i in 0..apps.len() {
+        let on = !garden.core.among(m.tracked.hidden, apps[i])
+        line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 0 } else { 1 }) } })
+    } }
+    line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
+    for n in 0..SORTS.len() {
+        let on = m.tracked.sort == n
+        line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
+    }
+    s.body.push(.Links { label: "Tickets", items: line })
+    let shown: u64 = 0
+    for x in 0..apps.len() {
+        let app = apps[x]
+        let mine = tracked_tickets(m, app)
+        if mine.is_empty() { continue }
+        shown += mine.len()
+        let (all, green): (u64, u64) = (0, 0)
+        for t in m.board.tickets { if t.app == app { all += 1; if t.green != "" { green += 1 } } }
+        let open = !garden.core.among(m.tracked.folded, app)
+        s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine)] })
+    }
+    if shown == 0 { s.body.push(plasma.note("No ticket fits what is chosen above.")) }
+}
+
+fn app_name(m: Model, id: str) -> str { match m.board.app(id) { .Some(a) => titled(if m.board.apps[a].name == "" { id } else { m.board.apps[a].name }), .None => id.clone() } }
+
+/// The applications that have tickets, in the order Garden lists applications.
+fn track_apps(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in m.board.apps { for t in m.board.tickets { if t.app == a.id && !garden.core.among(out, a.id) { out.push(a.id.clone()) } } }
+    for t in m.board.tickets { if !garden.core.among(out, t.app) { out.push(t.app.clone()) } }
+    out
+}
+
+/// How many of a ticket's gates are green, and how many it has.
+fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
+    let mine = gates_of(m, t)
+    let n: u64 = 0
+    for g in mine { for x in t.standings { if x.gate == g.id && x.passed { n += 1; break } } }
+    (n, mine.len())
+}
+
+/// One application's tickets that the filters let through, by number, in the order chosen.
+fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
+    if garden.core.among(m.tracked.hidden, app) { return [] }
+    // Each with what it is sorted by: a time or a share done, or a name.
+    let rows: Vec<(u64, u64, str)> = []
+    for i in 0..m.board.tickets.len() {
+        let t = m.board.tickets[i]
+        if t.app != app { continue }
+        let (n, of) = greens(m, t)
+        if m.tracked.unfinished && n == of { continue }
+        rows.push((i, match m.tracked.sort { BY_NAME => 0, BY_PROGRESS => if of == 0 { 1000 } else { n * 1000 / of }, _ => unix(t.created) }, if m.tracked.sort == BY_NAME { t.name.lower() } else { "" }))
+    }
+    let (rising, timed) = (m.tracked.rising, m.tracked.sort == 0)
+    rows.sort_by(|x: (u64, u64, str), y: (u64, u64, str)| -> Ordering {
+        // One that says no time goes last either way.
+        if timed && x.1 != y.1 && (x.1 == 0 || y.1 == 0) { return if x.1 == 0 { .Greater } else { .Less } }
+        if x.1 != y.1 { return if (x.1 < y.1) == rising { .Less } else { .Greater } }
+        if x.2 != y.2 { return if (x.2 < y.2) == rising { .Less } else { .Greater } }
+        if x.0 < y.0 { .Less } else if x.0 > y.0 { .Greater } else { .Equal }
+    })
+    let out: Vec<u64> = []
+    for r in rows { out.push(r.0) }
+    out
+}
+
+fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
     let ids: Vec<str> = []
     let columns: Vec<plasma.Column> = []
     let needs: Vec<str> = []
-    for t in m.board.tickets { for g in gates_of(m, t) { if !garden.core.among(ids, g.id) { ids.push(g.id.clone()); needs.push(g.needs.clone()); columns.push(plasma.Column { title: code(g), about: "${g.name}: ${gate_rule(g)}" }) } } }
+    for i in which { for g in gates_of(m, m.board.tickets[i]) { if !garden.core.among(ids, g.id) { ids.push(g.id.clone()); needs.push(g.needs.clone()); columns.push(plasma.Column { title: code(g), about: "${g.name}: ${gate_rule(g)}" }) } } }
     let lines: Vec<plasma.Line> = []
-    let through: u64 = 0
-    for i in 0..m.board.tickets.len() {
+    for i in which {
         let t = m.board.tickets[i]
-        if t.green != "" { through += 1 }
         let mine = gates_of(m, t)
         let cells: Vec<plasma.Cell> = []
         // The acceptance criteria's dot opens the ticket; the others its first use case that isn't passing.
@@ -601,13 +719,11 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         }
         cells.push(.Words { text: ago(m.now, t.created) })
         cells.push(.Words { text: ago(m.now, t.green) })
-        let app = match m.board.app(t.app) { .Some(a) => titled(m.board.apps[a].name), .None => t.app.clone() }
-        lines.push(plasma.Line { title: titled(t.name), note: "${t.id} · $app${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i } })
+        lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i } })
     }
     columns.push(plasma.Column { title: "Added", about: "When the ticket was added" })
     columns.push(plasma.Column { title: "Green", about: "When every step last passed" })
-    s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
-    s.body.push(.Table { first: "Ticket", columns, lines })
+    .Table { first: "Ticket", columns, lines }
 }
 
 /// A step's short name, for a column: the usual four have their own, others their initials.
@@ -816,6 +932,20 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         HIDE => m.toast = .None
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
+        UNFINISHED => m.tracked.unfinished = msg.arg == 1
+        // A new sort starts the way it is most use: newest first, but A to Z and least done first.
+        TRACK_SORT => if msg.arg < SORTS.len() { m.tracked.rising = if msg.arg == m.tracked.sort { !m.tracked.rising } else { msg.arg != 0 }; m.tracked.sort = msg.arg }
+        TRACK_APP | TRACK_FOLD => {
+            let apps = track_apps(m)
+            let i = msg.arg / 2
+            if i < apps.len() {
+                let was = if msg.kind == TRACK_APP { m.tracked.hidden.clone() } else { m.tracked.folded.clone() }
+                let left: Vec<str> = []
+                for x in was { if x != apps[i] { left.push(x.clone()) } }
+                if msg.arg % 2 == 0 { left.push(apps[i].clone()) }
+                if msg.kind == TRACK_APP { m.tracked.hidden = left } else { m.tracked.folded = left }
+            }
+        }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
         EDIT => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true }
         PART => if msg.arg < PARTS.len() && m.view == APPS && !m.team_open() && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { m.part = msg.arg }
@@ -899,7 +1029,7 @@ test "every screen Garden can show passes Plasma's audit" {
             if here {
                 m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
-                m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux" }]
+                m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
@@ -1018,7 +1148,7 @@ test "Garden has nothing to press but Refresh, and keeps up while others work" {
 
 fn to(c: plasma.Cell) -> Option<plasma.Msg> { if c is .Dot { message, .. } { message } else { .None } }
 fn colour(c: plasma.Cell) -> str { match c { .Dot { color, .. } => match color { .Good => "Good", .Bad => "Bad", .Pending => "Pending", .Secondary => "Secondary", _ => "other" }, .Words { text } => text.clone() } }
-fn table(m: Model) -> (Vec<plasma.Column>, Vec<plasma.Line>) { for v in draw(m).body { if v is .Table { columns, lines, .. } { return (columns.clone(), lines.clone()) } }; ([], []) }
+fn table(m: Model) -> (Vec<plasma.Column>, Vec<plasma.Line>) { for v in draw(m).body { if v is .Fold { items, .. } { for x in items { if x is .Table { columns, lines, .. } { return (columns.clone(), lines.clone()) } } } }; ([], []) }
 
 test "Track lists every ticket with a dot for each gate, and when it was added and turned green" {
     let (g, tests) = sample()
@@ -1026,6 +1156,7 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     g.tickets[0].standings = [garden.core.Standing { gate: "criteria", name: "AC written", passed: true, why: "2 written" }, garden.core.Standing { gate: "scenario", name: "Scenario written", passed: false, why: "no use cases chosen" }]
     g.tickets[0].created = "2026-12-24T15:00:00Z"
     g.tickets[1].green = "2026-12-27T14:00:00Z"
+    g.tickets[1].app = "engine"
     let m = Model.new(g, tests)
     m.now = "2026-12-27T15:00:00Z"
     m.go("track")
@@ -1033,7 +1164,7 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     let titles: Vec<str> = []
     for c in columns { titles.push(c.title.clone()) }
     assert titles == ["AC", "Scen", "Pass", "PR", "F", "Added", "Green"] && columns[3].about.starts_with("Screenshots in the PR: ")
-    assert lines.len() == 2 && lines[0].title == "It goes" && lines[0].note == "go · Engine · 2 use cases"
+    assert lines.len() == 2 && lines[0].title == "It goes" && lines[0].note == "go · 2 use cases"
     let first: Vec<str> = []
     for c in lines[0].cells { first.push(colour(c)) }
     assert first == ["Good", "Bad", "Pending", "Pending", "Pending", "3d", ""]
@@ -1127,4 +1258,64 @@ test "the team is a main view of its own, after Apps, Track and Queues" {
     assert !m.team_open()
     m.go("team")
     assert m.team_open()
+}
+
+fn diagnosed(m: Model) -> Vec<str> { let out: Vec<str> = []; for v in draw(m).body { if v is .Group { title, .. } { if title.starts_with("Diagnostics") { out.push(title.clone()) } } }; out }
+test "an application's page says what each machine lacks before it can be tested there" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.go("engine")
+    assert diagnosed(m) == ["Diagnostics"]
+    m.machines = [garden.core.Machine { name: "mac", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", why: "`fuel` failed" }] }, garden.core.Machine { name: "box" }]
+    assert diagnosed(m) == ["Diagnostics: mac"]
+}
+
+/// Each application's group on Track, with its tickets in order.
+fn tracked(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in draw(m).body { if v is .Fold { title, note, open, items, .. } { for x in items { if x is .Table { lines, .. } { let ids: Vec<str> = []; for l in lines { ids.push(l.title.clone()) }; out.push("$title, $note: ${if open { garden.core.joined(ids, ", ") } else { "closed" }}") } } } }
+    out
+}
+
+test "Track groups tickets by application, and any of them can be hidden, folded, narrowed and sorted" {
+    let passed = garden.core.Standing { gate: "g", name: "G", passed: true, why: "" }
+    let gate = garden.core.Gate { id: "g", name: "G", needs: "criteria" }
+    let other = garden.core.Gate { id: "h", name: "H", needs: "cases" }
+    let g = garden.core.Board {
+        apps: [garden.core.App { id: "shop", name: "shop", gates: [gate.clone(), other.clone()] }, garden.core.App { id: "blog", name: "Blog", gates: [gate.clone()] }, garden.core.App { id: "bare", name: "Bare" }]
+        tickets: [
+            garden.core.Ticket { id: "a", name: "Pay", app: "shop", created: "2026-12-01T00:00:00Z", standings: [passed.clone()] }
+            garden.core.Ticket { id: "b", name: "Write", app: "blog", created: "2026-12-02T00:00:00Z", standings: [passed.clone()], green: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "c", name: "Browse", app: "shop", created: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "d", name: "cancel", app: "shop" }
+        ]
+    }
+    let m = Model.new(g, [])
+    m.go("track")
+    assert tracked(m) == ["Shop, 0 of 3 all green: Browse, Pay, Cancel", "Blog, 1 of 1 all green: Write"]
+    // The same link again turns the sort round, and one without a time stays last.
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: 0 })
+    assert tracked(m)[0].ends_with(": Pay, Browse, Cancel")
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: BY_NAME })
+    assert tracked(m)[0].ends_with(": Browse, Cancel, Pay") && m.tracked.rising
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: BY_NAME })
+    assert tracked(m)[0].ends_with(": Pay, Cancel, Browse")
+    on(mut m, plasma.Msg { kind: TRACK_SORT, arg: BY_PROGRESS })
+    assert tracked(m)[0].ends_with(": Browse, Cancel, Pay")
+    // Only what isn't all green.
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 1 })
+    assert tracked(m).len() == 1 && tracked(m)[0].starts_with("Shop")
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 0 })
+    // An application folds away, and opens again.
+    on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 0 })
+    assert tracked(m)[0] == "Shop, 0 of 3 all green: closed" && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 1 })
+    // Any number of applications can be turned off, and on again.
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 0 })
+    assert tracked(m) == ["Blog, 1 of 1 all green: Write"] && m.tracked.hidden == ["shop"]
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 2 })
+    assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket fits") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 1 })
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 18 })
+    assert tracked(m).len() == 1 && m.tracked.hidden == ["blog"] && m.path() == "track" && plasma.audit(draw(m)) == []
 }

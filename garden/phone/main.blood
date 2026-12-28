@@ -174,7 +174,17 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, typed, done.why) }
             }
             AUDIT => audit(this, m.arg)
-            _ => { shown(m); go(this, m, true) }
+            _ => {
+                if garden.app.filters(m.kind) {
+                    let model = load()
+                    garden.app.on(mut model, m)
+                    garden.team.keep_view(book_path(), model.tracked)
+                    redraw(this, place(this), plasma.phone.showing_toast(this))
+                    return
+                }
+                shown(m)
+                go(this, m, true)
+            }
         }
     }
 }

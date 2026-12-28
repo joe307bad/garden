@@ -33,7 +33,7 @@ pub fn main() {
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
             let ours = match msg.kind { garden.app.SAVE | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => true, _ => false }
             // The pictures and videos a page shows come from the hub the first time it opens.
-            if !ours { garden.app.on(mut m, msg); let _ = garden.team.fetch_shown(path, m.files_shown()); return }
+            if !ours { garden.app.on(mut m, msg); if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }; let _ = garden.team.fetch_shown(path, m.files_shown()); return }
             let now = std.sys.Clock.now()
             // While agents are testing, the queues are worth asking about often; otherwise news can
             // wait, and a hub that didn't answer gets a minute's peace.

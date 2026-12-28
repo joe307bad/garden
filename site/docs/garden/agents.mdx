@@ -1,7 +1,7 @@
 ---
 title: "Driving it with agents"
 order: 2
-description: "Connect an agent over MCP, and the thirteen tools it gets."
+description: "Connect an agent over MCP, and the tools it gets."
 ---
 
 Garden is made to be driven by agents. Describing an application, planning a ticket, taking a turn to test and handing in the results are all MCP tools. Garden runs nothing: the agent writes and runs the tests itself.
@@ -27,6 +27,23 @@ It speaks over standard input and output. It keeps everything in `$GARDEN_DB`, o
 - **The loop is short:** edit the file, run just that test, fix, run again. The agent keeps its turn for the whole loop.
 - **One call reports a run:** `add_evidence` takes `output.xml`. Rerunning one test changes only that test.
 - **For the gates,** only results from the pull request's newest commit count. So the agent finishes with one full run of the ticket's tests.
+
+## Getting a machine ready
+
+Call `diagnose` before working on an application. It checks every `[[need]]` in the checkout's `.garden/garden.toml`, installs what is missing and has an `install`, and says what only a person can do. `start_run` does the same first, and gives no turn while something is missing. People see it on the application's page, under Diagnostics.
+
+```toml
+[[need]]
+id = "blood"
+name = "Blood 0.0.23"
+check = "blood --version"
+expect = "blood 0.0.23"
+install = "sh .garden/blood.sh"
+path = ["~/.garden/tools/blood-0.0.23"]
+help = "Install it from https://github.com/anomalyco/blood/releases"
+```
+
+The commands run only from the checkout the agent works in, never from what a team shares.
 
 ## A queue on each machine
 

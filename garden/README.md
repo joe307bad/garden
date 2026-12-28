@@ -60,6 +60,23 @@ The MCP's `sync_app` reads `.garden/garden.toml`, or another `file`, through Git
 
 Every result records the commit it tested and that commit's message, from GitHub when the application is synced from there, and `check_gates` asks GitHub's API for a pull request's newest commit, so the answer doesn't depend on the machine.
 
+### What a machine needs
+
+`[[need]]` in `garden.toml` names what must be there before the application can be built and tested:
+
+```toml
+[[need]]
+id = "blood"
+name = "Blood 0.0.23"
+check = "blood --version"               # works when it is there
+expect = "blood 0.0.23"                 # and says this
+install = "sh .garden/blood.sh"         # what gets it ready, if anything can
+path = ["~/.garden/tools/blood-0.0.23"] # folders it adds to PATH
+help = "Install it from https://..."    # for a person, when nothing here can
+```
+
+`diagnose` checks each one and installs what is missing. `start_run` does the same first, and gives no turn while something is missing. The application's page shows every machine under Diagnostics. These commands run only from the checkout an agent works in; the copy a team shares is only shown.
+
 ### Tickets and gates
 
 A **ticket** holds one plan, for one application, and the use cases it adds or changes. Nobody ticks a gate: `check_gates` works each one out from the plan, the Robot results and what was handed in. An application that names no gates of its own gets these:
@@ -101,6 +118,7 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `save_app`, `save_scenario` | Adds or changes applications, with where their project and tests live and their gates; and scenarios with their use cases |
 | `rename`, `remove` | Gives anything another name or id, or takes it away |
 | `tickets`, `show_ticket`, `save_ticket` | Tickets with their plans, and how far each is through its gates |
+| `diagnose` | Checks what an application needs on this machine, and installs what is missing |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
 | `add_evidence` | Hands in `output.xml`, or a number, a picture or a link for one gate |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |
@@ -127,7 +145,7 @@ garden sync --watch                # sends and fetches until stopped
 The apps have two sections, the same on Mac and iPhone:
 
 - **Apps**: a sidebar of applications, their scenarios and use cases. A use case shows its newest result with its video and screenshots, its Robot test, and the tickets that touch it.
-- **Track**: every ticket and how many gates it has passed, with each machine's queue at the top. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot.
+- **Track**: every ticket and how many gates it has passed, grouped by application. One line of links chooses the applications, only tickets that aren't all green, and the sort. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot.
 
 There is nothing to press but Refresh and the team. Every change comes from an agent.
 

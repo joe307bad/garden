@@ -10,9 +10,9 @@ pub struct Turn {
     pub pid: u64 = 0, pub asked: str, pub started: str = ""
 }
 
-/// A machine as the team last heard of it.
+/// A machine as the team last heard of it, and how it stood with what applications need.
 @derive(Eq, Show, std.Json)
-pub struct Machine { pub name: str, pub system: str = "", pub at: str = "" }
+pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = [] }
 
 /// Two turns that can't run side by side: the same application's. Different ones never wait for each other.
 pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app }

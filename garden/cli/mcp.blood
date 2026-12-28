@@ -58,7 +58,9 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("show_ticket", "Look at one ticket", "A ticket's plan, each gate passed or not and why, and each acceptance criterion with its test and screenshot.", TICKET, "\"ticket\"")?
         tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, mockups (image files here, or https addresses), acceptance criteria (a list, or `ac` as markdown, whose list items are the criteria; people edit it in the app too), and its use cases, which tickets can share. Unless the application has gates of its own, every ticket goes through four steps: AC written, its scenario written (use cases chosen), the scenario passed (every Robot test tagged with one of its use cases passed at the PR's newest commit), and screenshots of those passes in the PR (hand in the link to them with add_evidence, gate `shots`). What you leave out stays; a list you give replaces the old one.",
             "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
-        tool("start_run", "Take a turn to test", "Asks for this machine's turn to test an application at a version. It answers at once: either it is your turn, with the `robot` options that record the run, or what you wait for; then ask again. Keep the turn while you edit and rerun, and call `end_run` when you are done. Two versions of one application never run at once on a machine.",
+        tool("diagnose", "Get this machine ready", "Call this before working on an application. Checks everything its checkout's `.garden/garden.toml` says it needs (`[[need]]`), installs what is missing and can be, and says what only a person can do. Give `fix` false to only look. People see the answer in the app, under Diagnostics.",
+            "\"app\":{\"type\":\"string\"},\"fix\":{\"type\":\"boolean\",\"description\":\"install what is missing; true if left out\"}", "\"app\"")?
+        tool("start_run", "Take a turn to test", "First gets this machine ready, as `diagnose` does, and says so if it can't. Then asks for this machine's turn to test an application at a version. It answers at once: either it is your turn, with the `robot` options that record the run, or what you wait for; then ask again. Keep the turn while you edit and rerun, and call `end_run` when you are done. Two versions of one application never run at once on a machine.",
             "\"app\":{\"type\":\"string\"},$TICKET,\"branch\":{\"type\":\"string\",\"description\":\"the version being tested; this checkout's branch if left out\"},\"commit\":{\"type\":\"string\",\"description\":\"this checkout's commit if left out\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"}", "\"app\"")?
         tool("end_run", "Give up a turn", "Ends this agent's turn on this machine, so the next may start.", "\"app\":{\"type\":\"string\",\"description\":\"which; all of yours if left out\"}", "")?
         tool("add_evidence", "Hand in evidence", "Hands Garden what proves something. `output` is the path of Robot's output.xml: every test in it is recorded, with its pictures and video, at the commit being tested; rerunning one test changes only that test. Or, for a ticket's `gate`: a `number` (a benchmark), a `picture` (an image file), or a `link`: for the gate `shots`, the address of the PR comment that shows the screenshots of the passing scenario; for the gate `pr`, the pull request itself.",
@@ -139,6 +141,7 @@ fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.
             if good { passing += 1 } else { failing += 1 }
         } }
         out.push("${a.name} (${a.id}): $cases use cases, $tested with tests, $passing passing${if failing > 0 { ", $failing failing or not run" } else { "" }}\n")
+        for l in readiness(a, machines).lines() { if l != "" { out.push("  $l\n") } }
     }
     if !g.tickets.is_empty() { out.push("\nTickets:\n") }
     for t in g.tickets {
@@ -226,6 +229,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
     let said = match call.name {
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
         "sync_app" => sync_app(argv, call.decode<Sync>()?)?
+        "diagnose" => diagnose(argv, call.decode<Diagnose>()?)?
         "start_run" => start_run(argv, call.decode<Start>()?)?
         "end_run" => end_run(argv, call.decode<End>()?.app)?
         "add_evidence" => add_evidence(argv, call.decode<Hand>()?)?
@@ -243,7 +247,12 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
     let tests = book.tests() catch { e => fail sorry(e) }
     match call.name {
         "status" => return .Some(status(g, tests, book.turns() catch { e => fail sorry(e) }, book.machines() catch { e => fail sorry(e) }))
-        "show" => return .Some(show(g, tests, garden.core.Path.parse(call.decode<Where>()?.path)?)?)
+        "show" => {
+            let p = garden.core.Path.parse(call.decode<Where>()?.path)?
+            let said = show(g, tests, p)?
+            if g.app(p.app) is .Some(i) { if p.scenario == "" { said.push("\n${readiness(g.apps[i], book.machines() catch { e => fail sorry(e) })}") } }
+            return .Some(said)
+        }
         "tickets" => {
             if g.tickets.is_empty() { return .Some("No tickets yet: add one with save_ticket.") }
             let out: str = ""
@@ -256,7 +265,13 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
             }
             return .Some(out)
         }
-        "show_ticket" => { let id = call.decode<Which>()?.ticket; return .Some(describe_ticket(g, tests, g.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" })) }
+        "show_ticket" => {
+            let id = call.decode<Which>()?.ticket
+            let i = g.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }
+            let said = describe_ticket(g, tests, i)
+            if g.app(g.tickets[i].app) is .Some(k) { said.push(readiness(g.apps[k], book.machines() catch { e => fail sorry(e) })) }
+            return .Some(said)
+        }
         _ => {}
     }
     .None
@@ -321,7 +336,7 @@ fn sync_app(argv: Vec<str>, x: Sync) -> str needs { std.sys.Env, std.sys.Fs, std
     let cases: u64 = 0
     for s in p.scenarios { cases += s.cases.len() }
     let first = c.message.find("\n") ?? c.message.len()
-    "Synced ${p.name} from ${x.file} in ${x.repo} at ${short(c.sha)} (“${c.message[..first]}”, ${c.author}, ${c.date}): ${p.scenarios.len()} scenarios, $cases use cases."
+    "Synced ${p.name} from ${x.file} in ${x.repo} at ${short(c.sha)} (“${c.message[..first]}”, ${c.author}, ${c.date}): ${p.scenarios.len()} scenarios, $cases use cases, ${p.needs.len()} things it needs."
 }
 
 /// The message of the commit a run tested: from GitHub when the application is synced from there,
@@ -347,7 +362,7 @@ fn tidy(mut book: garden.records.Book, machine: str) needs { std.sys.Fs, std.sys
     for t in book.turns()? { if t.machine == machine && !alive(t.pid) { book.end_turn(t.id)? } }
 }
 
-fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.core.Turn> needs { std.sys.Fs, std.sys.Process } fails { garden.records.Error } {
+fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.core.Turn> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.records.Error } {
     let me = std.sys.Process.pid().to_u64()
     for t in book.turns()? { if t.machine == machine && t.pid == me && (app == "" || t.app == app) { return .Some(t.clone()) } }
     .None
@@ -362,6 +377,11 @@ fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { gar
 
 fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     let machine = machine_name()
+    // Installing can take minutes, so it is done before anything is held that others wait for.
+    let before = app_here(argv, x.app)?
+    let had = prepare(argv, before, places(before)?.project, true)?
+    if !had.ready.is_empty() { keep_ready(argv, before.id, had)? }
+    for r in had.ready { if !r.ok { return prepared_text(before, had, machine) } }
     let held = lock(argv)?
     defer held.release()
     let book = open(argv)?
@@ -396,7 +416,7 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let tests_dir = p.tests.clone()
     let lines = "It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    lines.push("  cd ${quote(p.project)} && robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
+    lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
     lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn while you fix and rerun; call end_run when you are done.")
     lines
 }

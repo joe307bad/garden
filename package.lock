@@ -102,16 +102,16 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "c29d68ba3eccbc6d2d84519299ac663a09c36461"
-      hash: "blake3:31e50ec98229a90a75f4125463b5a02dfeda086f04d54e1f4a32c83f9b657098"
+      commit: "61decc7ffa7b49ef0b086bd6309eb29cfeb40f30"
+      hash: "blake3:2e9a9d045ea100f64211cc6b457fc9f7d2e3a54866059de37c5e91852523b1b3"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "c29d68ba3eccbc6d2d84519299ac663a09c36461"
-      hash: "blake3:1242700958407b9e53cf7feca636f14f12964e0c04f7339096172c1c3c0dc6c4"
+      commit: "61decc7ffa7b49ef0b086bd6309eb29cfeb40f30"
+      hash: "blake3:3fc550eecdddbca12e6c7afe8916884bf44e09cc3c65d96d291e4c921e2fcb18"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
@@ -121,8 +121,8 @@ Lock {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "c29d68ba3eccbc6d2d84519299ac663a09c36461"
-      hash: "blake3:1b8c2e3a4b86714e72ca40171f2811abda1e4454b08851b71ec9d0b829acf490"
+      commit: "61decc7ffa7b49ef0b086bd6309eb29cfeb40f30"
+      hash: "blake3:fd9c184623235580126dc29081d2bbd10358071b634098f6fa52496ec3da2c8a"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
