@@ -8,7 +8,8 @@
 ///     project = "/work/shop"         # a checkout of the project's repository
 ///     tests = "/work/shop-tests"     # and of the tests', if they have one of their own
 ///
-/// Without either, the checkout this agent works in is used if it is the project's repository.
+/// Without either, the checkout this agent works in is used if it is the project's repository, and
+/// its tests are in its `.garden/tests` folder if it has one.
 namespace garden.cli
 
 /// How one command went.
@@ -88,8 +89,13 @@ pub fn places(a: garden.core.App) -> Places needs { std.sys.Env, std.sys.Fs, std
             if name != "" && same_repo(origin_of(beside), a.tests.git) { tests = beside } else { fail garden.core.Invalid { at: a.id.clone(), why: "its tests are in ${a.tests.git}; clone it beside the project, or set ${env_name(a.id, "TESTS")}" } }
         }
     }
-    Places { project: within(project, a.project.folder), tests: within(tests, a.tests.folder) }
+    // Without a folder of their own, the tests are kept beside the project's garden.toml, if they are there.
+    let folder = if a.tests.folder == "" && (std.sys.Fs.exists("$tests/$KEPT") ?? false) { KEPT } else { a.tests.folder.clone() }
+    Places { project: within(project, a.project.folder), tests: within(tests, folder) }
 }
+
+/// Where a project keeps its Robot tests, beside its `.garden/garden.toml`.
+const KEPT: str = ".garden/tests"
 
 /// Every .robot file under a folder, from the top of it.
 fn robot_files(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {

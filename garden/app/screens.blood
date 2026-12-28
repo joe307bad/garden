@@ -8,7 +8,8 @@ namespace garden.app
 /// `files` is the folder where this device keeps the pictures and videos it has fetched.
 pub struct Model {
     pub board: garden.core.Board, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
-    pub view: u64 = 0, pub ticket: Option<u64> = .None
+    /// Which main view is showing: Track, until somebody turns to another.
+    pub view: u64 = TRACK, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
     pub team: Team = Team {}, pub rest_until: u64 = 0
     /// Talking to the hub, or how it went: see `Model.syncing` and `Model.synced`.
@@ -913,6 +914,7 @@ test "the sidebar chooses an application and a scenario, and lists their use cas
     let (g, tests) = sample()
     let m = Model.new(g.save_scenario(garden.core.ScenarioChange { app: "engine", id: "stop", cases: [garden.core.CaseChange { id: "brakes", name: .Some("it brakes") }] }, "2026-12-20T09:00:00Z") catch { _ => garden.core.Board {} }, tests)
     m.now = "2026-12-27T15:00:00Z"
+    m.go("apps")
     assert chosen(m) == ["Engine", "All Scenarios", "Last Run"]
     assert rows(m) == ["It runs 2h", "It waits", "It brakes"] && draw(m).selected == 3
     on(mut m, plasma.Msg { kind: SORT, arg: BY_CREATED })
@@ -1057,7 +1059,7 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: BACK })
     assert m.path() == "track/go" && draw(m).forward is .Some(_)
     on(mut m, plasma.Msg { kind: BACK })
-    assert m.path() == "engine" && draw(m).back is .None
+    assert m.path() == "track" && draw(m).back is .None
     on(mut m, plasma.Msg { kind: FORWARD })
     assert m.path() == "track/go"
     // Somewhere new forgets what was ahead.
@@ -1115,6 +1117,8 @@ test "a sync in the background speaks up only when the hub stops or starts answe
 
 test "the team is a main view of its own, after Apps, Track and Queues" {
     let m = Model.new(garden.core.Board {}, [])
+    // Track is where Garden opens.
+    assert m.path() == "track" && draw(m).tab == 1
     let s = draw(m)
     assert s.tabs.len() == 4 && s.tabs[3].title == "Team" && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)

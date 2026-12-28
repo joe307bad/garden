@@ -78,6 +78,9 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
             plasma.phone.turn(this, m.view)
             // `apps` is the list itself, not its first application.
             if path != "apps" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
+        } else {
+            // Where Garden opens: Track.
+            plasma.phone.turn(this, load().view)
         }
         if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
         plasma.phone.act_as_asked(this)

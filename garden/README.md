@@ -109,7 +109,7 @@ None of them creates, changes or runs a Robot test. What a call leaves out stays
 
 ### Where projects and tests live
 
-`save_app` says where an application's project and its Robot tests are, each as a git address and a folder. They can be the same repository or two. This is synced, so every agent of the team finds them. On one machine, `GARDEN_PROJECT_APP` and `GARDEN_TESTS_APP` (the id in capitals, `-` as `_`), or `~/.garden/places.toml` (or `$GARDEN_PLACES`), put them somewhere else. Those are never synced.
+`save_app` says where an application's project and its Robot tests are, each as a git address and a folder. They can be the same repository or two. This is synced, so every agent of the team finds them. On one machine, `GARDEN_PROJECT_APP` and `GARDEN_TESTS_APP` (the id in capitals, `-` as `_`), or `~/.garden/places.toml` (or `$GARDEN_PLACES`), put them somewhere else. Those are never synced. Without a tests folder, Garden looks in `.garden/tests`.
 
 ## For people
 
