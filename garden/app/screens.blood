@@ -967,16 +967,27 @@ fn hub_setting(t: Team, mut s: plasma.Screen) {
     s.body.push(.Group { title: "Hub Address", items })
 }
 
+/// Whether the person is where `to` leads already: at any part of that use case, or in that view.
+fn there(m: Model, to: plasma.Msg) -> bool {
+    match to.kind {
+        PART => m.view == APPS && !m.all && m.showing == to.arg / PARTS.len()
+        SHOW => m.view == APPS && !m.all && m.showing == to.arg
+        VIEW => m.view == to.arg
+        _ => false
+    }
+}
+
 pub fn draw(m: Model) -> plasma.Screen {
     let s = draw_view(m)
     // Agents change things all the time, here and in a team, and a sign-in finishes by itself.
     s.follow = .Some(plasma.Msg { kind: TICK })
     // A dot sits beside the views, on every screen. While tests run it ripples, and leads to the results of
-    // the use case that is being tested: the one that began last, when there are several.
+    // the use case that is being tested: the one that began last, when there are several. There, it only shows.
     let newest: Option<u64> = .None
     for i in runs_now(m) { if newest is .Some(n) { if m.turns[n].started >= m.turns[i].started { continue } }; newest = .Some(i) }
-    if newest is .Some(i) { s.live = .Some(plasma.Live { title: "${app_name(m, m.turns[i].app)} Tests Running", message: run_at(m, m.turns[i]) }) }
-    else { s.live = .Some(plasma.Live { title: "No Tests Running", message: last_at(m), on: false }) }
+    let to = if newest is .Some(i) { run_at(m, m.turns[i]) } else { last_at(m) }
+    let title: str = if newest is .Some(i) { "${app_name(m, m.turns[i].app)} Tests Running" } else { "No Tests Running" }
+    s.live = .Some(plasma.Live { title, message: if there(m, to) { .None } else { .Some(to) }, on: newest is .Some(_) })
     s
 }
 
@@ -1182,12 +1193,16 @@ test "a dot says that tests are running, and leads to the results of the use cas
     let going = garden.core.Live { running: true, at: "2026-12-27T13:00:20Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["AC-1", "case:engine/start/runs"], steps: ["Open It"], state: "passed" }, garden.core.LiveTest { name: "second", tags: ["case:engine/start/later"], steps: ["Build It", "Press Go", "Should Move"], step: 1, state: "running" }] }
     m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }]
     // A turn alone is no run: the dot is grey, and leads to what was tested last.
-    assert idle(m) && (draw(m).live ?? return assert false).message == part_of(m, number(m, tagged(m, "engine", "case:engine/start/runs") ?? return assert false), RESULTS)
+    assert idle(m) && (draw(m).live ?? return assert false).message == .Some(part_of(m, number(m, tagged(m, "engine", "case:engine/start/runs") ?? return assert false), RESULTS))
     m.turns[0].live = going.clone()
     let dot = draw(m).live ?? return assert false
     assert dot.title == "Engine Tests Running" && m.path() == "track"
-    on(mut m, dot.message)
-    assert m.path() == "engine/start/later#results" && m.here() == dot.message && plasma.audit(draw(m)) == []
+    let to = dot.message ?? return assert false
+    on(mut m, to)
+    assert m.path() == "engine/start/later#results" && m.here() == to && plasma.audit(draw(m)) == []
+    // There, at any part of the use case, the dot ripples on but leads nowhere: it would open the same again.
+    for at in ["engine/start/later#results", "engine/start/later"] { m.go(at); assert !idle(m) && (draw(m).live ?? dot).message is .None }
+    m.go("engine/start/later#results")
     // What is done, what is now, and what is still to come.
     let body = "${draw(m).body}"
     assert body.contains("Running now, step 2 of 3")
@@ -1211,10 +1226,10 @@ test "a dot says that tests are running, and leads to the results of the use cas
     assert "${draw(m).body}".contains("Passed just now")
     // A test for no use case leaves the dot at the last one that had one, or at the application.
     m.turns[0].live.tests[1].tags = []
-    assert (draw(m).live ?? dot).message == m.here()
+    assert (draw(m).live ?? dot).message is .None && m.path() == "engine/start/runs#results"
     m.turns[0].live.tests[0].tags = []
-    on(mut m, (draw(m).live ?? dot).message)
-    assert m.path() == "engine"
+    on(mut m, (draw(m).live ?? dot).message ?? return assert false)
+    assert m.path() == "engine" && (draw(m).live ?? dot).message is .None
     // Of several runs, it leads to the one that began last.
     m.turns[0].live = going.clone()
     let other = m.turns[0].clone()
@@ -1222,11 +1237,17 @@ test "a dot says that tests are running, and leads to the results of the use cas
     other.app = "car"
     other.started = "2026-12-27T13:00:02Z"
     m.turns.push(other)
-    on(mut m, (draw(m).live ?? dot).message)
+    on(mut m, (draw(m).live ?? dot).message ?? return assert false)
     assert m.path() == "car"
     // Silent for too long: it was cut off, and says so instead of pulsing for ever.
     m.now = "2026-12-27T13:02:00Z"
     assert idle(m) && m.fell_silent(60) && !m.fell_silent(30)
+    // Nothing was tested yet: it leads to the applications, and there nowhere.
+    m.tests = []
+    m.go("track")
+    assert (draw(m).live ?? dot).message == .Some(plasma.Msg { kind: VIEW, arg: APPS })
+    on(mut m, plasma.Msg { kind: VIEW, arg: APPS })
+    assert (draw(m).live ?? dot).message is .None
 }
 
 test "the queues are one thin table of agents" {
