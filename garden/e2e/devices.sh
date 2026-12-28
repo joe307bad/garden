@@ -88,7 +88,7 @@ wait_for "what their team has is on the Mac" "$logindb" "select count(*) from ap
 sleep 2; osascript -e "tell application \"$name\" to activate" || true; sleep 1; screencapture -x "$out/garden-mac-signed-in.png"; pkill -x "$name"
 
 # --- the iPhone app
-runtime=$(xcrun simctl list runtimes ios | awk '/^iOS 26/ && !/unavailable/{id=$NF} END{print id}')
+runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
 launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
 # iOS asks whether to open a link in the app; this simulator is told yes beforehand.

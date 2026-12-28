@@ -1,9 +1,9 @@
 #!/bin/sh
 # Releases Garden from your own Mac: the GitHub release with the Mac app, and both apps to TestFlight.
-# It does what .github/workflows/main.yml does, for when GitHub has no Mac free. The version is the
-# last release's plus one. If an upload failed, run it again for that one: it keeps the version.
+# TestFlight gets its builds only this way; .github/workflows/main.yml makes the release on GitHub, if
+# this hasn't yet. The version is the last release's plus one. If an upload failed, run it again for that one: it keeps the version.
 # usage: ASC_ISSUER_ID=... APPLE_TEAM_ID=... release.sh AuthKey_ID.p8 [phone] [mac]
-# Needs Apple silicon, macOS 26, Xcode 26 with iOS, and `gh`, logged in.
+# Needs Apple silicon, macOS 26, Xcode 26 or newer with iOS, and `gh`, logged in.
 set -eu
 stop() { echo "release: $1" >&2; exit 1; }
 [ $# -ge 1 ] || { sed -n 's/^# usage: /usage: /p' "$0" >&2; exit 2; }
@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 
 # Everything that can be missing, before the long part.
 [ "$(uname -sm)" = "Darwin arm64" ] || stop "this needs a Mac with Apple silicon"
-xcodebuild -version 2>/dev/null | grep -q '^Xcode 26' || stop "this needs Xcode 26, chosen with: sudo xcode-select -s /Applications/Xcode.app"
+xcodebuild -version 2>/dev/null | grep -Eq '^Xcode (2[6-9]|[3-9][0-9])' || stop "this needs Xcode 26 or newer, chosen with: sudo xcode-select -s /Applications/Xcode.app"
 xcrun --sdk iphoneos --show-sdk-version >/dev/null 2>&1 || stop "Xcode has no iOS yet: xcodebuild -downloadPlatform iOS"
 gh auth status >/dev/null 2>&1 || stop "log in to GitHub first: brew install gh && gh auth login"
 [ -z "$(git status --porcelain)" ] || stop "there are changes that aren't committed"
@@ -39,6 +39,7 @@ export PATH="$tools:$PATH"
 echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood pkg fetch; sh garden/plasma.sh >/dev/null
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
 blood build garden.mac.main -o "$out/garden-mac"
+blood build garden.cli.main -o "$out/garden"
 sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
 sh target/plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
 
@@ -46,7 +47,9 @@ failed=
 if ! gh release view "$tag" >/dev/null 2>&1; then
   echo "== the release on GitHub"; notes="$out/notes.md" zip="$out/$APP_NAME-$APP_VERSION-mac.zip"
   { echo "## What's new"; echo; git log --no-merges --format='- %s' "${last:+$last..}HEAD" | sed 's/ \[skip ci\]$//'; } > "$notes"
-  sh target/plasma/mac/release.sh "$out/mac/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
+  # TestFlight updates its own app; the one on GitHub updates itself.
+  rm -rf "$out/download"; mkdir -p "$out/download"; ditto "$out/mac/$APP_NAME.app" "$out/download/$APP_NAME.app"; sh garden/mac/updater.sh "$out/download/$APP_NAME.app" "$out/garden"
+  sh target/plasma/mac/release.sh "$out/download/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
   gh release create "$tag" "$zip" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
 fi
 for kind in $kinds; do echo "== TestFlight: $kind"; sh target/plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done

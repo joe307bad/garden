@@ -193,14 +193,14 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
+Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, once the checks pass ([`main.yml`](../.github/workflows/main.yml)).
 
-1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `com.joebad.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
-2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
-3. Four secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and the key itself, from the machine that has it:
+TestFlight's builds of Garden for iPhone and for Mac come from your own Mac, on the newest `main`:
 
 ```sh
-gh secret set ASC_KEY_P8 --repo joe307bad/blood < ~/Downloads/AuthKey_XXXXXXXXXX.p8
+ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8
 ```
+
+It uploads build N of the newest release, and makes that release first if GitHub hasn't. It needs an app record in App Store Connect with **both the iOS and the macOS platform**, and an App Store Connect API key; Apple's cloud signing for distribution most likely needs the **Admin** role.
 
 The Mac app is sandboxed, as TestFlight requires, with one exception: it may use `~/.garden`, where the command line keeps its database. Internal testing accepts that. App Store review may not, and a public release would need a shared app group instead.
