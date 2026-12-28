@@ -13,7 +13,10 @@ const LISTENER: str = r##"# Garden's Robot Framework listener, written by `garde
 # of the processes it started; GARDEN_WINDOW=APP (or a process id) names one that something else
 # started, such as Simulator. It needs pyobjc-framework-Quartz. ffmpeg can't record one window of a
 # Mac, so screencapture does, and ffmpeg joins the parts when a test opened several windows.
-import hashlib, json, os, platform, shutil, signal, subprocess, threading, time
+# While the screen is locked, as it is with the lid closed, macOS shows nobody a window. Then each
+# application draws pictures of its own windows: see OWN. That needs Xcode's compiler, and an
+# application the tests start themselves, not with `open` or through a shell.
+import hashlib, json, os, platform, shutil, signal, subprocess, tempfile, threading, time
 
 from robot.libraries.BuiltIn import BuiltIn
 
@@ -22,6 +25,112 @@ CHANGES = ('click', 'tap', 'type', 'fill', 'press', 'select', 'check', 'uncheck'
            'open', 'launch', 'start', 'close', 'scroll', 'swipe', 'drag', 'hover', 'upload', 'submit',
            'navigate', 'reload', 'activate', 'input', 'run process', 'clear')
 
+# Loaded into each program the tests start. The first does nothing in one that isn't a Mac
+# application; the second draws its windows, twice a second, while the screen is locked.
+STUB = r'''
+#include <dlfcn.h>
+#include <stdlib.h>
+extern void *objc_getClass(const char *);
+__attribute__((constructor)) static void garden(void) {
+  const char *body = getenv("GARDEN_OWN");
+  if (body && objc_getClass("NSApplication")) dlopen(body, RTLD_NOW);
+}
+'''
+OWN = r'''
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+static BOOL locked(void) {
+  if (getenv("GARDEN_OWN_ALWAYS")) return YES;
+  NSDictionary *d = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+  return [d[@"CGSSessionScreenIsLocked"] boolValue];
+}
+// Glass takes what is behind it from the screen, and comes out white here. Its colour stands in for
+// it: `views` are the pieces of glass, and `layers` what paints them.
+static void glass(NSView *v, NSMutableArray *views) {
+  if (v.hidden) return;
+  if ([NSStringFromClass(v.class) isEqualToString:@"NSGlassEffectView"] && v.layer && v.superview.layer) [views addObject:v];
+  for (NSView *s in v.subviews) glass(s, views);
+}
+static void painted(CALayer *l, NSMutableArray *layers) {
+  if (l.hidden) return;
+  if ([NSStringFromClass(l.class) containsString:@"SDF"]) { [layers addObject:l]; return; }
+  for (CALayer *s in l.sublayers) painted(s, layers);
+}
+static void draw(NSWindow *w, NSString *to) {
+  NSView *v = w.contentView.superview ?: w.contentView; NSRect b = v.bounds;
+  if (!v.layer) return;
+  NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:b.size.width * 2 pixelsHigh:b.size.height * 2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+  CGContextRef c = [NSGraphicsContext graphicsContextWithBitmapImageRep:r].CGContext; CGContextScaleCTM(c, 2, 2);
+  if (v.layer.contentsAreFlipped) { CGContextTranslateCTM(c, 0, b.size.height); CGContextScaleCTM(c, 1, -1); }
+  NSMutableArray<NSView *> *all = [NSMutableArray new]; NSMutableArray<CALayer *> *stands = [NSMutableArray new], *paint = [NSMutableArray new]; glass(v, all); painted(v.layer, paint);
+  // Undone before macOS next draws the window, so nothing of it is ever shown.
+  [CATransaction begin]; [CATransaction setDisableActions:YES];
+  for (NSView *g in all) {
+    __block CGColorRef fill = NULL; NSColor *tint = [g respondsToSelector:@selector(tintColor)] ? [g valueForKey:@"tintColor"] : nil;
+    [g.effectiveAppearance performAsCurrentDrawingAppearance:^{ fill = CGColorRetain((tint ?: NSColor.quaternarySystemFillColor).CGColor); }];
+    CALayer *s = [CALayer layer]; s.frame = g.layer.frame; s.cornerRadius = MIN(s.frame.size.width, s.frame.size.height) / 2; s.backgroundColor = fill; CGColorRelease(fill);
+    [g.superview.layer insertSublayer:s below:g.layer]; [stands addObject:s];
+  }
+  for (CALayer *l in paint) l.hidden = YES;
+  [v.layer renderInContext:c];
+  for (CALayer *l in paint) l.hidden = NO;
+  for (CALayer *s in stands) [s removeFromSuperlayer];
+  [CATransaction commit];
+  if ([[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[to stringByAppendingString:@".new"] atomically:NO]) rename([to stringByAppendingString:@".new"].fileSystemRepresentation, to.fileSystemRepresentation);
+}
+__attribute__((constructor)) static void start(void) {
+  NSString *folder = @(getenv("GARDEN_OWN_TO") ?: "");
+  if (!folder.length) return;
+  NSMutableSet *settled = [NSMutableSet new];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSTimer *t = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { @autoreleasepool {
+      if (!NSApp || !locked()) return;
+      for (NSWindow *w in NSApp.windows) if (w.isVisible && w.level == NSNormalWindowLevel && w.frame.size.width >= 100 && w.frame.size.height >= 100) {
+        // Not in the moment it opens, before everything has its size and colours.
+        if (![settled containsObject:@(w.windowNumber)]) { [settled addObject:@(w.windowNumber)]; continue; }
+        draw(w, [folder stringByAppendingFormat:@"/%ld-%lld.png", (long)w.windowNumber, (long long)(NSDate.date.timeIntervalSince1970 * 1000)]);
+      }
+    } }];
+    [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
+  });
+}
+'''
+
+
+def own_library():
+    """The two libraries, compiled once and kept beside this file; None where that can't be done."""
+    if platform.system() != 'Darwin' or subprocess.run(['xcode-select', '-p'], capture_output=True).returncode != 0:
+        return None
+    to = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'own-' + hashlib.sha256((STUB + OWN).encode()).hexdigest()[:12])
+    if not os.path.isdir(to):
+        work = tempfile.mkdtemp(dir=os.path.dirname(to))
+        try:
+            for name, text, flags in (('stub', STUB, ['-lobjc']), ('own', OWN, ['-fobjc-arc', '-framework', 'Cocoa', '-framework', 'QuartzCore'])):
+                source = os.path.join(work, name + '.m')
+                with open(source, 'w') as f:
+                    f.write(text)
+                done = subprocess.run(['xcrun', 'clang', '-O1', '-dynamiclib', source, '-o', os.path.join(work, name + '.dylib')] + flags, capture_output=True, text=True, timeout=60)
+                if done.returncode != 0:
+                    print('garden: windows can not be recorded while the screen is locked: ' + done.stderr[-400:])
+                    return None
+            try:
+                os.rename(work, to)
+            except OSError:
+                pass  # Another run made it first.
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return to
+
+
+def locked():
+    if os.environ.get('GARDEN_OWN_ALWAYS'):
+        return True
+    try:
+        import Quartz
+        return bool((Quartz.CGSessionCopyCurrentDictionary() or {}).get('CGSSessionScreenIsLocked'))
+    except Exception:
+        return False
+
 
 def digest(path):
     h = hashlib.sha256()
@@ -29,6 +138,9 @@ def digest(path):
         for chunk in iter(lambda: f.read(1 << 20), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+LOCKED = 'the screen was locked, and the application drew no picture of its window: the test must start it directly, and Xcode must be installed'
 
 
 class garden_listener:
@@ -49,6 +161,53 @@ class garden_listener:
         self.timer = None
         self.lock = threading.Lock()
         self.count = 0
+        # Quartz finds each name when it is first asked for, and two threads asking at once break it:
+        # all are asked for here, before there is a second.
+        try:
+            import Quartz
+            for name in ('CGWindowListCopyWindowInfo', 'kCGWindowListOptionOnScreenOnly', 'kCGWindowListExcludeDesktopElements',
+                         'kCGNullWindowID', 'CGPreflightScreenCaptureAccess', 'CGSessionCopyCurrentDictionary'):
+                getattr(Quartz, name)
+        except Exception:
+            pass
+        # Where the applications under test put the pictures they draw of themselves.
+        self.own = ''
+        try:
+            library = own_library()
+        except Exception:
+            library = None
+        if library:
+            self.own = tempfile.mkdtemp(prefix='garden-own-')
+            os.environ.update(GARDEN_OWN=os.path.join(library, 'own.dylib'), GARDEN_OWN_TO=self.own,
+                              DYLD_INSERT_LIBRARIES=os.path.join(library, 'stub.dylib'))
+
+    def own_pictures(self, w, since=0):
+        """What the application drew of window `w` from `since` on: (when, file), oldest first."""
+        found = []
+        for name in os.listdir(self.own) if self.own else []:
+            if name.startswith(w + '-') and name.endswith('.png'):
+                at = int(name[len(w) + 1:-4]) / 1000
+                if at >= since:
+                    found.append((at, os.path.join(self.own, name)))
+        return sorted(found)
+
+    def own_video(self, w, since, path):
+        """A video of the pictures of window `w`, each shown until the next. Says what went wrong."""
+        pictures = self.own_pictures(w, since)
+        if not pictures:
+            return LOCKED
+        if not shutil.which('ffmpeg'):
+            return 'making a video while the screen is locked needs ffmpeg'
+        listed = path + '.txt'
+        with open(listed, 'w') as f:
+            for i, (at, picture) in enumerate(pictures):
+                after = pictures[i + 1][0] if i + 1 < len(pictures) else at + 0.5
+                f.write("file '%s'\nduration %.3f\n" % (picture, after - at))
+            f.write("file '%s'\n" % pictures[-1][1])
+        done = subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listed,
+                               '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30', '-pix_fmt', 'yuv420p', path], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        os.remove(listed)
+        return '' if done.returncode == 0 else done.stderr.strip()
 
     # Where everything goes: a folder beside output.xml.
 
@@ -158,6 +317,17 @@ class garden_listener:
             w = self.window()
             if w is None:
                 return False
+            if locked():
+                # The application draws one every half a second: wait for its first.
+                pictures = self.own_pictures(w)
+                for _ in range(15):
+                    if pictures:
+                        break
+                    time.sleep(0.1)
+                    pictures = self.own_pictures(w)
+                if pictures:
+                    shutil.copyfile(pictures[-1][1], path)
+                return bool(pictures)
             done = subprocess.run(['screencapture', '-x', '-t', 'png', '-o', '-l', w, path], capture_output=True)
             return done.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 0
         if os.environ.get('DISPLAY') and shutil.which('import'):
@@ -209,32 +379,43 @@ class garden_listener:
 
     def watch(self, base):
         """Follows the test's window: a part of the video for each one it opens."""
-        showing, p, why, look = None, None, '', 0
+        showing, p, why, look, since, drawn = None, None, '', 0, 0, []
         while True:
             over = self.over.wait(0.25)
             w = None if over else self.window()
-            if p is not None and (over or w != showing):
-                why = self.finish(p) or why
-                p = None
+            now = (w, locked()) if w is not None else None
+            if now != showing and showing is not None:
+                if p is not None:
+                    why = self.finish(p) or why
+                    p = None
+                elif showing[1]:
+                    path = '%s-%d.mp4' % (base, len(self.parts) + 1)
+                    drawn.append((showing[0], since, path))
+                    self.parts.append(path)
             if over:
                 break
-            if w is not None and p is None:
-                path = '%s-%d.mov' % (base, len(self.parts) + 1)
-                p = subprocess.Popen(['screencapture', '-v', '-x', '-l', w, path], stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                self.parts.append(path)
-                look = time.time() + 0.75
-            showing = w
+            if now is not None and now != showing:
+                since = time.time()
+                if not now[1]:
+                    path = '%s-%d.mov' % (base, len(self.parts) + 1)
+                    p = subprocess.Popen(['screencapture', '-v', '-x', '-l', w, path], stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                    self.parts.append(path)
+                look = time.time() + (1.25 if now[1] else 0.75)
+            showing = now
             # A moment after a window shows, it has drawn what is in it.
             if look and w is not None and time.time() >= look:
                 look = 0
                 self.shot('the window showed', any_thread=True)
+        # Last, so no window that opens meanwhile is missed.
+        for w, since, path in drawn:
+            why = self.own_video(w, since, path) or why
         self.why = why
 
     def finish(self, p):
         try:
             p.send_signal(signal.SIGINT)
-            _, err = p.communicate(timeout=20)
+            _, err = p.communicate(timeout=8)
         except Exception:
             p.kill()
             _, err = p.communicate()
@@ -326,4 +507,6 @@ class garden_listener:
             self.stop()
         if self.out is not None:
             self.save()
+        if self.own:
+            shutil.rmtree(self.own, ignore_errors=True)
 "##

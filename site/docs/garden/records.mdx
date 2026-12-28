@@ -26,6 +26,8 @@ Garden ships a small Robot Framework listener. `start_run` answers with the `rob
 
 <Note>
 
+While a Mac's screen is locked, as it is with the lid closed, macOS shows no program what is in a window. Then the application under test draws its own window, twice a second, and Garden keeps that. It needs Xcode and ffmpeg, and a test that starts the application directly, not with `open`. Glass is drawn as a plain colour.
+
 A recording shows whatever is in the window, or on the whole display on Linux. Use made-up accounts and data in tests.
 
 </Note>

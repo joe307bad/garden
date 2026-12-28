@@ -69,6 +69,19 @@ case $1 in
     ! grep -i "busy\|isError" read? wrote? > turned || fail "somebody was turned away $(wc -l < turned) times: $(head -2 turned)"
     [ "$(cat wrote? | grep -c "1 passed, 0 failed")" = 24 ] || fail "not every run was recorded"
     out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i (t$i)"; done ;;
+  locked) # With the screen locked, as when the lid is closed, a Mac application's window is still recorded.
+    [ "$(uname)" = Darwin ] && command -v robot >/dev/null && command -v ffmpeg >/dev/null || { echo "locked: skipped, it needs a Mac with Robot Framework and ffmpeg"; exit 0; }
+    cat > w.m <<'M'
+#import <Cocoa/Cocoa.h>
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+  w.contentView.wantsLayer = YES; w.contentView.layer.backgroundColor = NSColor.systemRedColor.CGColor; [w orderFrontRegardless]; [NSApp run]; } return 0; }
+M
+    clang -fobjc-arc -framework Cocoa w.m -o w || fail "the test's own window didn't compile"
+    printf '*** Settings ***\nLibrary    Process\n*** Test Cases ***\nA window\n    Start Process    %s/w\n    Sleep    4s\n    [Teardown]    Terminate All Processes\n' "$PWD" > w.robot
+    garden listener garden_listener.py; GARDEN_OWN_ALWAYS=1 robot --listener garden_listener.py --outputdir out w.robot > robot.log 2>&1 || fail "$(tail -3 robot.log)"
+    has "$(cat out/garden.json)" '"video": "garden/test-1'; shot=$(ls out/garden/shot-*.png | head -1); [ -s "$shot" ] || fail "no picture"
+    [ "$(sips -g pixelWidth "$shot" | awk '/pixelWidth/{print $2}')" = 600 ] || fail "the picture isn't the window's" ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
     ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
