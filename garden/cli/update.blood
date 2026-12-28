@@ -1,0 +1,125 @@
+/// The Mac app keeps itself up to date. The one that people download holds this very program, as
+/// Garden Updater.app inside it: the app is sandboxed and can't replace itself, so each time it
+/// opens it opens that, which looks at GitHub for a newer release and puts it in the app's place.
+/// `garden` on the PATH is a link to the same file, so agents and the app are always one version.
+/// TestFlight updates the app it installs, so that one holds no updater.
+namespace garden.cli
+
+const RELEASES: str = "https://api.github.com/repos/joe307bad/blood/releases/latest"
+const INSIDE: str = "/Contents/Helpers/"
+/// How long after it opened the app may be replaced under somebody's hands. Later, the new version
+/// is there the next time it opens.
+const PATIENCE: u64 = 30
+
+/// What GitHub says of a release. `digest` is "sha256:" and the file's sum.
+@derive(Eq, Show, std.Json)
+struct Asset { name: str, browser_download_url: str, digest: Option<str> = .None }
+@derive(Eq, Show, std.Json)
+struct Release { tag_name: str, assets: Vec<Asset> = [] }
+
+/// Whether version `a` comes after `b`: "0.0.10" after "0.0.9". What isn't a version never does.
+fn is_newer(a: str, b: str) -> bool {
+    let (x, y) = (numbers(a) ?? return false, numbers(b) ?? return false)
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+fn numbers(version: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for part in version.split(".") {
+        if part.len() == 0 || part.len() > 9 { return .None }
+        let n: u64 = 0
+        for i in 0..part.len() { let c = part.byte(i); if c < 48 || c > 57 { return .None }; n = n * 10 + (c - 48).to_u64() }
+        out.push(n)
+    }
+    if out.len() == 3 { .Some(out) } else { .None }
+}
+
+/// The Mac app of a release that is newer than `have`: its version, address and sum.
+fn offered(r: Release, name: str, have: str) -> Option<(str, str, str)> {
+    if !r.tag_name.starts_with("v") { return .None }
+    let version = r.tag_name[1..].clone()
+    if !is_newer(version, have) { return .None }
+    for a in r.assets {
+        if a.name != "$name-$version-mac.zip" { continue }
+        let sum = a.digest ?? return .None
+        if sum.starts_with("sha256:") && sum.len() == 71 { return .Some((version, a.browser_download_url.clone(), sum[7..].clone())) }
+    }
+    .None
+}
+
+/// The app that this program came in, if it did.
+fn own_app() -> Option<str> needs { std.sys.Process, std.sys.Clock } {
+    let own = last_line(run("realpath ${quote(own_path())}").output)
+    let at = own.find(".app$INSIDE") ?? return .None
+    .Some(own[..at + 4].clone())
+}
+
+/// Puts the newest release in the place of the app this came in, if it is newer, and says what it
+/// did. The old one stays until the new one is whole: its sum is what GitHub says, its seal isn't
+/// broken, it is the same app, and it can update itself again.
+fn update() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let app = own_app() ?? return complain("this isn't the `garden` that comes with the Mac app, so it can't update itself")
+    let began = std.sys.Clock.now()
+    let have = last_line(run("plutil -extract CFBundleShortVersionString raw ${quote("$app/Contents/Info.plist")}").output)
+    let from = std.os.env("GARDEN_RELEASES") ?? RELEASES
+    let got = run("curl -fsSL --max-time 20 -H 'Accept: application/vnd.github+json' ${quote(from)}")
+    if got.code != 0 { return complain("can't ask for the newest release: ${last_line(got.error)}") }
+    let r = try { std.json.decode<Release>(got.output)? } catch { _ => return complain("the newest release can't be read") }
+    let (version, address, sum) = offered(r, garden.app.NAME, have) ?? { std.sys.Stdio.write_out("${garden.app.NAME} $have is the newest\n") ?? (); return 0 }
+    let done = run(SWAP.replace("@APP@", quote(app)).replace("@NAME@", quote(garden.app.NAME)).replace("@VERSION@", quote(version)).replace("@ADDRESS@", quote(address)).replace("@SUM@", quote(sum)), "", 900_000_000_000)
+    if done.code != 0 { return complain("$version isn't installed: ${last_line(done.error)}") }
+    std.sys.Stdio.write_out("${garden.app.NAME} $have is now $version\n") ?? ()
+    // The one that is open is still the old one.
+    if std.sys.Clock.now() - began < PATIENCE * 1_000_000_000 { let _ = run(REOPEN.replace("@APP@", quote(app)).replace("@NAME@", quote(garden.app.NAME))) }
+    0
+}
+
+/// The new app is unpacked beside the old one, so that taking its place is two renames.
+const SWAP: str = r#"set -eu
+app=@APP@ name=@NAME@ version=@VERSION@
+fail() { echo "$1" >&2; exit 1; }
+work="$(dirname "$app")/.$name-update"
+# Another updater may be at it. One that was cut off an hour ago isn't.
+[ -z "$(find "$work" -maxdepth 0 -mmin +60 2>/dev/null)" ] || rm -rf "$work"
+mkdir "$work" 2>/dev/null || fail "$(dirname "$app") can't be written to, or another update is going on"
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --max-time 600 -o "$work/new.zip" @ADDRESS@ || fail "it can't be downloaded"
+[ "$(shasum -a 256 "$work/new.zip" | cut -d' ' -f1)" = @SUM@ ] || fail "the download isn't what GitHub says it is"
+ditto -x -k "$work/new.zip" "$work/new" || fail "it can't be unpacked"
+new="$work/new/$name.app"
+codesign --verify --strict --deep "$new" 2>/dev/null || fail "its signature is broken"
+said() { plutil -extract "$2" raw "$1/Contents/Info.plist"; }
+[ "$(said "$new" CFBundleShortVersionString)" = "$version" ] || fail "it is another version than its release says"
+[ "$(said "$new" CFBundleIdentifier)" = "$(said "$app" CFBundleIdentifier)" ] || fail "it is another app"
+[ -x "$new/Contents/Helpers/$name Updater.app/Contents/MacOS/garden" ] || fail "it couldn't update itself again"
+# Once Apple knows who made the app, only they can replace it.
+if codesign -dv "$app" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$'; then
+  codesign -d -r- "$app" 2>/dev/null | sed -n 's/^designated => //p' > "$work/maker"
+  [ -s "$work/maker" ] && codesign --verify -R "$work/maker" "$new" 2>/dev/null || fail "somebody else signed it"
+fi
+mv "$app" "$work/old.app" || fail "macOS doesn't let it replace the app: allow it in System Settings, Privacy & Security, App Management"
+mv "$new" "$app" || { mv "$work/old.app" "$app"; fail "it can't take the app's place"; }
+"#
+
+const REOPEN: str = r#"app=@APP@ name=@NAME@
+pids() { ps -axo pid=,comm= | awk -v p="$app/Contents/MacOS/$name" '{ i = $1; sub(/^ *[0-9]+ /, ""); if ($0 == p) print i }'; }
+old=$(pids); [ -n "$old" ] || exit 0
+kill $old; n=0; while [ -n "$(pids)" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+open "$app"
+"#
+
+test "a later version is newer, whatever its digits sort like" {
+    assert is_newer("0.0.10", "0.0.9") && is_newer("0.1.0", "0.0.99") && is_newer("1.0.0", "0.9.9")
+    assert !is_newer("0.0.9", "0.0.10") && !is_newer("0.0.3", "0.0.3")
+    // What isn't a version is never newer, and is never replaced.
+    for odd in ["", "0.0", "0.0.x", "0.0.-1", "0.0.99999999999999999999", "0.0.4;ls"] { assert !is_newer(odd, "0.0.1") && !is_newer("0.0.4", odd) }
+}
+
+test "only a newer release's own Mac app, with its sum, is offered" {
+    let sum = "sha256:${"ab".repeat(32)}"
+    let r = try { std.json.decode<Release>("{\"tag_name\":\"v0.0.4\",\"id\":1,\"assets\":[{\"name\":\"notes.txt\",\"browser_download_url\":\"https://x/n\",\"digest\":null},{\"name\":\"Garden-0.0.4-mac.zip\",\"browser_download_url\":\"https://x/g\",\"digest\":\"$sum\",\"size\":3}]}")? } catch { _ => return assert false }
+    assert offered(r, "Garden", "0.0.3") == .Some(("0.0.4", "https://x/g", "ab".repeat(32)))
+    assert offered(r, "Garden", "0.0.4") is .None && offered(r, "Garden", "0.0.5") is .None && offered(r, "Other", "0.0.3") is .None
+    r.assets[1].digest = .None
+    assert offered(r, "Garden", "0.0.3") is .None
+}

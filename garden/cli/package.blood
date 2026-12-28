@@ -1,10 +1,10 @@
-/// `garden`: runs a product's scenarios and benchmarks, judges its guardrails and keeps a record.
+/// `garden`: Garden for agents, over MCP, and for people at a terminal. It runs nothing itself.
 Package {
     name: "garden.cli"
     src: "."
     entry: "garden.cli.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    deps: [Dep { name: "garden.app" }, Dep { name: "garden.core" }, Dep { name: "mcp", source: .Blood }, Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
+    deps: [Dep { name: "garden.app" }, Dep { name: "garden.core" }, Dep { name: "toml", source: .Blood }, Dep { name: "mcp", source: .Blood }, Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
 }

@@ -1,0 +1,111 @@
+namespace garden.records
+
+
+/// The team this device has joined, when it last heard from the hub, and what went wrong since.
+@derive(Eq, Show)
+pub struct Joined { pub team: garden.core.Team, pub synced: str, pub trouble: str }
+
+/// Row 1 is the team; row 2 is one that a link offered and nobody has agreed to yet.
+fn Book.team_row(mut b: Book, id: i64) -> Option<Joined> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let r = loop { break b.db.query_params("SELECT url, token, synced, trouble FROM team WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => { wait(from, from_db(e))?; continue } } }
+    if r.len() == 0 { return .None }
+    let all: Vec<str> = []
+    for i in 0..4u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
+    .Some(Joined { team: garden.core.Team { url: all[0].clone(), token: all[1].clone() }, synced: all[2].clone(), trouble: all[3].clone() })
+}
+pub fn Book.team(mut b: Book) -> Option<Joined> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.team_row(1)? }
+pub fn Book.offer(mut b: Book) -> Option<garden.core.Team> needs { std.sys.Fs, std.sys.Clock } fails { Error } { if b.team_row(2)? is .Some(j) { .Some(j.team.clone()) } else { .None } }
+
+pub fn Book.offered(mut b: Book, t: garden.core.Team) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = b.change("INSERT OR REPLACE INTO team VALUES (2, ?, ?, '', '')", [bsqlite.OwnedVal.text(t.url), bsqlite.OwnedVal.text(t.token)], "", "", false)?
+}
+pub fn Book.decline(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM team WHERE id = 2", [], "", "", false)? }
+
+/// A login. In row 1 `secret` renews the team's token, which ends at `until`. Row 2 is one that
+/// somebody is busy with in a browser at `page`: there `secret` asks how it went.
+@derive(Eq, Show)
+pub struct Login { pub url: str, pub issuer: str, pub client: str, pub secret: str, pub page: str = "", pub until: i64 }
+
+fn Book.login_row(mut b: Book, id: i64) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let r = loop { break b.db.query_params("SELECT url, issuer, client, secret, page, until FROM login WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => { wait(from, from_db(e))?; continue } } }
+    if r.len() == 0 { return .None }
+    let all: Vec<str> = []
+    for i in 0..5u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
+    .Some(Login { url: all[0].clone(), issuer: all[1].clone(), client: all[2].clone(), secret: all[3].clone(), page: all[4].clone(), until: if r.cell(0, 5) is .Some(.Int(n)) { n } else { 0 } })
+}
+pub fn Book.login(mut b: Book) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.login_row(1)? }
+pub fn Book.signing_in(mut b: Book) -> Option<Login> needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.login_row(2)? }
+fn login_values(id: i64, l: Login) -> Vec<bsqlite.OwnedVal> {
+    [bsqlite.OwnedVal.Int(id), bsqlite.OwnedVal.text(l.url), bsqlite.OwnedVal.text(l.issuer), bsqlite.OwnedVal.text(l.client), bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.text(l.page), bsqlite.OwnedVal.Int(l.until)]
+}
+/// Remembers a login that has begun, or with `.None` forgets it.
+pub fn Book.begin_login(mut b: Book, l: Option<Login>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = match l { .Some(x) => b.change("INSERT OR REPLACE INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(2, x), "", "", false)?, .None => b.change("DELETE FROM login WHERE id = 2", [], "", "", false)? }
+}
+/// A new token for the same login. Another process may have renewed it too; either will do.
+pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = b.change("UPDATE login SET secret = ?, until = ? WHERE id = 1", [bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.Int(l.until)], "", "", false)?
+    let _ = b.change("UPDATE team SET token = ? WHERE id = 1", [bsqlite.OwnedVal.text(token)], "", "", false)?
+}
+
+/// Joins a team. A new key for the same team and hub changes nothing else; another hub starts from
+/// the beginning, and gets everything this device has. But what belongs to one team never goes to
+/// another: then this device forgets it first, and refuses while the old team hasn't got all of it.
+pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let old = b.team()?
+    let (same_hub, other_team) = match old {
+        .Some(o) => { let (was, now) = (o.team.holder().team_id(), t.holder().team_id()); (o.team.url == t.url, was != "" && now != "" && was != now) }
+        .None => (false, false)
+    }
+    if other_team { b.all_sent()? }
+    b.replace_team(.Some(t.clone()), login.clone(), !same_hub, other_team)?
+}
+/// Leaves the team, and takes what it shared off this device.
+pub fn Book.leave(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.all_sent()?
+    b.replace_team(.None, .None, true, true)?
+}
+fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let n = b.waiting()?
+    if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
+}
+fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, restart: bool, forget: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.begin()?
+    let done = false
+    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    if forget { for x in OURS { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
+    if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
+    for x in ["team", "login"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
+    if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }
+    if login is .Some(l) { let _ = b.db.exec_params("INSERT INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(1, l)) catch { e => fail from_db(e) } }
+    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
+    done = true
+}
+/// Notes how the last sync went.
+pub fn Book.heard(mut b: Book, trouble: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if trouble != "" { let _ = b.change("UPDATE team SET trouble = ? WHERE id = 1", [bsqlite.OwnedVal.text(trouble)], "", "", false)?; return }
+    let _ = b.change("UPDATE team SET trouble = '', synced = ? WHERE id = 1", [bsqlite.OwnedVal.text(std.time.format_rfc3339(std.sys.Clock.wall()))], "", "", false)?
+}
+pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    loop { break sync.local.waiting(mut b.db) catch { e => { wait(from, from_sync(e))?; continue } } }
+}
+
+/// One change in a transaction. With a `table`, the row is queued for the team too.
+fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id: str, gone: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.begin()?
+    let done = false
+    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
+    let n = b.db.exec_params(sql, row) catch { e => fail from_db(e) }
+    if n > 0 && table != "" {
+        try { if gone { sync.local.removed(mut b.db, table, id)? } else { sync.local.changed(mut b.db, table, id)? } } catch { sync.local.Error { why } => fail Error { why } }
+    }
+    // Somebody reading holds this up; what was changed is still there to commit.
+    let from = std.sys.Clock.now()
+    loop { let _ = b.db.exec("COMMIT") catch { e => { wait(from, from_db(e))?; continue } }; break }
+    done = true
+    n.to_u64()
+}
+

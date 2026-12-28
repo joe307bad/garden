@@ -1,0 +1,75 @@
+/// Each machine's queue: who may test what there now, so two versions of one application never run
+/// at once on it. Garden runs nothing; it only says whose turn it is.
+namespace garden.core
+
+/// One place in a machine's queue. `started` is empty while it waits. `pid` is the Garden MCP that
+/// holds it, on that machine: when that process is gone, so is the turn.
+@derive(Eq, Show, std.Json)
+pub struct Turn {
+    pub id: str, pub machine: str, pub app: str, pub branch: str = "", pub commit: str = "", pub ticket: str = "", pub agent: str = ""
+    pub pid: u64 = 0, pub asked: str, pub started: str = ""
+    /// The Robot run that goes on in this turn, or the last one that did.
+    pub live: Live = Live {}
+}
+
+/// One test of a run: its steps as its file has them, and which one it is at, or stopped at.
+/// `state` is empty until it starts, then "running", "passed", "failed" or "skipped".
+@derive(Eq, Show, std.Json)
+pub struct LiveTest { pub name: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub step: u64 = 0, pub state: str = "", pub why: str = ""
+    /// What was recorded of it so far. A file's `about` is its path in Robot's output, so it is
+    /// kept and sent once.
+    pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+}
+/// Every file of a run.
+pub fn Live.files(l: Live) -> Vec<File> { let out: Vec<File> = []; for t in l.tests { for s in t.shots { out.push(s.file.clone()) }; if t.video is .Some(v) { out.push(v.clone()) } }; out }
+
+/// A Robot run as it goes on, told by Garden's listener with every step, and every quarter of a
+/// minute in between. `at` is when it was last heard from.
+@derive(Eq, Show, std.Json)
+pub struct Live { pub running: bool = false, pub at: str = "", pub tests: Vec<LiveTest> = [] }
+
+/// The test a run is at: the one that is running, or else the last that ended.
+pub fn Live.test(l: Live) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..l.tests.len() { if l.tests[i].state == "running" { return .Some(i) }; if l.tests[i].state != "" { last = .Some(i) } }
+    last
+}
+
+/// A machine as the team last heard of it, and how it stood with what applications need.
+@derive(Eq, Show, std.Json)
+pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = [] }
+
+/// Two turns that can't run side by side: the same application's. Different ones never wait for each other.
+pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app }
+
+/// What a waiting turn waits for: the turns it clashes with that run, or that asked first and
+/// wait themselves, so nobody is passed over for ever. Empty means it may start.
+pub fn Turn.behind(t: Turn, all: Vec<Turn>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in all {
+        if x.id == t.id || x.machine != t.machine || !t.clashes(x) { continue }
+        if x.started != "" || x.asked < t.asked || x.asked == t.asked && x.id < t.id { out.push(x.clone()) }
+    }
+    out
+}
+
+/// A machine's turns in the order they run: those running, then those waiting, first asked first.
+pub fn queue_of(machine: str, all: Vec<Turn>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in all { if x.machine == machine && x.started != "" { out.push(x.clone()) } }
+    let waiting: Vec<Turn> = []
+    for x in all { if x.machine == machine && x.started == "" { waiting.push(x.clone()) } }
+    waiting.sort_by(|a: Turn, b: Turn| -> Ordering { if a.asked < b.asked { .Less } else if a.asked > b.asked { .Greater } else if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } })
+    for x in waiting { out.push(x.clone()) }
+    out
+}
+
+fn turn(id: str, app: str, asked: str, started: str) -> Turn { Turn { id: id.clone(), machine: "m", app: app.clone(), asked: asked.clone(), started: started.clone() } }
+
+test "one version of an application at a time, and any number of applications" {
+    let all: Vec<Turn> = [turn("a", "shop", "1", "1"), turn("b", "shop", "2", ""), turn("c", "blog", "3", ""), turn("d", "shop", "4", "")]
+    assert all[1].behind(all).len() == 1 && all[2].behind(all).is_empty()
+    // Whoever asked first goes first.
+    assert all[3].behind(all).len() == 2
+    assert queue_of("m", all)[0].id == "a"
+}

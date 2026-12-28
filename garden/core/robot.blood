@@ -1,0 +1,283 @@
+/// Robot Framework tests: which there are, read from the files, and how they went, read from
+/// output.xml. Garden never writes a test and never takes an agent's word for a result.
+namespace garden.core
+
+/// A picture taken during a test, and the step it belongs to.
+@derive(Eq, Show, std.Json)
+pub struct Shot { pub file: File, pub step: str = "", pub at_ms: u64 = 0 }
+
+/// How a test last went. `commit` is the code it tested, and `message` that commit's message;
+/// `recording` the run it was part of.
+@derive(Eq, Show, std.Json)
+pub struct Outcome {
+    pub passed: bool, pub why: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub at: str = "", pub machine: str = "", pub ms: f64 = 0.0
+    pub recording: str = "", pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+}
+
+/// A test in an application's Robot files. `id` stays the same while its file and name do.
+/// `steps` are its lines, as written, to show beside its result. `missing`: its file wasn't there
+/// when the files were last read, so it isn't shown and doesn't count, but how it went is kept.
+@derive(Eq, Show, std.Json)
+pub struct Test { pub id: str, pub app: str, pub name: str, pub file: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub last: Option<Outcome> = .None, pub missing: bool = false }
+
+pub fn test_id(app: str, file: str, name: str) -> str {
+    let sum = std.crypto.Sha256.new()
+    sum.update("$app\n$file\n$name")
+    "$app-${std.enc.hex_32(sum.finish())[..16]}"
+}
+
+/// What Garden knows of an application's tests once its files are read again: every test it knew,
+/// and any new ones. Nothing is ever dropped and no result is lost, because the agent may be in the
+/// wrong folder or on an older branch: a test whose file isn't there is only marked missing, and is
+/// back as it was when its file is. Finding none where there were some is refused outright.
+pub fn look_again(app: str, known: Vec<Test>, found: Vec<Test>) -> Vec<Test> fails { Invalid } {
+    let there: u64 = 0
+    for o in known { if !o.missing { there += 1 } }
+    if found.is_empty() && there > 0 { fail Invalid { at: app.clone(), why: "no Robot tests are here, but Garden knows $there of $app's: is this the right folder? Nothing was changed" } }
+    let out: Vec<Test> = []
+    for f in found {
+        let x = f.clone()
+        x.missing = false
+        for o in known { if o.id == f.id { x.last = o.last.clone() } }
+        out.push(x)
+    }
+    for o in known {
+        let still = false
+        for f in found { if f.id == o.id { still = true } }
+        if !still { let x = o.clone(); x.missing = true; out.push(x) }
+    }
+    out
+}
+
+/// The criteria a test proves, from tags such as `AC-1`.
+pub fn Test.proves(t: Test, criterion: str) -> bool { for g in t.tags { if g.upper() == criterion.upper() { return true } }; false }
+pub fn Test.cases(t: Test) -> Vec<str> { let out: Vec<str> = []; for g in t.tags { if g.lower().starts_with("case:") { out.push(g[5..].trim().clone()) } }; out }
+
+/// One run of `robot`, as it is shown: every test in it with its pictures and video.
+@derive(Eq, Show, std.Json)
+pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [] }
+
+/// One test in a run.
+@derive(Eq, Show, std.Json)
+pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "" }
+
+// Reading .robot files.
+
+/// Cells are split by two or more spaces, or a tab.
+fn cells(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: str = ""
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == 9 || (b == 32 && i + 1 < line.len() && line.byte(i + 1) == 32) {
+            if now.trim() != "" { out.push(now.trim().clone()) }
+            now = ""
+            while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
+            continue
+        }
+        now.push(line[i..i + 1])
+        i += 1
+    }
+    if now.trim() != "" { out.push(now.trim().clone()) }
+    out
+}
+
+fn section(line: str) -> str {
+    let l = line.trim().lower()
+    if !l.starts_with("*") { return "" }
+    let name = l.replace("*", "").trim().clone()
+    if name.starts_with("test case") || name.starts_with("task") { "tests" } else if name.starts_with("setting") { "settings" } else { "other" }
+}
+
+/// The tests in one file. `file` is where it is, from the top of the tests' folder.
+pub fn tests_in(app: str, file: str, text: str) -> Vec<Test> {
+    let out: Vec<Test> = []
+    let common: Vec<str> = []
+    let part: str = ""
+    let last_setting: str = ""
+    for raw in text.split("\n") {
+        let line = raw.replace("\r", "")
+        if line.trim() == "" || line.trim().starts_with("#") { continue }
+        let s = section(line)
+        if s != "" { part = s; continue }
+        let c = cells(line)
+        if c.is_empty() { continue }
+        if part == "settings" {
+            let key = if c[0] == "..." { last_setting.clone() } else { c[0].lower() }
+            last_setting = key.clone()
+            if key == "test tags" || key == "force tags" || key == "default tags" { for x in c.slice(1, c.len()) { common.push(x.clone()) } }
+            continue
+        }
+        if part != "tests" { continue }
+        let starts = line.byte(0) != 32 && line.byte(0) != 9
+        if starts {
+            let t = Test { id: test_id(app, file, c[0]), app: app.clone(), name: c[0].clone(), file: file.clone(), tags: common.clone() }
+            if c.len() > 1 { t.steps.push(joined(c.slice(1, c.len()), "    ")) }
+            out.push(t)
+            last_setting = ""
+            continue
+        }
+        if out.is_empty() { continue }
+        let n = out.len() - 1
+        let key = if c[0] == "..." { last_setting.clone() } else { c[0].lower() }
+        if key == "[tags]" { last_setting = key.clone(); for x in c.slice(1, c.len()) { out[n].tags.push(x.clone()) }; continue }
+        if key.starts_with("[") { last_setting = key.clone(); continue }
+        last_setting = ""
+        out[n].steps.push(joined(c, "    "))
+    }
+    out
+}
+
+// Reading output.xml.
+
+/// What the listener adds beside output.xml, in garden.json: a video and pictures for each test.
+@derive(std.Json)
+pub struct Extra { pub tests: Vec<ExtraTest> = [] }
+@derive(std.Json)
+pub struct ExtraTest { pub longname: str, pub video: str = "", pub no_video: str = "", pub shots: Vec<ExtraShot> = [] }
+@derive(std.Json)
+pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
+
+/// A test as output.xml has it. Pictures are paths as written, from output.xml's folder.
+@derive(Eq, Show)
+pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)> }
+
+fn elapsed(p: Piece) -> f64 {
+    let e = p.attr("elapsed")
+    if e != "" { return (std.num.parse_f64(e) ?? 0.0) * 1000.0 }
+    0.0
+}
+
+/// Where `<img src="...">` points, in a message logged as HTML.
+fn images(html: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = html.clone()
+    loop {
+        let at = rest.find("<img") ?? break
+        rest = rest[at + 4..].clone()
+        let src = rest.find("src=\"") ?? continue
+        let end = rest[src + 5..].find("\"") ?? continue
+        out.push(rest[src + 5..src + 5 + end].clone())
+    }
+    out
+}
+
+/// Every test that ran, with its tags, verdict, time, and the pictures it logged.
+pub fn results(doc: str) -> Vec<Found> fails { Invalid } {
+    let out: Vec<Found> = []
+    let suites: Vec<str> = []
+    let sources: Vec<str> = []
+    let stack: Vec<str> = []
+    // Inside a test: how deep its own elements start, and the step (top keyword) now running.
+    let test_depth: u64 = 0
+    let in_test = false
+    let step: str = ""
+    let reading: str = ""
+    let html = false
+    for p in pieces(doc)? {
+        match p {
+            .Open { name, closed, .. } => {
+                if name == "suite" && !closed { suites.push(p.attr("name")); sources.push(p.attr("source")) }
+                if name == "test" && !closed {
+                    in_test = true
+                    test_depth = stack.len() + 1
+                    let source = if sources.is_empty() { "" } else { sources[sources.len() - 1].clone() }
+                    out.push(Found { longname: "${joined(suites, ".")}.${p.attr("name")}", name: p.attr("name"), source, tags: [], passed: false, why: "", ms: 0.0, pictures: [] })
+                }
+                if in_test && name == "kw" && stack.len() == test_depth { step = p.attr("name") }
+                if in_test && stack.len() == test_depth && name == "status" { let n = out.len() - 1; out[n].passed = p.attr("status") == "PASS"; out[n].ms = elapsed(p) }
+                reading = if !closed && (name == "tag" || name == "msg" || name == "status") { name.clone() } else { "" }
+                html = name == "msg" && p.attr("html") == "true"
+                if !closed { stack.push(name.clone()) }
+            }
+            .Close { name } => {
+                let _ = try stack.pop()
+                if name == "suite" { let _ = try suites.pop(); let _ = try sources.pop() }
+                if name == "test" && stack.len() < test_depth { in_test = false }
+                if name == "kw" && stack.len() == test_depth { step = "" }
+                reading = ""
+            }
+            .Words { text } => {
+                if !in_test || out.is_empty() { continue }
+                let n = out.len() - 1
+                // A keyword's tags aren't the test's.
+                if reading == "tag" && (stack.len() == test_depth + 1 || stack.len() == test_depth + 2 && stack[test_depth] == "tags") { out[n].tags.push(text.trim().clone()) }
+                if reading == "status" && stack.len() == test_depth + 1 { out[n].why = text.trim().clone() }
+                if reading == "msg" && html { for src in images(text) { out[n].pictures.push((src.clone(), step.clone())) } }
+            }
+        }
+    }
+    out
+}
+
+const OUTPUT: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.1 (Python 3.12.4 on darwin)" rpa="false" schemaversion="5">
+<suite id="s1" name="Tests" source="/w/tests">
+<suite id="s1-s1" name="Window" source="/w/tests/window.robot">
+<test id="s1-s1-t1" name="It opens" line="5">
+<kw name="Open App">
+<msg time="2024" level="INFO" html="true">&lt;img src="shots/one.png" width="800px"&gt;</msg>
+<status status="PASS" start="2024" elapsed="0.250"/>
+</kw>
+<tag>AC-1</tag>
+<tag>case:plasma/two-systems/mac</tag>
+<status status="PASS" start="2024" elapsed="1.500"/>
+</test>
+<test id="s1-s1-t2" name="It closes" line="9">
+<kw name="Close App"><status status="FAIL" start="2024" elapsed="0.1">nope</status></kw>
+<status status="FAIL" start="2024" elapsed="0.200">It stayed open</status>
+</test>
+<status status="FAIL" start="2024" elapsed="2"/>
+</suite>
+<status status="FAIL" start="2024" elapsed="2"/>
+</suite>
+</robot>
+"""
+
+test "output.xml gives every test, its tags, its verdict and its pictures" {
+    let r = results(OUTPUT)?
+    assert r.len() == 2
+    assert r[0].longname == "Tests.Window.It opens" && r[0].source == "/w/tests/window.robot" && r[0].passed && r[0].ms == 1500.0
+    assert r[0].tags == ["AC-1", "case:plasma/two-systems/mac"] && r[0].pictures == [("shots/one.png", "Open App")]
+    assert !r[1].passed && r[1].why == "It stayed open" && r[1].tags.is_empty()
+}
+
+test "tests are read from a file, with the file's tags and their own" {
+    let t = tests_in("plasma", "window.robot", "*** Settings ***\nLibrary    Process\nTest Tags    smoke\n\n*** Test Cases ***\nIt opens\n    [Tags]    AC-1    case:plasma/two-systems/mac\n    Open App    Garden\n    ...    and wait\nIt closes  Close App\n\n*** Keywords ***\nOpen App\n    No Operation\n")
+    assert t.len() == 2
+    assert t[0].name == "It opens" && t[0].tags == ["smoke", "AC-1", "case:plasma/two-systems/mac"] && t[0].steps == ["Open App    Garden", "...    and wait"]
+    assert t[0].proves("ac-1") && t[0].cases() == ["plasma/two-systems/mac"] && t[1].steps == ["Close App"] && t[0].id != t[1].id
+}
+
+fn ran_before(name: str, passed: bool) -> Test { Test { id: test_id("shop", "shop.robot", name), app: "shop", name: name.clone(), file: "shop.robot", last: .Some(Outcome { passed, commit: "abc", recording: "r1", shots: [Shot { file: File { name: "a.png" } }] }) } }
+fn read(name: str) -> Test { let t = ran_before(name, true); t.last = .None; t }
+
+test "reading a folder with no tests is refused, so a run started in the wrong folder wipes nothing" {
+    let refused = match try look_again("shop", [ran_before("pays", true), ran_before("refunds", false)], []) { .Ok(_) => "", .Err(e) => e.why.clone() }
+    assert refused.contains("Garden knows 2 of shop's") && refused.contains("Nothing was changed")
+    // An application that has no tests yet is fine.
+    assert look_again("shop", [], [])? == []
+}
+
+test "a folder with other tests loses no result of the ones it doesn't have" {
+    let before: Vec<Test> = [ran_before("pays", true), ran_before("refunds", false)]
+    let after = look_again("shop", before, [read("something else")])?
+    assert after.len() == 3 && !after[0].missing
+    for i in 0..2 { assert after[i + 1].missing && after[i + 1].id == before[i].id && after[i + 1].last == before[i].last }
+}
+
+test "a missing test comes back with its result when its file does, however often it was missed" {
+    let before: Vec<Test> = [ran_before("pays", true), ran_before("refunds", false)]
+    let older = look_again("shop", before, [read("pays")])?
+    let again = look_again("shop", older, [read("pays")])?
+    assert again.len() == 2 && again[1].missing && again[1].last == before[1].last
+    assert look_again("shop", again, [read("pays"), read("refunds")])? == before
+}
+
+test "reading the same files again changes no result, and a new test has none" {
+    let before: Vec<Test> = [ran_before("pays", true)]
+    let after = look_again("shop", before, [read("pays"), read("refunds")])?
+    assert after[0] == before[0] && after[1].last is .None && !after[1].missing
+}

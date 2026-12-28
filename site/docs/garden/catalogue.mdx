@@ -1,67 +1,48 @@
 ---
-title: "The catalogue"
+title: "Applications and plans"
 order: 4
-description: "The format of catalog.toml: applications, scenarios, use cases and tickets."
+description: "What an agent saves over MCP: applications, scenarios, use cases and tickets. Garden no longer reads catalog.toml."
 ---
 
-`catalog.toml` is a plain file in your repository, so changes to it are reviewed like code. Garden and its MCP tools write it too. They keep everything except comments.
+Garden keeps everything it knows in its database, and agents change it over [MCP](/docs/garden/agents/). There is no file to edit. Each change is checked first, and a bad one is refused with the reason.
 
 ## Application
+
+`save_app` takes:
 
 | Key | Meaning |
 |---|---|
 | `id` | Lower-case letters, digits and hyphens. Required |
 | `name`, `about` | What people read |
 | `symbol` | `container`, `cycle`, `server`, `drop`, `leaf` or `cube` |
-| `needs` | The ids of applications it is built on |
-| `on` | `mac` or `linux`, if its tests need one |
-| `runner` | A command that [prepares a place for the tests](#runners) |
-| `bench` | The file with its [benchmarks and limits](/docs/garden/limits/) |
+| `project` | Where its code is: a `git` address and a `folder` in it. An empty folder is the top |
+| `tests` | Where its Robot tests are, in the same form. It can be the same repository |
+| `gates` | Gates of its own, instead of the [usual ones](/docs/garden/tickets/#the-usual-gates) |
 
-`[[app.gate]]` replaces the [usual gates](/docs/garden/tickets/#gates-of-your-own). An `id` can't be `tickets`, `tests` or `releases`: those name the app's views.
+An `id` can't be `track`, `team`, `runs` or `queues`: those name the app's own pages.
 
 ## Scenario
 
-`[[app.scenario]]` has an `id`, a `name` and an `about`.
+`save_scenario` takes an `app`, and an `id`, a `name` and an `about`, with any of its `cases`.
 
 ## Use case
 
-`[[app.scenario.case]]` has:
-
-| Key | Meaning |
-|---|---|
-| `id`, `name` | As above |
-| `run` | A shell command, run from the catalogue's folder. Without it the use case is planned |
-| `expect_output` | Text that its output must contain |
-| `expect_code` | The exit code it must end with, `0` unless given |
+Each use case has an `id`, a `name` and an `about`. It has no command: Robot tests tagged `case:APP/SCENARIO/CASE` prove it. Without any, it is planned.
 
 ## Ticket
 
-`[[ticket]]` has:
-
-| Key | Meaning |
-|---|---|
-| `id`, `name`, `about` | As above |
-| `criteria` | Its acceptance criteria |
-| `cases` | The paths of its use cases |
-| `shots` | Screenshots: image files in the project, or https addresses |
-| `pr` | The pull request's https address |
+`save_ticket` holds a ticket's plan. Its keys are in [Tickets and gates](/docs/garden/tickets/#the-plan).
 
 ## Paths
 
-A path names any of the three: `vessel`, `vessel/isolate` or `vessel/isolate/mount`.
+A path names any of the three: `plasma`, `plasma/mac` or `plasma/mac/opens`.
 
 ## What Garden adds
 
-`was` holds the ids something had before. Leave it alone: it is how old results still count. `[[ticket.check]]` holds what Garden found when it last [looked](/docs/garden/tickets/#checking-a-ticket).
+Each thing keeps the ids it had before. That is how tests tagged with an old id still count after a [rename](/docs/garden/names/).
 
-## Runners
+## What happened to catalog.toml
 
-Some tests need a special place: a privileged container, a database, a virtual machine. An application can name a `runner`, such as `sh vessel/bench.sh`. Garden then starts the runner with its own arguments, and the runner must:
+Garden used to read `catalog.toml` and run the commands in it. It doesn't any more. Applications and plans are saved over MCP, and tests are Robot files in the repository.
 
-1. prepare the place
-2. run `garden run "$@" --here` in it
-3. leave the record in `target/records/ID.json`, readable by everyone
-4. end with the same exit code
-
-`--here` tells the inner Garden not to start the runner again.
+This repository's own CI still runs its tests and benchmarks from a file: `checks.toml`, with `checks` in `tools/checks`. See [Benchmarks and limits](/docs/garden/limits/#in-this-repositorys-ci).

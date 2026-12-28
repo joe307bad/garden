@@ -5,10 +5,8 @@
 #        hub.sh status | logs | down
 #        hub.sh backup FILE        a copy of everything the team shares
 #        hub.sh backups FOLDER     one every day, in a container; the newest 14 are kept
-#        hub.sh worker             runs the tests that the team asks for, in a container
 # The same hub on Marrow and Vessel, in one container, is described by hub.toml: `marrow up` starts it.
-# The worker controls Docker, so it is as powerful as root here. It only starts what this folder's
-# catalog.toml says. SRC, DATA and FOLDER are paths as Docker sees them, if that isn't as you do.
+# FOLDER is a path as Docker sees it, if that isn't as you do. Garden runs no tests here: agents do.
 # Sync binds the address itself, on the host's network: after a restart the machine may not have a
 # VPN's address yet, and then Docker tries again, which it wouldn't do for a port it has to publish.
 # Postgres can be reached from this machine only, on the port after the hub's.
@@ -24,7 +22,7 @@ case ${1:-} in
     address=${2:?give the address to listen on, such as 100.64.0.1:8437}; port=${address##*:} dbport=$((${address##*:} + 1)); password=$(secret password); secret key >/dev/null
     printf '%s' "$address" > "$dir/address"
     printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_DB=garden\n' "$password" > "$dir/postgres.env"
-    printf 'SYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\n' "$password" "$dbport" "$(cat "$dir/key")" "${address%:*}" "$port" > "$dir/sync.env"
+    printf 'SYNC_DATABASE=postgres://postgres:%s@127.0.0.1:%s/garden\nSYNC_KEY=%s\nSYNC_HOST=%s\nSYNC_PORT=%s\nSYNC_FILES=/files\n' "$password" "$dbport" "$(cat "$dir/key")" "${address%:*}" "$port" > "$dir/sync.env"
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     cp "$root/target/sync-service" "$here/rules.yaml" "$here/join.html" "$here/Dockerfile" "$work"; chmod 755 "$work" "$work/sync-service"; chmod 644 "$work/rules.yaml" "$work/join.html"
     docker build -q -t "$HUB-sync" "$work" >/dev/null
@@ -36,8 +34,14 @@ case ${1:-} in
     sql() { docker exec -i "$HUB-db" psql -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres garden "$@"; }
     n=0; until sql -c 'select 1' >/dev/null 2>&1; do n=$((n+1)); [ $n -lt 60 ] || { docker logs --tail 20 "$HUB-db"; exit 1; }; sleep 1; done
     [ "$(sql -c "select to_regclass('runs') is not null")" = t ] || sql -1 < "$here/schema.sql"
+    # A hub made before Garden kept its own plans and evidence gets their tables.
+    for t in machines:report apps:app tickets:ticket tests:test recordings:recording turns:turn; do
+      sql -c "create table if not exists ${t%:*} (id text NOT NULL, team text NOT NULL, at text NOT NULL, ${t#*:} text NOT NULL, PRIMARY KEY (team, id))"
+    done
+    # Pictures and videos. Sync runs as nobody; the folder above this one is the owner's alone.
+    mkdir -p "$dir/files"; chmod 0777 "$dir/files"
     docker run -d --name "$HUB-sync" --network host --restart unless-stopped --cpus 2 -m 512m --read-only --cap-drop ALL --security-opt no-new-privileges \
-      --log-opt max-size=5m --env-file "$dir/sync.env" "$HUB-sync" >/dev/null
+      --log-opt max-size=5m --env-file "$dir/sync.env" -v "$dir/files:/files" "$HUB-sync" >/dev/null
     n=0; until docker logs "$HUB-sync" 2>&1 | grep -q 'listening on port'; do n=$((n+1)); [ $n -lt 30 ] || { docker logs --tail 20 "$HUB-sync"; exit 1; }; sleep 1; done
     docker logs --tail 1 "$HUB-sync"; echo "the hub is up at http://$address" ;;
   link)
@@ -55,15 +59,6 @@ case ${1:-} in
           f=/backups/garden-$(date -u +%Y-%m-%d).sql
           if pg_dump -h "$DB" -U postgres garden > "$f.part" && mv "$f.part" "$f"; then echo "kept $f"; ls /backups/garden-*.sql | head -n -14 | xargs -r rm; sleep 86400 & wait; else sleep 60; fi
         done' >/dev/null ;;
-  worker)
-    src=${SRC:-$root}; docker build -q -t "$HUB-worker" -f "$here/worker.Dockerfile" "$here" >/dev/null
-    kvm=; [ ! -e /dev/kvm ] || kvm="--device /dev/kvm --group-add $(stat -c %g /dev/kvm)"
-    docker rm -f "$HUB-worker" >/dev/null 2>&1 || true
-    # The same path inside as outside: the tests start containers too, and name folders to Docker.
-    docker run -d --init --name "$HUB-worker" --network host --restart unless-stopped --log-opt max-size=5m $kvm \
-      -u "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -v /var/run/docker.sock:/var/run/docker.sock \
-      -v "$src:$src" -w "$src" -v "${DATA:-$HOME/.garden}:/garden" -e GARDEN_DB=/garden/garden.db -e GARDEN_INSTANCE="${GARDEN_INSTANCE:-$(hostname)}" \
-      -e SRC="$src" -e CPUS="${CPUS:-2}" -e PATH="$src/target:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$HUB-worker" >/dev/null ;;
   down) docker stop "$HUB-sync" "$HUB-db" ;;
-  *) sed -n 2,18p "$0"; exit 2 ;;
+  *) sed -n 2,16p "$0"; exit 2 ;;
 esac

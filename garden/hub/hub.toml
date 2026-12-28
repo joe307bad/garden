@@ -74,8 +74,10 @@ stop = 20
 name = "sync"
 files = ["target/sync-service:/sync-service", "garden/hub/rules.yaml:/rules.yaml", "garden/hub/join.html:/join.html"]
 run = ["/sync-service"]
-env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_AUDIENCE=garden", "SYNC_LOGIN_CLIENT=garden", "SYNC_LOGIN_OWN=team"]
+env = ["SYNC_RULES=/rules.yaml", "SYNC_PAGE=/join.html", "SYNC_FILES=/files", "SYNC_AUDIENCE=garden", "SYNC_LOGIN_CLIENT=garden", "SYNC_LOGIN_OWN=team"]
 settings = true
+# Pictures and videos, by team.
+mounts = ["/var/lib/hub/files:/files"]
 after = ["migrate"]
 
 [[service]]

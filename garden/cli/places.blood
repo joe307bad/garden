@@ -1,0 +1,125 @@
+/// Commands, and where an application's project and tests are on this machine.
+///
+/// The team says where each lives as a git address and a folder. On one machine that can be
+/// replaced, and is never synced: by `GARDEN_PROJECT_APP` and `GARDEN_TESTS_APP` (the app's id in
+/// capitals, `-` as `_`), or by ~/.garden/places.toml (or $GARDEN_PLACES):
+///
+///     [shop]
+///     project = "/work/shop"         # a checkout of the project's repository
+///     tests = "/work/shop-tests"     # and of the tests', if they have one of their own
+///
+/// Without either, the checkout this agent works in is used if it is the project's repository, and
+/// its tests are in its `.garden/tests` folder if it has one.
+namespace garden.cli
+
+/// How one command went.
+struct Ran { code: i64, output: str, error: str }
+
+fn words(line: str) -> Vec<str> { let out: Vec<str> = []; for w in line.split(" ") { if w != "" { out.push(w.clone()) } }; out }
+
+/// Runs a line in a shell, in `dir` or here.
+fn run(line: str, dir: str = "", limit_ns: u64 = 120_000_000_000) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args.push("-c")
+    cmd.args.push(line.clone())
+    cmd.timeout_ns = limit_ns
+    cmd.cwd = dir.clone()
+    let done = std.sys.Process.run_status(cmd) catch { e => return Ran { code: -1, output: "", error: "$e" } }
+    let code: i64 = match done.status { .Code { code } => code.to_i64(), .Signal { number } => 128 + number.to_i64(), .Unknown => -1 }
+    Ran { code, output: done.stdout, error: done.stderr }
+}
+fn last_line(text: str) -> str { garden.core.last_line(text) }
+
+/// Quoted for a shell, whatever it holds.
+fn quote(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// What this machine is called in queues and results.
+fn machine_name() -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let given = std.os.env("GARDEN_MACHINE") ?? ""
+    if given != "" { return given }
+    let host = last_line(run("uname -n").output)
+    if host.ends_with(".local") { host[..host.len() - 6].clone() } else if host == "" { "unnamed" } else { host }
+}
+fn system() -> str needs { std.sys.Process, std.sys.Clock } { if last_line(run("uname -s").output) == "Darwin" { "mac" } else { "linux" } }
+
+/// The same repository, however its address is written.
+fn same_repo(a: str, b: str) -> bool { a != "" && b != "" && repo(a) == repo(b) }
+fn repo(x: str) -> str {
+    let t = x.trim().lower()
+    if t.ends_with("/") { t = t[..t.len() - 1].clone() }
+    if t.ends_with(".git") { t = t[..t.len() - 4].clone() }
+    for p in ["https://", "http://", "ssh://", "git@"] { if t.starts_with(p) { t = t[p.len()..].clone() } }
+    t.replace(":", "/")
+}
+
+/// The project's and the tests' folders here, or why they can't be found.
+struct Places { project: str, tests: str }
+
+fn env_name(app: str, what: str) -> str { "GARDEN_${what}_${app.upper().replace("-", "_")}" }
+
+fn overridden(app: str, what: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let given = std.os.env(env_name(app, what.upper())) ?? ""
+    if given != "" { return given }
+    let file = std.os.env("GARDEN_PLACES") ?? "${std.os.env("HOME") ?? "."}/.garden/places.toml"
+    let text = std.sys.Fs.read_text(file) catch { _ => return "" }
+    let doc = toml.parse(text) catch { _ => return "" }
+    let t = doc.get(app) ?? return ""
+    t.get_str(what) ?? ""
+}
+
+fn top_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { let r = run("git rev-parse --show-toplevel", dir); if r.code == 0 { last_line(r.output) } else { "" } }
+fn origin_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { last_line(run("git remote get-url origin", dir).output) }
+
+fn within(top: str, folder: str) -> str { if folder == "" { top.clone() } else { "$top/$folder" } }
+
+pub fn places(a: garden.core.App) -> Places needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let here = top_of(".")
+    let project = overridden(a.id, "project")
+    if project == "" {
+        if here == "" { fail garden.core.Invalid { at: a.id.clone(), why: "this folder isn't a git checkout; work in a checkout of ${if a.project.git == "" { "its project" } else { a.project.git }}, or set ${env_name(a.id, "PROJECT")}" } }
+        if a.project.git != "" && !same_repo(origin_of(here), a.project.git) { fail garden.core.Invalid { at: a.id.clone(), why: "this checkout is of ${origin_of(here)}, not ${a.project.git}; set ${env_name(a.id, "PROJECT")} to a checkout of it" } }
+        project = here
+    }
+    let tests = overridden(a.id, "tests")
+    if tests == "" {
+        if a.tests.git == "" || same_repo(a.tests.git, a.project.git) || same_repo(a.tests.git, origin_of(project)) { tests = project.clone() } else {
+            // A checkout of the tests' repository beside the project's.
+            let name = std.path.file_name(a.tests.git.replace(".git", "")) ?? ""
+            let beside = "${std.path.parent(project) ?? "."}/$name"
+            if name != "" && same_repo(origin_of(beside), a.tests.git) { tests = beside } else { fail garden.core.Invalid { at: a.id.clone(), why: "its tests are in ${a.tests.git}; clone it beside the project, or set ${env_name(a.id, "TESTS")}" } }
+        }
+    }
+    // Without a folder of their own, the tests are kept beside the project's garden.toml, if they are there.
+    let folder = if a.tests.folder == "" && (std.sys.Fs.exists("$tests/$KEPT") ?? false) { KEPT } else { a.tests.folder.clone() }
+    Places { project: within(project, a.project.folder), tests: within(tests, folder) }
+}
+
+/// Where a project keeps its Robot tests, beside its `.garden/garden.toml`.
+const KEPT: str = ".garden/tests"
+
+/// Every .robot file under a folder, from the top of it.
+fn robot_files(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(if under == "" { dir.clone() } else { "$dir/$under" }) catch { _ => return }
+    for e in all {
+        if e.name.starts_with(".") || e.name == "node_modules" || e.name == "target" || e.name == "results" { continue }
+        let rel = if under == "" { e.name.clone() } else { "$under/${e.name}" }
+        match e.kind { .Dir => robot_files(dir, rel, mut out), _ => if e.name.ends_with(".robot") { out.push(rel) } }
+    }
+}
+
+/// The tests an application's folder holds now.
+fn read_tests(a: garden.core.App, dir: str) -> Vec<garden.core.Test> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    robot_files(dir, "", mut files)
+    let out: Vec<garden.core.Test> = []
+    for f in files {
+        let text = std.sys.Fs.read_text("$dir/$f") catch { _ => continue }
+        for t in garden.core.tests_in(a.id.clone(), f.clone(), text.clone()) { out.push(t.clone()) }
+    }
+    out
+}
+
+test "a repository is the same however its address is written" {
+    assert same_repo("https://github.com/o/r.git", "git@github.com:o/r") && same_repo("https://github.com/O/R/", "ssh://github.com/o/r.git")
+    assert !same_repo("https://github.com/o/r", "https://github.com/o/s") && !same_repo("", "")
+}

@@ -1,49 +1,44 @@
 ---
 title: "Garden"
 order: 0
-description: "Says whether software is finished and fast enough. Agents drive it over MCP, and people look at it in a Mac and iPhone app."
+description: "Holds the plan for each piece of work, its gates and the evidence. Agents do the work over MCP, and people look at it in a Mac and iPhone app."
 ---
 
-Garden answers three questions about everything you build:
+Garden holds three things for everything you build:
 
-- **Is it finished?** Every use case has a test, and every test passes.
-- **May this be merged?** Every [ticket](/docs/garden/tickets/) has passed every gate.
-- **Is it fast enough?** Every limit you set holds, beyond doubt.
+- **The plan.** Each ticket has a goal, what users will see, mockups, and numbered acceptance criteria.
+- **The gates.** What must be true before the work is merged.
+- **The evidence.** Robot Framework results, screenshots, videos, numbers and links, each tied to the commit it is about.
 
-<Shot src="garden-mac-scenario.png" alt="Garden for Mac, with applications, scenarios and use cases in its sidebar">Applications, their scenarios, and the use cases of each.</Shot>
+Garden runs nothing. An agent writes the tests as ordinary files in the repository, runs them with its own shell, and hands in the results over [MCP](/docs/garden/agents/). Garden works out every gate from those files, never from the agent's word.
+
+<Shot src="garden-mac-scenario.png" alt="Garden for Mac, with applications, scenarios and use cases in its sidebar">Applications, their scenarios, and the use cases of each. The picture is from before the rebuild.</Shot>
 
 ## Three levels
 
 | Level | Meaning | Example |
 |---|---|---|
-| **Application** | Something you ship. It can be built on others | Marrow, built on Vessel |
-| **Scenario** | One of its overarching features | Contain a program |
-| **Use case** | One thing that must work, with the command that proves it | A container can't mount |
+| **Application** | Something you ship | Plasma |
+| **Scenario** | One of its overarching features | Its rules hold |
+| **Use case** | One thing that must work, proved by Robot tests tagged with it | Every screen passes the audit |
 
-## Finished
+A test proves a use case when it is tagged `case:APP/SCENARIO/CASE`, and an acceptance criterion when it is tagged `AC-1`, `AC-2` and so on.
 
-A use case is in one of four states:
+## How work flows
 
-| State | Meaning |
-|---|---|
-| passing | its newest test passed |
-| failing | its newest test failed |
-| not run yet | it has a test, but no result |
-| without a test | known to be needed, and not built or not tested |
-
-An application is **feature complete** when all of its use cases pass, and all of those of everything it is built on. A missing test holds it back just as a failing one does.
-
-## Ready to release
-
-This is the stricter question, for one run of a whole application: every test passed **and** every [limit](/docs/garden/limits/) held.
+1. **Plan:** the agent opens a [ticket](/docs/garden/tickets/) with its plan.
+2. **Build and test:** it writes the code and the Robot tests, takes its turn in this machine's [queue](/docs/garden/agents/#a-queue-on-each-machine), and runs `robot`.
+3. **Evidence:** it hands in Robot's `output.xml`, with the [recordings](/docs/garden/records/) of each test.
+4. **Gates:** Garden checks each gate. Only results from the pull request's newest commit count.
 
 ## Where to go next
 
 - [Quick start](/docs/garden/quick-start/) goes from nothing to a first result.
 - [Driving it with agents](/docs/garden/agents/) lists the MCP tools.
 - [Tickets and gates](/docs/garden/tickets/) says what must be true before a merge.
-- [The catalogue](/docs/garden/catalogue/) and [limits](/docs/garden/limits/) describe the two file formats.
+- [Applications and plans](/docs/garden/catalogue/) is what an agent saves.
+- [Benchmarks and limits](/docs/garden/limits/) are gates with a number.
 
-## What it can't do yet
+## What it can't do
 
-Generate load, set up environments or test data, compare a build with your own last release, start runs from an iPhone, stop GitHub from merging by itself, or send notifications.
+Run a test, start work from an iPhone, stop GitHub from merging by itself, or send notifications.

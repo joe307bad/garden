@@ -4,55 +4,44 @@ order: 9
 description: "What the apps show, and where they get it."
 ---
 
-Both apps show the same screens, from one description in `garden/app/`. There are four main views, as a switch in the Mac's toolbar and as tabs on an iPhone:
+Both apps show the same screens, from one description in `garden/app/`. They have two sections, as tabs:
 
-| View | Shows | Sidebar |
-|---|---|---|
-| **Tickets** | Every ticket and the [gates](/docs/garden/tickets/) it has passed | no |
-| **Tests** | Applications, scenarios and use cases, and how each test went | yes |
-| **Releases** | Which applications are ready for people, and their benchmarks and limits | no |
-| **Diagnostics** | Which machines can run which tests, and what each one is missing | no |
+| Section | Shows |
+|---|---|
+| **Apps** | A sidebar of applications, their scenarios, and each scenario's use cases |
+| **Track** | Every machine's queue, then every ticket and how many gates it has passed |
 
 <Note>
 
-The pictures here are from the version before the three views, so the switch and the tabs are missing from them.
+The picture here is from before the two sections.
 
 </Note>
 
-<Shot src="garden-mac-case.png" alt="A use case in Garden for Mac: its state, its test command and its history">One use case: its state, the command that proves it, and why it matters to the rest.</Shot>
+<Shot narrow src="garden-phone-places.png" alt="Garden for iPhone listing the applications">The applications on an iPhone.</Shot>
 
-## On a Mac
+## Apps
 
-In Tests, the sidebar has all three levels. **Run** asks for the tests that are showing. The app itself is sandboxed and starts nothing, so keep this running in the project's folder, on this Mac or on another machine of the [team](/docs/garden/team/):
+A use case shows its newest result with its video and screenshots, its Robot test as the file has it, and the tickets that touch it.
+
+## Track
+
+At the top, one card for each machine: the application and version running now, for how long, and what waits behind it. A machine with nothing running says when it was last heard from.
+
+Below are the tickets. Opening one shows its plan, each [gate](/docs/garden/tickets/) as passed or not passed and why, and each acceptance criterion with its test and screenshot.
+
+## Where they get it
+
+The apps read only what is synced: applications, use cases, tests and their last results, tickets, and queues. Neither needs GitHub or the project's files. Pictures and videos come from the hub's store the first time a page shows them.
+
+**Refresh** looks for news at once and stays where you are. In a [team](/docs/garden/team/) the app also looks by itself. **Team** shows the hub, when it was last heard, and what still waits to be sent.
+
+`--show PATH` opens the Mac app at a place:
 
 ```sh
-garden work
+open -n target/Garden.app --args --show plasma/mac/opens
+open -n target/Garden.app --args --show track/first-version
 ```
-
-It runs one request at a time: the use cases, never the benchmarks. The app shows the result by itself.
-
-**Diagnostics** shows what each machine found it has for the tests, and how to get what it lacks. The apps can't look themselves: `garden work` does when it starts and every ten minutes, and so does [`garden doctor`](/docs/garden/command-line/#what-doctor-looks-for).
-
-**Refresh** looks for news at once and stays where you are. In a team the app also looks by itself.
-
-**Team** shows the hub, when it was last heard, and what still waits to be sent.
-
-`--show PATH` opens the app at a place:
-
-```sh
-open -n target/Garden.app --args --show vessel/isolate
-open -n target/Garden.app --args --show tickets/first-version
-open -n target/Garden.app --args --show releases/vessel
-```
-
-Before a Mac has any runs, the app shows the ones it was built with.
-
-## On an iPhone
-
-It opens on the tickets. The Tests tab lists the applications. Scenarios and use cases are a tap further each.
-
-<Shot narrow src="garden-phone-places.png" alt="Garden for iPhone listing the applications">The same applications on an iPhone.</Shot>
 
 ## What they don't do
 
-An iPhone only shows: it has no Run button. Neither app changes tickets or the catalogue. That is for agents, over [MCP](/docs/garden/agents/).
+Pressing something only moves around the app. There is no Run, Approve or edit button. Every change comes from an agent, over [MCP](/docs/garden/agents/).

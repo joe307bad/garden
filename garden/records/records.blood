@@ -1,30 +1,24 @@
+/// This machine's copy of what its team keeps, in one SQLite file. Every table but `team` and
+/// `login` goes to the hub and comes back from it, so all devices show the same.
 namespace garden.records
 
 @derive(Eq, Show)
 pub struct Error { pub why: str }
 
-/// The table is the same shape in the team's Postgres, so Sync can carry its rows as they are.
-const TABLE: str = "CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, product TEXT NOT NULL, candidate TEXT NOT NULL, instance TEXT NOT NULL, started TEXT NOT NULL, ready INTEGER NOT NULL, record TEXT NOT NULL)"
-
 pub linear struct Book { pub db: bsqlite.Database }
 
-/// What a team shares, as Sync sees it: runs, catalogues with their tickets, tests somebody asked
-/// for, and what each machine has for running them.
+/// What a team shares. Each row holds one thing as JSON, and the time it last changed. The hub's
+/// Postgres has the same tables, with a `team` column besides.
+const OURS: [str; 6] = ["apps", "tickets", "tests", "recordings", "turns", "machines"]
+const COLUMN: [str; 6] = ["app", "ticket", "test", "recording", "turn", "report"]
+
 pub fn synced() -> Vec<sync.local.Table> {
-    [
-        sync.local.Table { name: "runs", columns: ["id", "product", "candidate", "instance", "started", "ready", "record"] }
-        sync.local.Table { name: "catalogues", columns: ["id", "at", "catalog"] }
-        sync.local.Table { name: "asks", columns: ["id", "at", "running"] }
-        sync.local.Table { name: "machines", columns: ["id", "at", "report"] }
-    ]
+    let out: Vec<sync.local.Table> = []
+    for i in 0..OURS.len() { out.push(sync.local.Table { name: OURS[i].clone(), columns: ["id", "at", COLUMN[i].clone()] }) }
+    out
 }
 
-/// `catalogs` is what was last read from each file here; `catalogues` is what the team has.
-const MORE: [str; 6] = [
-    "CREATE TABLE IF NOT EXISTS catalogs (source TEXT PRIMARY KEY, catalog TEXT NOT NULL)"
-    "CREATE TABLE IF NOT EXISTS catalogues (id TEXT PRIMARY KEY, at TEXT NOT NULL, catalog TEXT NOT NULL)"
-    "CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, at TEXT NOT NULL, running INTEGER NOT NULL)"
-    "CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, at TEXT NOT NULL, report TEXT NOT NULL)"
+const LOCAL: [str; 2] = [
     "CREATE TABLE IF NOT EXISTS team (id INTEGER PRIMARY KEY, url TEXT NOT NULL, token TEXT NOT NULL, synced TEXT NOT NULL, trouble TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS login (id INTEGER PRIMARY KEY, url TEXT NOT NULL, issuer TEXT NOT NULL, client TEXT NOT NULL, secret TEXT NOT NULL, page TEXT NOT NULL, until INTEGER NOT NULL)"
 ]
@@ -43,7 +37,9 @@ fn wait(from: u64, e: Error) needs { std.sys.Clock } fails { Error } {
 
 pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
-    loop { return open_once(path) catch { e => { wait(from, e)?; continue } } }
+    let b = loop { break open_once(path) catch { e => { wait(from, e)?; continue } } }
+    b.carry_over() catch { e => { b.close(); fail e } }
+    b
 }
 fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
@@ -55,209 +51,178 @@ fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
 
 fn open_once(path: str) -> Book needs { std.sys.Fs } fails { Error } {
     let db = bsqlite.Database.open_rw(path) catch { e => fail from_db(e) }
-    let _ = db.exec(TABLE) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
-    for t in MORE { let _ = db.exec(t) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } } }
+    for i in 0..OURS.len() {
+        let _ = db.exec("CREATE TABLE IF NOT EXISTS ${OURS[i]} (id TEXT PRIMARY KEY, at TEXT NOT NULL, ${COLUMN[i]} TEXT NOT NULL)") catch { e => { bsqlite.Database.close(move db); fail from_db(e) } }
+    }
+    for t in LOCAL { let _ = db.exec(t) catch { e => { bsqlite.Database.close(move db); fail from_db(e) } } }
     sync.local.setup(mut db) catch { e => { bsqlite.Database.close(move db); fail from_sync(e) } }
     Book { db }
 }
 pub fn Book.close(move b: Book) needs { std.sys.Fs } { let Book { db } = b; bsqlite.Database.close(move db) }
 
-/// Adds a run and queues it for the team. Adding the same run again changes nothing, since its id is its contents' digest.
-pub fn Book.add(mut b: Book, r: garden.core.Record) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let row: Vec<bsqlite.OwnedVal> = []
-    for t in [r.id.clone(), r.product.clone(), r.candidate.clone(), r.place.instance.clone(), r.started.clone()] { row.push(bsqlite.OwnedVal.text(t)) }
-    row.push(bsqlite.OwnedVal.Int(if r.ready { 1 } else { 0 }))
-    row.push(bsqlite.OwnedVal.text(std.json.encode(r)))
-    b.begin()?
-    let done = false
-    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
-    let n = b.db.exec_params("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", row) catch { e => fail from_db(e) }
-    if n > 0 { sync.local.changed(mut b.db, "runs", r.id) catch { e => fail from_sync(e) } }
-    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
-    done = true
-}
+fn now() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
 
-/// Keeps the newest state of the catalogue read from `source`, for the apps and the team. `name` is
-/// what the project is called on every machine. Answers whether the team's copy changed: a copy of
-/// the file that hasn't changed since it was last read here doesn't undo what others did since.
-pub fn Book.keep_catalog(mut b: Book, source: str, name: str, c: garden.core.Catalog) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let now = std.json.encode(c)
-    let last = b.text_of("SELECT catalog FROM catalogs WHERE source = ?", [bsqlite.OwnedVal.text(source)])?
-    let known = b.text_of("SELECT id FROM catalogues WHERE id = ?", [bsqlite.OwnedVal.text(name)])? != ""
-    if last == now && known { return false }
-    let news = !known || last != "" && last != now
-    let _ = b.change("INSERT OR REPLACE INTO catalogs VALUES (?, ?)", [bsqlite.OwnedVal.text(source), bsqlite.OwnedVal.text(now)], "", "", false)?
-    if news { let _ = b.change("INSERT OR REPLACE INTO catalogues VALUES (?, ?, ?)", [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(std.time.format_rfc3339(std.sys.Clock.wall())), bsqlite.OwnedVal.text(now)], "catalogues", name, false)? }
-    news
+/// Keeps one row, and queues it for the team. A row that is the same as before isn't sent again.
+fn Book.put(mut b: Book, table: str, id: str, json: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let i = index(table)
+    if b.text_of("SELECT ${COLUMN[i]} FROM $table WHERE id = ?", [bsqlite.OwnedVal.text(id)])? == json { return }
+    let _ = b.change("INSERT OR REPLACE INTO $table VALUES (?, ?, ?)", [bsqlite.OwnedVal.text(id), bsqlite.OwnedVal.text(now()), bsqlite.OwnedVal.text(json)], table, id, false)?
 }
-fn Book.text_of(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> str needs { std.sys.Fs } fails { Error } {
-    let r = b.db.query_params(sql, row) catch { e => fail from_db(e) }
+fn Book.gone(mut b: Book, table: str, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = b.change("DELETE FROM $table WHERE id = ?", [bsqlite.OwnedVal.text(id)], table, id, true)?
+}
+fn index(table: str) -> u64 { for i in 0..OURS.len() { if OURS[i] == table { return i } }; 0 }
+
+fn Book.text_of(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let r = loop { break b.db.query_params(sql, row) catch { e => { wait(from, from_db(e))?; continue } } }
     if r.len() > 0 { if r.cell(0, 0) is .Some(.Text(t)) { return std.text.from_utf8_lossy(t) } }
     ""
 }
-
-/// Every catalogue of the team as one. If two have the same application, the one that changed last counts.
-pub fn Book.catalog(mut b: Book) -> garden.core.Catalog needs { std.sys.Fs } fails { Error } {
-    let rows = b.db.query("SELECT catalog FROM catalogues ORDER BY at DESC, id") catch { e => fail from_db(e) }
-    let out = garden.core.Catalog {}
-    for i in 0..rows.len() {
-        if rows.cell(i, 0) is .Some(.Text(t)) {
-            let one = try { std.json.decode_bytes<garden.core.Catalog>(t)? } catch { std.json.Bad { .. } => garden.core.Catalog {} }
-            for a in one.apps { if out.app(a.id) is .None { out.apps.push(a.clone()) } }
-            for t in one.tickets { if out.ticket(t.id) is .None { out.tickets.push(t.clone()) } }
-        }
-    }
+/// Every row of a table, as text, in the order asked for.
+fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query("SELECT ${COLUMN[index(table)]} FROM $table ORDER BY $order") catch { e => { wait(from, from_db(e))?; continue } } }
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(std.text.from_utf8_lossy(t)) } }
     out
 }
 
-/// Tests somebody asked for in an app, on this machine or another of the team's. The apps start
-/// nothing themselves: they leave the path here, and `garden work` picks it up.
-@derive(Eq, Show)
-pub struct Asked { pub path: str, pub running: bool }
-
-pub fn Book.ask(mut b: Book, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let _ = b.change("INSERT OR IGNORE INTO asks VALUES (?, ?, 0)", [bsqlite.OwnedVal.text(path), bsqlite.OwnedVal.text(std.time.format_rfc3339(std.sys.Clock.wall()))], "asks", path, false)?
+/// Applications and tickets. A row this version can't read is skipped, not fatal.
+pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let g = garden.core.Board {}
+    for t in b.texts("apps", "id")? { try { g.apps.push(std.json.decode<garden.core.App>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.texts("tickets", "at, id")? { try { g.tickets.push(std.json.decode<garden.core.Ticket>(t)?) } catch { std.json.Bad { .. } => {} } }
+    g
 }
-pub fn Book.asked(mut b: Book) -> Vec<Asked> needs { std.sys.Fs } fails { Error } {
-    let rows = b.db.query("SELECT id, running FROM asks ORDER BY at, id") catch { e => fail from_db(e) }
-    let out: Vec<Asked> = []
-    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(Asked { path: std.text.from_utf8_lossy(t), running: rows.cell(i, 1) is .Some(.Int(1)) }) } }
+
+/// Writes what changed between `before` and `after`, and takes away what is gone.
+pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
+    for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
+    for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
+    for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
+}
+
+/// Every test of every application, or of one, but for those whose files are missing.
+pub fn Book.tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Test> = []
+    for t in b.known_tests(app)? { if !t.missing { out.push(t.clone()) } }
     out
 }
-/// Answers whether it was still there to take: two workers here never run the same request.
-pub fn Book.take(mut b: Book, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.change("UPDATE asks SET running = 1 WHERE id = ? AND running = 0", [bsqlite.OwnedVal.text(path)], "asks", path, false)? > 0 }
-pub fn Book.done(mut b: Book, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM asks WHERE id = ?", [bsqlite.OwnedVal.text(path)], "asks", path, true)? }
+/// The same with those whose files are missing, for deciding what may be thrown away.
+pub fn Book.known_tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Test> = []
+    for t in b.texts("tests", "id")? { try { let x = std.json.decode<garden.core.Test>(t)?; if app == "" || x.app == app { out.push(x) } } catch { std.json.Bad { .. } => {} } }
+    out
+}
+/// The tests an application's files have now: see `garden.core.look_again`. No result is lost.
+pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let known = b.known_tests(app)?
+    let all = garden.core.look_again(app, known, found) catch { e => fail Error { why: e.why.clone() } }
+    for t in all { b.put("tests", t.id, std.json.encode(t))? }
+    found.len()
+}
+/// How one test went, in place of how it went before.
+pub fn Book.outcome(mut b: Book, t: garden.core.Test) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("tests", t.id, std.json.encode(t))? }
 
-/// Keeps what a machine found it has, in place of what it found before, and shares it.
-pub fn Book.report(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn Book.recordings(mut b: Book) -> Vec<garden.core.Recording> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Recording> = []
+    for t in b.texts("recordings", "at DESC, id")? { try { out.push(std.json.decode<garden.core.Recording>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out
+}
+pub fn Book.record(mut b: Book, r: garden.core.Recording) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", r.id, std.json.encode(r))? }
+pub fn Book.forget_recording(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.gone("recordings", id)? }
+
+/// Every machine's queue.
+pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Turn> = []
+    for t in b.texts("turns", "at, id")? { try { out.push(std.json.decode<garden.core.Turn>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out
+}
+pub fn Book.put_turn(mut b: Book, t: garden.core.Turn) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("turns", t.id, std.json.encode(t))? }
+pub fn Book.end_turn(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.gone("turns", id)? }
+
+/// Notes that a machine is about, and what it is. What it was found to have stays.
+pub fn Book.seen(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let now = m.clone()
+    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone() } }
+    b.put_machine(now)?
+}
+/// The same, once what an application needs was looked at there.
+pub fn Book.diagnosed(mut b: Book, m: garden.core.Machine, app: str, ready: Vec<garden.core.Readiness>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let now = m.clone()
+    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone() } }
+    b.put_machine(now.diagnosed(app, ready))?
+}
+fn Book.put_machine(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let _ = b.change("INSERT OR REPLACE INTO machines VALUES (?, ?, ?)", [bsqlite.OwnedVal.text(m.name), bsqlite.OwnedVal.text(m.at), bsqlite.OwnedVal.text(std.json.encode(m))], "machines", m.name, false)?
 }
-/// What every machine of the team last found, the newest first. One this version can't read is skipped.
-pub fn Book.machines(mut b: Book) -> Vec<garden.core.Machine> needs { std.sys.Fs } fails { Error } {
-    let rows = b.db.query("SELECT report FROM machines ORDER BY at DESC, id") catch { e => fail from_db(e) }
+pub fn Book.machines(mut b: Book) -> Vec<garden.core.Machine> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<garden.core.Machine> = []
-    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { try { out.push(std.json.decode_bytes<garden.core.Machine>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    for t in b.texts("machines", "at DESC, id")? { try { out.push(std.json.decode<garden.core.Machine>(t)?) } catch { std.json.Bad { .. } => {} } }
     out
 }
 
-/// The team this device has joined, when it last heard from the hub, and what went wrong since.
-@derive(Eq, Show)
-pub struct Joined { pub team: garden.core.Team, pub synced: str, pub trouble: str }
+// What Garden kept before it ran nothing: a catalogue of applications, with tickets, that the
+// team shared as one row. Carried over once, then left behind.
 
-/// Row 1 is the team; row 2 is one that a link offered and nobody has agreed to yet.
-fn Book.team_row(mut b: Book, id: i64) -> Option<Joined> needs { std.sys.Fs } fails { Error } {
-    let r = b.db.query_params("SELECT url, token, synced, trouble FROM team WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => fail from_db(e) }
-    if r.len() == 0 { return .None }
-    let all: Vec<str> = []
-    for i in 0..4u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
-    .Some(Joined { team: garden.core.Team { url: all[0].clone(), token: all[1].clone() }, synced: all[2].clone(), trouble: all[3].clone() })
-}
-pub fn Book.team(mut b: Book) -> Option<Joined> needs { std.sys.Fs } fails { Error } { b.team_row(1)? }
-pub fn Book.offer(mut b: Book) -> Option<garden.core.Team> needs { std.sys.Fs } fails { Error } { if b.team_row(2)? is .Some(j) { .Some(j.team.clone()) } else { .None } }
+@derive(std.Json)
+struct OldCase { id: str, name: str = "", was: Vec<str> = [] }
+@derive(std.Json)
+struct OldScenario { id: str, name: str = "", about: str = "", cases: Vec<OldCase> = [], was: Vec<str> = [] }
+@derive(std.Json)
+struct OldApp { id: str, name: str = "", about: str = "", symbol: str = "", on: str = "", scenarios: Vec<OldScenario> = [], was: Vec<str> = [] }
+@derive(std.Json)
+struct OldTicket { id: str, name: str = "", about: str = "", criteria: Vec<str> = [], cases: Vec<str> = [], pr: str = "" }
+@derive(std.Json)
+struct OldCatalog { apps: Vec<OldApp> = [], tickets: Vec<OldTicket> = [] }
 
-pub fn Book.offered(mut b: Book, t: garden.core.Team) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let _ = b.change("INSERT OR REPLACE INTO team VALUES (2, ?, ?, '', '')", [bsqlite.OwnedVal.text(t.url), bsqlite.OwnedVal.text(t.token)], "", "", false)?
-}
-pub fn Book.decline(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM team WHERE id = 2", [], "", "", false)? }
-
-/// A login. In row 1 `secret` renews the team's token, which ends at `until`. Row 2 is one that
-/// somebody is busy with in a browser at `page`: there `secret` asks how it went.
-@derive(Eq, Show)
-pub struct Login { pub url: str, pub issuer: str, pub client: str, pub secret: str, pub page: str = "", pub until: i64 }
-
-fn Book.login_row(mut b: Book, id: i64) -> Option<Login> needs { std.sys.Fs } fails { Error } {
-    let r = b.db.query_params("SELECT url, issuer, client, secret, page, until FROM login WHERE id = ?", [bsqlite.OwnedVal.Int(id)]) catch { e => fail from_db(e) }
-    if r.len() == 0 { return .None }
-    let all: Vec<str> = []
-    for i in 0..5u64 { all.push(if r.cell(0, i) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }) }
-    .Some(Login { url: all[0].clone(), issuer: all[1].clone(), client: all[2].clone(), secret: all[3].clone(), page: all[4].clone(), until: if r.cell(0, 5) is .Some(.Int(n)) { n } else { 0 } })
-}
-pub fn Book.login(mut b: Book) -> Option<Login> needs { std.sys.Fs } fails { Error } { b.login_row(1)? }
-pub fn Book.signing_in(mut b: Book) -> Option<Login> needs { std.sys.Fs } fails { Error } { b.login_row(2)? }
-fn login_values(id: i64, l: Login) -> Vec<bsqlite.OwnedVal> {
-    [bsqlite.OwnedVal.Int(id), bsqlite.OwnedVal.text(l.url), bsqlite.OwnedVal.text(l.issuer), bsqlite.OwnedVal.text(l.client), bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.text(l.page), bsqlite.OwnedVal.Int(l.until)]
-}
-/// Remembers a login that has begun, or with `.None` forgets it.
-pub fn Book.begin_login(mut b: Book, l: Option<Login>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let _ = match l { .Some(x) => b.change("INSERT OR REPLACE INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(2, x), "", "", false)?, .None => b.change("DELETE FROM login WHERE id = 2", [], "", "", false)? }
-}
-/// A new token for the same login. Another process may have renewed it too; either will do.
-pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let _ = b.change("UPDATE login SET secret = ?, until = ? WHERE id = 1", [bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.Int(l.until)], "", "", false)?
-    let _ = b.change("UPDATE team SET token = ? WHERE id = 1", [bsqlite.OwnedVal.text(token)], "", "", false)?
-}
-
-/// Joins a team. A new key for the same team and hub changes nothing else; another hub starts from
-/// the beginning, and gets everything this device has. But what belongs to one team never goes to
-/// another: then this device forgets it first, and refuses while the old team hasn't got all of it.
-pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let old = b.team()?
-    let (same_hub, other_team) = match old {
-        .Some(o) => { let (was, now) = (o.team.holder().team_id(), t.holder().team_id()); (o.team.url == t.url, was != "" && now != "" && was != now) }
-        .None => (false, false)
+/// What an old catalogue holds, as applications and tickets.
+pub fn carried(text: str) -> garden.core.Board fails { std.json.Bad } {
+    let old = std.json.decode<OldCatalog>(text)?
+    let g = garden.core.Board {}
+    for a in old.apps {
+        let app = garden.core.App { id: a.id.clone(), name: a.name.clone(), about: a.about.clone(), symbol: a.symbol.clone(), was: a.was.clone() }
+        for s in a.scenarios {
+            let one = garden.core.Scenario { id: s.id.clone(), name: s.name.clone(), about: s.about.clone(), was: s.was.clone() }
+            for k in s.cases { one.cases.push(garden.core.Case { id: k.id.clone(), name: k.name.clone(), was: k.was.clone() }) }
+            app.scenarios.push(one)
+        }
+        g.apps.push(app)
     }
-    if other_team { b.all_sent()? }
-    b.replace_team(.Some(t.clone()), login.clone(), !same_hub, other_team)?
-}
-/// Leaves the team, and takes what it shared off this device.
-pub fn Book.leave(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    b.all_sent()?
-    b.replace_team(.None, .None, true, true)?
-}
-fn Book.all_sent(mut b: Book) needs { std.sys.Fs } fails { Error } {
-    let n = b.waiting()?
-    if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
-}
-fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, restart: bool, forget: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    b.begin()?
-    let done = false
-    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
-    if forget { for x in ["runs", "catalogues", "asks", "catalogs", "machines"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
-    if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
-    for x in ["team", "login"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
-    if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }
-    if login is .Some(l) { let _ = b.db.exec_params("INSERT INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(1, l)) catch { e => fail from_db(e) } }
-    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
-    done = true
-}
-/// Notes how the last sync went.
-pub fn Book.heard(mut b: Book, trouble: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    if trouble != "" { let _ = b.change("UPDATE team SET trouble = ? WHERE id = 1", [bsqlite.OwnedVal.text(trouble)], "", "", false)?; return }
-    let _ = b.change("UPDATE team SET trouble = '', synced = ? WHERE id = 1", [bsqlite.OwnedVal.text(std.time.format_rfc3339(std.sys.Clock.wall()))], "", "", false)?
-}
-pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs } fails { Error } { sync.local.waiting(mut b.db) catch { e => fail from_sync(e) } }
-
-/// One change in a transaction. With a `table`, the row is queued for the team too.
-fn Book.change(mut b: Book, sql: str, row: Vec<bsqlite.OwnedVal>, table: str, id: str, gone: bool) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    b.begin()?
-    let done = false
-    defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
-    let n = b.db.exec_params(sql, row) catch { e => fail from_db(e) }
-    if n > 0 && table != "" {
-        try { if gone { sync.local.removed(mut b.db, table, id)? } else { sync.local.changed(mut b.db, table, id)? } } catch { sync.local.Error { why } => fail Error { why } }
+    for t in old.tickets {
+        let app = if t.cases.is_empty() { if g.apps.is_empty() { "" } else { g.apps[0].id.clone() } } else { t.cases[0][..t.cases[0].find("/") ?? t.cases[0].len()].clone() }
+        g.tickets.push(garden.core.Ticket { id: t.id.clone(), name: t.name.clone(), app, plan: garden.core.Plan { goal: t.about.clone(), criteria: garden.core.criteria(t.criteria) }, cases: t.cases.clone(), pr: t.pr.clone() })
     }
-    let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
-    done = true
-    n.to_u64()
+    g
 }
 
-/// What came with an app: the catalogue it was built with, and for each application
-/// its newest run of the benchmarks (ID.json) and of the use cases (ID-cases.json).
-pub fn bundled(folder: str) -> (garden.core.Catalog, Vec<garden.core.Record>) needs { std.sys.Fs } {
-    let runs: Vec<garden.core.Record> = []
-    let c = try { garden.core.Catalog.parse(std.sys.Fs.read_text("$folder/catalog.toml")?)? } catch { _ => return (garden.core.Catalog {}, runs) }
-    for a in c.apps {
-        for name in ["${a.id}-cases", "${a.id}"] { try { runs.push(std.json.decode<garden.core.Record>(std.sys.Fs.read_text("$folder/$name.json")?)?) } catch { _ => () } }
-    }
-    (c, runs)
+fn Book.has_table(mut b: Book, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.text_of("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [bsqlite.OwnedVal.text(name)])? != ""
 }
 
-/// Every run, newest first. A row this version can't read is skipped, not fatal.
-pub fn Book.all(mut b: Book) -> Vec<garden.core.Record> needs { std.sys.Fs } fails { Error } {
-    let rows = b.db.query("SELECT record FROM runs ORDER BY started DESC, id LIMIT 500") catch { e => fail from_db(e) }
-    let out: Vec<garden.core.Record> = []
+/// Once, on a database an older Garden wrote: its catalogues become applications and tickets, and
+/// the tables of runs, catalogues and requests go.
+fn Book.carry_over(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if !b.has_table("catalogues")? { return }
+    let rows = b.db.query("SELECT catalog FROM catalogues ORDER BY at DESC, id") catch { e => fail from_db(e) }
+    let before = b.board()?
+    let after = before.clone()
     for i in 0..rows.len() {
-        if rows.cell(i, 0) is .Some(.Text(t)) { try { out.push(std.json.decode_bytes<garden.core.Record>(t)?) } catch { std.json.Bad { .. } => {} } }
+        if rows.cell(i, 0) is .Some(.Text(t)) {
+            let one = carried(std.text.from_utf8_lossy(t)) catch { _ => continue }
+            for a in one.apps { if after.app(a.id) is .None { after.apps.push(a.clone()) } }
+            for t in one.tickets { if after.ticket(t.id) is .None { after.tickets.push(t.clone()) } }
+        }
     }
-    out
+    b.keep(before, after)?
+    for x in ["runs", "catalogues", "catalogs", "asks"] { let _ = b.db.exec("DROP TABLE IF EXISTS $x") catch { e => fail from_db(e) } }
+}
+
+test "an old catalogue is carried over, tickets and all" {
+    let g = carried("{\"apps\":[{\"id\":\"plasma\",\"name\":\"Plasma\",\"on\":\"mac\",\"bench\":\"x\",\"scenarios\":[{\"id\":\"s\",\"name\":\"S\",\"cases\":[{\"id\":\"k\",\"name\":\"K\",\"run\":\"true\"}]}]}],\"tickets\":[{\"id\":\"t\",\"name\":\"T\",\"criteria\":[\"a\",\"b\"],\"cases\":[\"plasma/s/k\"],\"checks\":[]}]}")?
+    assert g.apps[0].scenarios[0].cases[0].name == "K"
+    assert g.tickets[0].app == "plasma" && g.tickets[0].plan.criteria[1].id == "AC-2"
+    g.check()?
 }

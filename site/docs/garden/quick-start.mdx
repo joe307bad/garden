@@ -1,7 +1,7 @@
 ---
 title: "Quick start"
 order: 1
-description: "Describe an application, run its first test and see it in Garden."
+description: "Connect an agent, describe an application, and see its first test result in Garden."
 ---
 
 ## Get the program
@@ -11,44 +11,73 @@ blood build garden.cli.main --target x86_64-unknown-linux-musl -o target/garden
 export PATH="$PWD/target:$PATH"
 ```
 
-## Describe something
+The agent also needs [Robot Framework](https://robotframework.org), `robot`, on the machine where it runs the tests.
 
-Put a `catalog.toml` in your project's folder. Garden doesn't care what the project is written in.
+## Connect an agent
 
-```toml
-[[app]]
-id = "shop"
-name = "Shop"
-about = "An online store."
+Garden is driven by agents. Give yours this in its MCP settings:
 
-[[app.scenario]]
-id = "checkout"
-name = "Buy something"
-
-[[app.scenario.case]]
-id = "pay"
-name = "A card payment goes through"
-run = "sh tests/pay.sh"
-expect_output = "paid"
-
-[[app.scenario.case]]
-id = "refund"
-name = "A payment can be refunded"
+```json
+{
+  "mcpServers": {
+    "garden": { "command": "garden", "args": ["mcp"] }
+  }
+}
 ```
 
-`refund` has no `run`, so it is planned. It keeps Shop from being complete until someone tests it.
+From here on the agent does everything. Below is what it does, so you know what to ask for.
+
+## Describe something
+
+`save_app` adds an application, with where its project and its tests live:
+
+```json
+{
+  "id": "shop",
+  "name": "Shop",
+  "about": "An online store.",
+  "project": { "git": "https://github.com/you/shop.git" },
+  "tests": { "git": "https://github.com/you/shop.git", "folder": "tests" }
+}
+```
+
+`save_scenario` adds a scenario and its use cases:
+
+```json
+{
+  "app": "shop",
+  "id": "checkout",
+  "name": "Buy something",
+  "cases": [
+    { "id": "pay", "name": "A card payment goes through" },
+    { "id": "refund", "name": "A payment can be refunded" }
+  ]
+}
+```
+
+## Write a test
+
+A test is an ordinary file in the tests folder, written as any code is. Its tags tie it to Garden:
+
+```text
+*** Test Cases ***
+A card payment goes through
+    [Tags]    case:shop/checkout/pay    AC-1
+    ...
+```
 
 ## Run it
 
-```sh
-garden run shop/checkout/pay   # one use case
-garden run shop                # all of them
-garden status                  # how far every application is
-garden show shop               # why it isn't finished
-```
-
-`garden run` exits with `0` only if everything it ran passed, so it can hold back a pipeline.
+1. `start_run` with `"app": "shop"` takes this machine's turn. Its answer is the `robot` command to run, with Garden's listener, which records a video and screenshots.
+2. The agent runs that command, or adds `--test NAME` to run one test.
+3. `add_evidence` with the path of `output.xml` records every test in it.
+4. `end_run` lets the next agent on this machine go.
 
 ## Look at it
 
-Results are kept in `~/.garden/garden.db`. The Mac app reads the same file.
+```sh
+garden status        # every application, ticket and queue
+garden show shop     # its scenarios, use cases and tests
+```
+
+Everything is kept in `~/.garden/garden.db`. The Mac app reads the same file.

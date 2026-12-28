@@ -99,6 +99,36 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Random]
     }
     LockedDep {
+      name: "plasma"
+      url: "https://github.com/joe307bad/plasma.git"
+      version: "0.1.0"
+      commit: "4399df7a88f301b446182dc370bb6aec440907ac"
+      hash: "blake3:7183f9e90214fed9d7e01091e3fcbc2d824f959989336695e502731d5bcee6cf"
+      path: "core"
+    }
+    LockedDep {
+      name: "plasma.mac"
+      url: "https://github.com/joe307bad/plasma.git"
+      version: "0.1.0"
+      commit: "4399df7a88f301b446182dc370bb6aec440907ac"
+      hash: "blake3:c85c6beaa4768d6e7c4e904cfc27043866a968307708ef0a1a1057730d41db24"
+      path: "mac"
+      deps: ["plasma"]
+      allow_ffi: true
+      allow_callbacks: ["plasma_links", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
+    }
+    LockedDep {
+      name: "plasma.phone"
+      url: "https://github.com/joe307bad/plasma.git"
+      version: "0.1.0"
+      commit: "4399df7a88f301b446182dc370bb6aec440907ac"
+      hash: "blake3:2892ee60928cca3b1bc15c62331d3a9750ea75d98c2851be91bb52016fab3718"
+      path: "phone"
+      deps: ["plasma"]
+      allow_ffi: true
+      allow_callbacks: ["plasma_phone_awake", "plasma_phone_ready", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab"]
+    }
+    LockedDep {
       name: "schedule"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -1,0 +1,96 @@
+/// What an application needs on a machine before it can be built and tested there: `[[need]]` in its
+/// `garden.toml`. The MCP checks each one, gets ready what it can, and says what a person must do.
+///
+/// ```toml
+/// [[need]]
+/// id = "blood"
+/// name = "Blood 0.0.23"
+/// check = "blood --version"            # works when it is there
+/// expect = "0.0.23"                    # and says this
+/// install = "sh .garden/blood.sh"      # what gets it ready, if anything can
+/// path = ["~/.garden/tools/blood"]     # folders it adds to PATH
+/// help = "See https://..."             # for a person, when nothing here can
+/// ```
+///
+/// Commands are only ever run from the checkout an agent works in. The copy a team shares is to be
+/// read: running it would let anyone in the team run anything on everyone's machines.
+namespace garden.core
+
+@derive(Eq, Show, std.Json)
+pub struct Need { pub id: str, pub name: str, pub check: str, pub expect: str = "", pub install: str = "", pub path: Vec<str> = [], pub help: str = "" }
+
+/// How one need of one application stood on a machine when it was last looked at. `installed`:
+/// Garden got it ready then.
+@derive(Eq, Show, std.Json)
+pub struct Readiness { pub app: str, pub id: str, pub name: str = "", pub ok: bool = false, pub why: str = "", pub help: str = "", pub installed: bool = false, pub at: str = "" }
+
+fn needs_of(doc: toml.Value) -> Vec<Need> fails { Invalid } {
+    let out: Vec<Need> = []
+    for x in doc.get_array("need") ?? [] {
+        let id = toml_need(x, "id", "[[need]]")?
+        let at = "need $id"
+        if !is_id(id) { fail bad(at, "`id` is lower-case letters, digits and hyphens") }
+        for o in out { if o.id == id { fail bad(at, "is there twice") } }
+        toml_keys(x, ["id", "name", "check", "expect", "install", "path", "help"], at)?
+        let n = Need { id, name: toml_need(x, "name", at)?, check: toml_need(x, "check", at)?, expect: x.get_str("expect") ?? "", install: x.get_str("install") ?? "", path: toml_words(x, "path", at)?, help: x.get_str("help") ?? "" }
+        for p in n.path { if !(p.starts_with("~/") || p.starts_with("/")) || p.contains(":") { fail bad(at, "`path` is folders that start with ~/ or /") } }
+        if n.install == "" && n.help == "" { fail bad(at, "needs `install`, or `help` to say what a person must do") }
+        out.push(n)
+    }
+    out
+}
+
+/// Every folder the needs add to PATH, first first, with `~` as `home`.
+pub fn search_path(all: Vec<Need>, home: str) -> str {
+    let out: Vec<str> = []
+    for n in all { for p in n.path { let x = if p.starts_with("~/") { "$home${p[1..]}" } else { p.clone() }; if !among(out, x) { out.push(x) } } }
+    joined(out, ":")
+}
+
+/// Why a need isn't met, from how its check ended and what it said. Empty when it is.
+pub fn Need.lacks(n: Need, code: i64, said: str) -> str {
+    let last = last_line(said)
+    let short = if last.len() > 200 { "a lot" } else { "“$last”" }
+    if code != 0 { return "`${n.check}` failed${if last == "" { "" } else { ": it said $short" }}" }
+    if n.expect != "" && !said.contains(n.expect) { return "`${n.check}` said ${if last == "" { "nothing" } else { short }}, not “${n.expect}”" }
+    ""
+}
+
+/// What an application still lacks on a machine, of what was looked at there.
+pub fn Machine.lacking(m: Machine, app: str) -> Vec<Readiness> { let out: Vec<Readiness> = []; for r in m.ready { if r.app == app && !r.ok { out.push(r.clone()) } }; out }
+pub fn Machine.checked(m: Machine, app: str) -> bool { for r in m.ready { if r.app == app { return true } }; false }
+
+/// The machine once an application was looked at again: what is known of others stays.
+pub fn Machine.diagnosed(m: Machine, app: str, now: Vec<Readiness>) -> Machine {
+    let out = m.clone()
+    out.ready = []
+    for r in m.ready { if r.app != app { out.ready.push(r.clone()) } }
+    for r in now { out.ready.push(r.clone()) }
+    out
+}
+
+const SHOP: str = "[app]\nid = \"shop\"\nname = \"Shop\"\n"
+
+test "a garden.toml names what a machine needs, and a need nobody could meet is refused" {
+    let p = Project.parse("$SHOP[[need]]\nid = \"tool\"\nname = \"Tool 2\"\ncheck = \"tool --version\"\nexpect = \"2.\"\ninstall = \"sh get.sh\"\npath = [\"~/tools\", \"/opt/x\"]\n")?
+    assert p.needs.len() == 1 && p.needs[0].install == "sh get.sh" && search_path(p.needs, "/Users/ada") == "/Users/ada/tools:/opt/x"
+    // It is kept with the application, so people see it before any machine was looked at.
+    assert Board {}.synced(p, Source { repo: "me/shop" }, "2026-12-01T00:00:00Z")?.apps[0].needs == p.needs
+    for wrong in ["id = \"a\"\nname = \"A\"\ncheck = \"a\"\n", "id = \"a\"\nname = \"A\"\nhelp = \"h\"\n", "id = \"a\"\nname = \"A\"\ncheck = \"a\"\nhelp = \"h\"\npath = [\"bin\"]\n", "id = \"a\"\nname = \"A\"\ncheck = \"a\"\nhelp = \"h\"\nchek = \"b\"\n", "id = \"a\"\nname = \"A\"\ncheck = \"a\"\nhelp = \"h\"\n[[need]]\nid = \"a\"\nname = \"B\"\ncheck = \"b\"\nhelp = \"h\"\n"] {
+        let r = try Project.parse("$SHOP[[need]]\n$wrong")
+        assert r is .Err(_)
+    }
+}
+
+test "a need is met when its check works and says what is expected" {
+    let n = Need { id: "tool", name: "Tool 2", check: "tool --version", expect: "2." }
+    assert n.lacks(0, "tool 2.1\n") == ""
+    assert n.lacks(0, "tool 1.9\n").contains("not “2.”") && n.lacks(127, "tool: not found\n").contains("tool: not found")
+}
+
+test "looking at one application again leaves what is known of the others" {
+    let m = Machine { name: "mac", ready: [Readiness { app: "shop", id: "tool" }, Readiness { app: "blog", id: "pen", ok: true }] }
+    assert m.lacking("shop").len() == 1 && m.lacking("blog").is_empty() && !m.checked("other")
+    let after = m.diagnosed("shop", [Readiness { app: "shop", id: "tool", ok: true }])
+    assert after.lacking("shop").is_empty() && after.checked("blog") && after.ready.len() == 2
+}

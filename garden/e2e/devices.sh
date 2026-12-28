@@ -24,18 +24,14 @@ SYNC_PORT=18439 SYNC_LOGIN=http://127.0.0.1:18449/realms/garden SYNC_LOGIN_CLIEN
 n=0; until grep -q 'listening' "$work/other.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "the second Sync didn't start"; sleep 1; done
 key() { sync-service token "$1" 1 team=home; }
 desk() { ( cd "$work/shop"; GARDEN_INSTANCE=desk GARDEN_DB="$work/desk.db" garden "$@" ); }
-mkdir -p "$work/shop" "$HOME/.garden"; cat > "$work/shop/catalog.toml" <<'T'
-[[app]]
-id = "shop"
-name = "Shop"
-[[app.scenario]]
-id = "buy"
-name = "Buy"
-[[app.scenario.case]]
-id = "pay"
-name = "Pay"
-run = "true"
-T
+mkdir -p "$work/shop" "$HOME/.garden"
+# `add ID`: an application called ID, added elsewhere as an agent adds one, and sent to the hub.
+add() {
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"save_app\",\"arguments\":{\"id\":\"$1\",\"name\":\"$1\"}}}"
+  } | desk mcp >/dev/null 2>&1
+}
 desk join "http://127.0.0.1:18437/#$(key desk)"; desk status >/dev/null
 
 # Types TEXT in the Mac app's field and presses the button called TITLE.
@@ -77,8 +73,8 @@ open -n --env "GARDEN_DB=$macdb" "$mac"; sleep 4; open -a "$mac" "garden://join?
 wait_for "a link opens the Mac app and is offered" "$macdb" "$offer" 1 20; sleep 2; screencapture -x "$out/garden-mac-join.png"
 wait_for "the Mac joined nothing unasked" "$macdb" "$joined" 0 2; pkill -x "$name"; sleep 1
 GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; open -n --env "GARDEN_DB=$macdb" "$mac" --args --show team; sleep 3
-desk run shop --candidate for-the-mac >/dev/null
-wait_for "a run made elsewhere reaches the open Mac app" "$macdb" "select count(*) from runs where candidate = 'for-the-mac'" 1 40
+add for-the-mac
+wait_for "an application added elsewhere reaches the open Mac app" "$macdb" "select count(*) from apps where id = 'for-the-mac'" 1 40
 screencapture -x "$out/garden-mac-team.png"
 type_and_press 127.0.0.1:18439 "Use This Hub"
 moved="select count(*) from team where id = 1 and url = 'http://127.0.0.1:18439' and trouble = '' and synced <> ''"
@@ -88,11 +84,11 @@ wait_for "the Mac app uses the hub whose address was typed" "$macdb" "$moved" 1 
 n=0; until curl -fs -o /dev/null http://127.0.0.1:18449/realms/garden; do n=$((n+1)); [ $n -lt 120 ] || { tail -20 "$work/keycloak.log"; fail "Keycloak didn't start"; }; sleep 1; done
 logindb="$macdb-login.db"; sleep 1; open -n --env "GARDEN_DB=$logindb" "$mac" --args --show team; sleep 3; type_and_press 127.0.0.1:18439 "Sign In"
 allow "$logindb" "the Mac app"; wait_for "somebody signed in on the Mac" "$logindb" "$signed_in" 1 40
-wait_for "their team's runs are on the Mac" "$logindb" "select count(*) from runs where candidate = 'for-the-mac'" 1 10
+wait_for "what their team has is on the Mac" "$logindb" "select count(*) from apps where id = 'for-the-mac'" 1 10
 sleep 2; osascript -e "tell application \"$name\" to activate" || true; sleep 1; screencapture -x "$out/garden-mac-signed-in.png"; pkill -x "$name"
 
 # --- the iPhone app
-runtime=$(xcrun simctl list runtimes ios | awk '/^iOS 26/ && !/unavailable/{id=$NF} END{print id}')
+runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
 launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
 # iOS asks whether to open a link in the app; this simulator is told yes beforehand.
@@ -105,8 +101,8 @@ wait_for "the iPhone joined nothing unasked" "$phonedb" "$joined" 0 2
 xcrun simctl terminate "$phone" "$id"; sqlite3 -cmd '.timeout 3000' "$phonedb" 'delete from team'
 xcrun simctl openurl "$phone" "garden://join?http://127.0.0.1:18437&$(key phone)"; wait_for "a link that starts the iPhone app is offered" "$phonedb" "$offer" 1 20
 xcrun simctl terminate "$phone" "$id"; GARDEN_DB=$phonedb garden join "http://127.0.0.1:18437/#$(key phone)"
-desk run shop --candidate for-the-phone >/dev/null; launch -PlasmaOpen team
-wait_for "opening the iPhone app fetches the news" "$phonedb" "select count(*) from runs where candidate = 'for-the-phone'" 1 20
+add for-the-phone; launch -PlasmaOpen team
+wait_for "opening the iPhone app fetches the news" "$phonedb" "select count(*) from apps where id = 'for-the-phone'" 1 20
 sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-team.png"
 xcrun simctl terminate "$phone" "$id"; launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 12
 wait_for "the iPhone app uses the hub whose address was typed" "$phonedb" "$moved" 1 30; sleep 1; xcrun simctl io "$phone" screenshot "$out/garden-phone-moved.png"
