@@ -11,6 +11,7 @@ usage: garden mcp                         serves Garden to an agent, over standa
        garden join LINK                   shares with a team from now on; its hub gives the link
        garden sync [--watch]              sends and fetches now, or until stopped
        garden listener FILE               writes the Robot listener that records runs
+       garden progress TURN FILE          for that listener: how far the run in FILE has come
 PATH is app, app/scenario or app/scenario/case.
 all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
 Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.
@@ -130,7 +131,31 @@ pub fn main() -> u8 {
                 std.sys.write_text(argv[1], LISTENER) catch { e => return complain("$e") }
                 return 0
             }
+            "progress" => return progress(argv)
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
     }
+}
+
+/// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
+fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    if argv.len() < 3 { return complain("usage: garden progress TURN FILE") }
+    let live = try { std.json.decode<garden.core.Live>(std.sys.Fs.read_text(argv[2])?)? } catch { _ => return complain("${argv[2]} can't be read") }
+    live.at = now()
+    try {
+        let book = open(argv)?
+        defer book.close()
+        if !keep_progress(argv, mut book, argv[1], live)? { return complain("there is no turn ${argv[1]}") }
+        // The next step says it again, so a hub that is away costs nothing but this moment.
+        let _ = garden.team.meet(mut book, 3000, 0)?
+        0
+    } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
+}
+
+/// Under the lock, so a turn that is just ending doesn't come back.
+fn keep_progress(argv: Vec<str>, mut book: garden.records.Book, turn: str, live: garden.core.Live) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let held = lock(argv)?
+    defer held.release()
+    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = live.clone(); book.put_turn(u)?; return true } }
+    false
 }

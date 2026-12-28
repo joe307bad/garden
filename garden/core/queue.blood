@@ -8,6 +8,25 @@ namespace garden.core
 pub struct Turn {
     pub id: str, pub machine: str, pub app: str, pub branch: str = "", pub commit: str = "", pub ticket: str = "", pub agent: str = ""
     pub pid: u64 = 0, pub asked: str, pub started: str = ""
+    /// The Robot run that goes on in this turn, or the last one that did.
+    pub live: Live = Live {}
+}
+
+/// One test of a run: its steps as its file has them, and which one it is at, or stopped at.
+/// `state` is empty until it starts, then "running", "passed", "failed" or "skipped".
+@derive(Eq, Show, std.Json)
+pub struct LiveTest { pub name: str, pub steps: Vec<str> = [], pub step: u64 = 0, pub state: str = "" }
+
+/// A Robot run as it goes on, told by Garden's listener with every step, and every quarter of a
+/// minute in between. `at` is when it was last heard from.
+@derive(Eq, Show, std.Json)
+pub struct Live { pub running: bool = false, pub at: str = "", pub tests: Vec<LiveTest> = [] }
+
+/// The test a run is at: the one that is running, or else the last that ended.
+pub fn Live.test(l: Live) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..l.tests.len() { if l.tests[i].state == "running" { return .Some(i) }; if l.tests[i].state != "" { last = .Some(i) } }
+    last
 }
 
 /// A machine as the team last heard of it, and how it stood with what applications need.

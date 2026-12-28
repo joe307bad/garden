@@ -140,6 +140,28 @@ def digest(path):
     return h.hexdigest()
 
 
+def steps_of(test):
+    """What a test does, in order: its setup, the lines of its body, and its teardown."""
+    out = [test.setup] if test.has_setup else []
+    out += [x for x in test.body if type(x).__name__ != 'Error']
+    return out + ([test.teardown] if test.has_teardown else [])
+
+
+def said(step):
+    """A step in one short line, as its file has it."""
+    kind = str(getattr(step, 'type', '')).upper()
+    if kind == 'IF/ELSE ROOT' and len(step.body):
+        text = 'If ' + str(getattr(step.body[0], 'condition', ''))
+    elif kind in ('KEYWORD', 'SETUP', 'TEARDOWN'):
+        text = ' '.join([*getattr(step, 'assign', ()), step.name or '', *[str(a) for a in step.args]])
+        if kind != 'KEYWORD':
+            text = kind.capitalize() + ': ' + text
+    else:
+        text = str(step)
+    text = ' '.join(text.split())
+    return text if len(text) <= 120 else text[:119] + '…'
+
+
 LOCKED = 'the screen was locked, and the application drew no picture of its window: the test must start it directly, and Xcode must be installed'
 
 
@@ -170,6 +192,9 @@ class garden_listener:
                 getattr(Quartz, name)
         except Exception:
             pass
+        self.live = None
+        self.at = None
+        self.steps = {}
         # Where the applications under test put the pictures they draw of themselves.
         self.own = ''
         try:
@@ -464,15 +489,82 @@ class garden_listener:
             return os.path.relpath(path, self.folder()), ''
         return '', (err or b'').decode(errors='replace').strip() or 'the recording came out empty'
 
+    # How the run goes, for people who watch: the steps of every test as its file has them, and the
+    # one it is at. `garden progress` keeps that and tells the team, from a thread of its own, so a
+    # slow hub never holds a test up. Only the newest state is ever sent.
+
+    def begin_telling(self, suite):
+        self.turn = os.environ.get('GARDEN_TURN', '')
+        if not self.turn or self.live is not None:
+            return
+        self.live = {'running': True, 'tests': [{'name': t.name, 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': ''} for t in suite.all_tests]}
+        self.places = {t.id: i for i, t in enumerate(suite.all_tests)}
+        self.news, self.done = threading.Event(), False
+        self.teller = threading.Thread(target=self.telling, daemon=True)
+        self.teller.start()
+        self.news.set()
+
+    def telling(self):
+        while not self.done:
+            self.news.wait(15)
+            self.news.clear()
+            if not self.done:
+                self.tell()
+                time.sleep(0.5)
+
+    def tell(self):
+        path = os.path.join(self.folder(), 'garden', 'live.json')
+        env = {k: v for k, v in os.environ.items() if not k.startswith('DYLD_')}
+        try:
+            with open(path, 'w') as f:
+                json.dump(self.live, f)
+            subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        except Exception:
+            pass  # Nobody is watching, then; the test goes on.
+
+    def reach(self, item):
+        """The step `item` is, or is inside of. What a step does itself says nothing new."""
+        if self.live is None or self.at is None:
+            return
+        while item is not None:
+            step = self.steps.get(id(item), self.steps.get((type(item).__name__, getattr(item, 'lineno', None))))
+            if step is not None:
+                if self.at['step'] != step:
+                    self.at['step'] = step
+                    self.news.set()
+                return
+            item = getattr(item, 'parent', None)
+
     # Robot's calls.
+
+    def start_suite(self, data, result):
+        if data.parent is None:
+            self.folder()
+            self.begin_telling(data)
+
+    def start_for(self, data, result):
+        self.reach(data)
+
+    start_while = start_if = start_try = start_group = start_var = start_for
 
     def start_test(self, data, result):
         self.now = {'longname': result.longname, 'shots': [], 'video': '', 'no_video': ''}
         self.started = time.time()
         self.depth = 0
+        if self.live is not None:
+            self.steps = {}
+            for i, x in enumerate(steps_of(data)):
+                self.steps[id(x)] = i
+                if getattr(x, 'lineno', None):
+                    self.steps[(type(x).__name__, x.lineno)] = i
+            self.at = self.live['tests'][self.places[data.id]] if data.id in self.places else None
+            if self.at is not None:
+                self.at['state'] = 'running'
+                self.news.set()
         self.video, self.why = self.record('test-%d' % (len(self.tests) + 1))
 
     def start_keyword(self, data, result):
+        self.reach(data)
         # A teardown closes what the test opened: the last look at it is now.
         if self.depth == 0 and self.now is not None and str(getattr(data, 'type', '')).upper() == 'TEARDOWN':
             self.shot('before the teardown')
@@ -495,6 +587,10 @@ class garden_listener:
         self.depth -= 1
 
     def end_test(self, data, result):
+        if self.live is not None and self.at is not None:
+            self.at['state'] = {'PASS': 'passed', 'SKIP': 'skipped'}.get(result.status, 'failed')
+            self.at = None
+            self.news.set()
         self.shot('the end')
         self.now['video'], self.now['no_video'] = self.stop()
         self.now.pop('_last', None)
@@ -507,6 +603,12 @@ class garden_listener:
             self.stop()
         if self.out is not None:
             self.save()
+        if self.live is not None:
+            self.done = True
+            self.news.set()
+            self.teller.join(20)
+            self.live['running'] = False
+            self.tell()
         if self.own:
             shutil.rmtree(self.own, ignore_errors=True)
 "##

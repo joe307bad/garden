@@ -155,6 +155,14 @@ fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.
     out
 }
 
+/// Where a run is: its test, and the step that test is at.
+fn at_step(l: garden.core.Live) -> str {
+    if !l.running { return "" }
+    let i = l.test() ?? return ", starting"
+    let x = l.tests[i]
+    ", at test ${i + 1} of ${l.tests.len()}, ${x.name}${if x.step < x.steps.len() { ", step ${x.step + 1} of ${x.steps.len()}: ${x.steps[x.step]}" } else { "" }}"
+}
+
 fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> str {
     let names: Vec<str> = []
     for m in machines { names.push(m.name.clone()) }
@@ -166,7 +174,7 @@ fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> s
         let seen: str = ""
         for m in machines { if m.name == n { seen = m.at.clone() } }
         out.push("  $n${if seen == "" { "" } else { ", last heard from $seen" }}: ${if q.is_empty() { "nothing" } else { "" }}\n")
-        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}\n") }
+        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}${at_step(t.live)}\n") }
     }
     out
 }
@@ -368,6 +376,14 @@ fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.
     .None
 }
 
+fn whole(path: str) -> str needs { std.sys.Process, std.sys.Clock } { if path.starts_with("/") { path.clone() } else { "${last_line(run("pwd").output)}/$path" } }
+/// This very program, for the listener to say how a run goes, or `garden` when that can't be told.
+fn own_path() -> str needs { std.sys.Process, std.sys.Clock } {
+    let pid = std.sys.Process.pid()
+    let found = last_line(run("if [ -e /proc/$pid/exe ]; then readlink /proc/$pid/exe; else p=$$(ps -o comm= -p $pid); case $$p in /*) echo \"$$p\" ;; */*) echo \"$$PWD/$$p\" ;; *) command -v \"$$p\" ;; esac; fi").output)
+    if found == "" { "garden" } else { found }
+}
+
 fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { garden.core.Invalid } {
     let path = "${std.path.parent(book_path(argv)) ?? "."}/robot/$LISTENER_NAME"
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
@@ -416,7 +432,7 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let tests_dir = p.tests.clone()
     let lines = "It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
+    lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}GARDEN_TURN=${t.id} GARDEN_DB=${quote(whole(book_path(argv)))} GARDEN_BIN=${quote(own_path())} robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
     lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn while you fix and rerun; call end_run when you are done.")
     lines
 }

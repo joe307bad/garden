@@ -38,6 +38,32 @@ fn redraw(this: plasma.phone.Obj, at: str, toast: Option<plasma.Toast>, typed: s
     if m.path() == at { plasma.phone.update(this, m.here(), garden.app.draw(m)) }
 }
 
+/// Draws the first screens of the other main views again; the one that is showing stays as it is.
+fn renew(this: plasma.phone.Obj, m: garden.app.Model, at: str) needs { plasma.phone.Kit } {
+    let toast = m.toast.clone()
+    let showing = m.clone()
+    showing.go(at)
+    for i in 0..VIEWS {
+        if i == showing.view { continue }
+        let x = m.clone()
+        garden.app.on(mut x, plasma.Msg { kind: garden.app.VIEW, arg: i })
+        x.toast = toast.clone()
+        plasma.phone.renew(this, i, garden.app.NAME, garden.app.draw(x))
+    }
+}
+
+/// Whether the place at `at` shows the same in both. Drawing it again goes back to its top, so a
+/// change elsewhere waits until there is one here.
+fn same(before: garden.app.Model, after: garden.app.Model, at: str) -> bool {
+    let (a, b) = (before.clone(), after.clone())
+    a.go(at)
+    b.go(at)
+    a.now = b.now.clone()
+    a.toast = .None
+    b.toast = .None
+    garden.app.draw(a) == garden.app.draw(b)
+}
+
 /// Which place is on top, by its path: numbers change when the catalogue does.
 fn place(this: plasma.phone.Obj) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
     let m = load()
@@ -142,6 +168,12 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
             }
             garden.app.HIDE => redraw(this, place(this), .None)
             garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE => {
+                // In view, it keeps looking: often while agents test, now and then otherwise.
+                if m.kind == garden.app.TICK {
+                    plasma.phone.later(this, m, if load().turns.len() > 0 { 3.0 } else { 15.0 })
+                    // Drawing again would take away what somebody is writing.
+                    if plasma.phone.here(this) is .Some(x) { if x.kind == garden.app.EDIT { return } }
+                }
                 let at = place(this)
                 let before = load()
                 let busy = before.team.page != ""
@@ -154,6 +186,10 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 // Drawing again would take away what somebody is typing.
                 if m.kind == garden.app.TICK && at == "team" && !busy && !told && plasma.phone.typed(this) != load().team.hub { return }
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                if m.kind == garden.app.TICK && !busy && !told && same(before, after, at) {
+                    if done.changed { renew(this, after, at) }
+                    return
+                }
                 if done.changed || told || !done.reached || busy && done.why != "" { redraw(this, at, after.toast, "", if busy { done.why } else { "" }) }
                 // Back before the browser was done, or no answer: look again, as nothing else would.
                 if m.kind == garden.app.TICK && busy && !done.changed && load().team.page != "" { plasma.phone.later(this, m, 5.0) }

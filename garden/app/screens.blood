@@ -29,6 +29,8 @@ pub struct Model {
     /// Which part of a use case is showing: one of `PARTS`, by number.
     pub part: u64 = 0
     pub tracked: Tracked = Tracked {}
+    /// The turn whose run is showing, in Queues.
+    pub run: Option<str> = .None
 }
 
 /// What Track shows on this device: every application but the `hidden` ones, so a new one shows,
@@ -73,6 +75,8 @@ pub const TRACK_SORT: u32 = 28
 pub const TRACK_APP: u32 = 29
 pub const TRACK_FOLD: u32 = 30
 pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD }
+/// Opens the run that goes on in turn `arg`.
+pub const RUN: u32 = 31
 const SORTS: [str; 3] = ["Added", "Name", "Progress"]
 const BY_NAME: u64 = 1
 const BY_PROGRESS: u64 = 2
@@ -134,7 +138,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == TEAM_VIEW }
 pub fn Model.path(m: Model) -> str {
     if m.team_open() { return "team" }
     if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
-    if m.view == QUEUES { return "queues" }
+    if m.view == QUEUES { return if m.run is .Some(id) { "queues/$id" } else { "queues" } }
     if m.spots.is_empty() { return "apps" }
     let at = m.spots[m.showing]
     let part = if at.case is .Some(_) && m.part != DETAILS { "#${PARTS[m.part]}" } else { "" }
@@ -148,7 +152,11 @@ pub fn Model.go(mut m: Model, path: str) {
     }
     if path == "team" { turn(mut m, TEAM_VIEW); return }
     if path == "apps" { turn(mut m, APPS); return }
-    if path == "queues" { turn(mut m, QUEUES); return }
+    if path == "queues" || path.starts_with("queues/") {
+        turn(mut m, QUEUES)
+        if path.len() > 7 { m.run = .Some(path[7..].clone()) }
+        return
+    }
     // A use case's part, after `#`.
     let h = path.find("#") ?? path.len()
     let part: u64 = DETAILS
@@ -170,11 +178,12 @@ fn place(mut m: Model, i: u64) {
     m.showing = i
     if at.scenario is .Some(_) { m.scenario = at.scenario } else if at.app != was { m.scenario = .None }
 }
-fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.all = false; m.editing = false }
+fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.run = .None; m.all = false; m.editing = false }
 
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
+    if m.run is .Some(id) { for i in 0..m.turns.len() { if m.turns[i].id == id { return plasma.Msg { kind: RUN, arg: i } } } }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
 }
 /// Every screen there is, the first of each section included.
@@ -182,6 +191,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    for i in 0..m.turns.len() { out.push(plasma.Msg { kind: RUN, arg: i }) }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }); if m.spots[i].scenario is .None { out.push(plasma.Msg { kind: ALL, arg: i }) } }
     out
 }
@@ -601,6 +611,13 @@ fn queues(m: Model, mut s: plasma.Screen) {
         if q.is_empty() { items.push(plasma.note("Nothing is running${if seen == "" { "" } else { ". Last heard from ${moment(seen)}" }}")) }
         for t in q {
             let running = t.started != ""
+            // A run that says how far it is can be followed.
+            if t.live.tests.len() > 0 {
+                let i = place_of(m, t.id)
+                let on = runs(m, t)
+                items.push(.Link { title: "${app_name(m, t.app)}: ${if on { progress(t) } else { "not running now" }}", note: "${t.agent}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}", symbol: if on { plasma.Symbol.Play } else { plasma.Symbol.Clock }, color: if on { plasma.Color.Accent } else { plasma.Color.Secondary }, spoken: .Decorative, message: plasma.Msg { kind: RUN, arg: i } })
+                continue
+            }
             let what = "${titled(t.app)}${if t.branch == "" { "" } else { ", ${t.branch}" }}${if t.commit == "" { "" } else { " at ${short(t.commit)}" }}"
             items.push(.Row { space: .Snug, items: [
                 .Image { symbol: if running { plasma.Symbol.Play } else { plasma.Symbol.Clock }, color: if running { plasma.Color.Accent } else { plasma.Color.Secondary }, spoken: .Says { text: if running { "running" } else { "waiting" } } }
@@ -610,6 +627,61 @@ fn queues(m: Model, mut s: plasma.Screen) {
         }
         s.body.push(.Group { title: n.clone(), items })
     }
+}
+
+/// A run says something every quarter of a minute: one that has been silent this long is over,
+/// whatever it said last.
+const SILENT: u64 = 60
+fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + SILENT) }
+fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.len() { if runs(m, m.turns[i]) { out.push(i) } }; out }
+
+fn place_of(m: Model, turn: str) -> u64 { for i in 0..m.turns.len() { if m.turns[i].id == turn { return i } }; 0 }
+
+/// Where a run is, in a few words.
+fn progress(t: garden.core.Turn) -> str {
+    let i = t.live.test() ?? return "Starting"
+    let x = t.live.tests[i]
+    "Test ${i + 1} of ${t.live.tests.len()}${if x.steps.is_empty() || x.state != "running" { "" } else { ", step ${x.step + 1} of ${x.steps.len()}" }}"
+}
+fn live_state(state: str) -> (plasma.Symbol, plasma.Color, str) {
+    match state {
+        "running" => (plasma.Symbol.Play, plasma.Color.Accent, "running"), "passed" => (plasma.Symbol.Check, plasma.Color.Good, "passed")
+        "failed" => (plasma.Symbol.Failed, plasma.Color.Bad, "failed"), "skipped" => (plasma.Symbol.Dashed, plasma.Color.Secondary, "skipped"), _ => (plasma.Symbol.Circle, plasma.Color.Secondary, "not yet")
+    }
+}
+fn live_row(state: str, text: str, now: bool) -> plasma.View {
+    let (symbol, color, said) = live_state(state)
+    .Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: said } }, plasma.text(text, if now { .Headline } else { .Body })] }
+}
+
+/// A run as it goes on: the steps of the test it is at, as its file has them, then every test.
+fn run_page(m: Model, id: str) -> plasma.Screen {
+    for t in m.turns {
+        if t.id != id { continue }
+        let on = runs(m, t)
+        let s = screen(m, "${app_name(m, t.app)} Tests")
+        s.subtitle = "${if on { progress(t) } else if t.started == "" { "Waiting for its turn" } else if t.live.tests.is_empty() { "Not running yet" } else { "Not running now" }}${if t.branch == "" { "" } else { ", ${t.branch}" }}${if t.commit == "" { "" } else { " at ${short(t.commit)}" }}, by ${t.agent} on ${t.machine}"
+        if t.live.test() is .Some(i) {
+            let x = t.live.tests[i]
+            let items: Vec<plasma.View> = []
+            for n in 0..x.steps.len() {
+                let state = if x.state == "passed" || n < x.step { "passed" } else if n > x.step { "" } else if x.state == "running" && !on { "" } else { x.state.clone() }
+                items.push(live_row(state, x.steps[n], n == x.step && x.state == "running" && on))
+            }
+            if items.is_empty() { items.push(plasma.note("This test has no steps")) }
+            s.body.push(.Group { title: if x.name == "" { "Test" } else { x.name.clone() }, items })
+        }
+        if t.live.tests.len() > 0 {
+            let items: Vec<plasma.View> = []
+            for x in t.live.tests { items.push(live_row(if x.state == "running" && !on { "" } else { x.state.clone() }, x.name, false)) }
+            s.body.push(.Group { title: "All Tests", items })
+        } else { s.body.push(plasma.note("Its steps show here when the agent starts the tests.")) }
+        return s
+    }
+    let s = screen(m, "Run")
+    s.body.push(plasma.text("This run is over", .Title2))
+    s.body.push(plasma.note("Its results are with the application's use cases, in Apps."))
+    s
 }
 
 /// Every ticket in one list: a column for each gate any of them has, with a dot for how the ticket
@@ -890,8 +962,13 @@ fn hub_setting(t: Team, mut s: plasma.Screen) {
 
 pub fn draw(m: Model) -> plasma.Screen {
     let s = draw_view(m)
-    // Others' agents change things all the time when there is a team, and a sign-in finishes by itself.
-    if m.team.hub != "" || m.team.page != "" || m.turns.len() > 0 { s.follow = .Some(plasma.Msg { kind: TICK }) }
+    // Agents change things all the time, here and in a team, and a sign-in finishes by itself.
+    s.follow = .Some(plasma.Msg { kind: TICK })
+    // While tests run a dot pulses beside the views, on every screen: to the run, or to the queues
+    // when there are several.
+    let runs = runs_now(m)
+    if runs.len() == 1 { s.live = .Some(plasma.Live { title: "${app_name(m, m.turns[runs[0]].app)} Tests Running", message: plasma.Msg { kind: RUN, arg: runs[0] } }) }
+    if runs.len() > 1 { s.live = .Some(plasma.Live { title: "${runs.len()} Test Runs", message: plasma.Msg { kind: VIEW, arg: QUEUES } }) }
     s
 }
 
@@ -902,7 +979,12 @@ fn draw_view(m: Model) -> plasma.Screen {
         if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
         return s
     }
-    if m.view == QUEUES { let s = screen(m, "Queues"); queues(m, mut s); return s }
+    if m.view == QUEUES {
+        if m.run is .Some(id) { return run_page(m, id) }
+        let s = screen(m, "Queues")
+        queues(m, mut s)
+        return s
+    }
     if m.spots.is_empty() { let s = screen(m, "Apps"); nothing(mut s); return s }
     let at = m.spots[m.showing]
     let a = m.board.apps[at.app]
@@ -928,6 +1010,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
         TEAM => turn(mut m, TEAM_VIEW)
+        RUN => if msg.arg < m.turns.len() { turn(mut m, QUEUES); m.run = .Some(m.turns[msg.arg].id.clone()) }
         REFRESH => m.syncing()
         HIDE => m.toast = .None
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
@@ -1030,7 +1113,7 @@ test "every screen Garden can show passes Plasma's audit" {
                 m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
-                m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
+                m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits" }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }
@@ -1083,6 +1166,44 @@ test "the sidebar chooses an application and a scenario, and lists their use cas
     assert chosen(m)[0] == "Car" && rows(m).is_empty() && draw(m).choices.len() == 2 && draw(m).choices[1].picks.len() == 1
 }
 
+test "a dot says that tests are running, and leads to the step they are at" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    let going = garden.core.Live { running: true, at: "2026-12-27T13:00:20Z", tests: [garden.core.LiveTest { name: "first", steps: ["Open It"], state: "passed" }, garden.core.LiveTest { name: "second", steps: ["Build It", "Press Go", "Should Move"], step: 1, state: "running" }, garden.core.LiveTest { name: "third" }] }
+    m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }]
+    // A turn alone is no run.
+    assert draw(m).live is .None
+    m.turns[0].live = going.clone()
+    let dot = draw(m).live ?? return assert false
+    assert dot.title == "Engine Tests Running" && m.path() == "track"
+    on(mut m, dot.message)
+    let s = draw(m)
+    assert m.path() == "queues/a" && s.subtitle.starts_with("Test 2 of 3, step 2 of 3") && plasma.audit(s) == []
+    // What is done, what is now, and what is still to come.
+    let body = "${s.body}"
+    let (one, two, three) = (body.find("Build It") ?? 0, body.find("Press Go") ?? 0, body.find("Should Move") ?? 0)
+    assert one > 0 && body[..one].contains("passed") && body[one..two].contains("running") && body[two..three].contains("not yet")
+    // Back leads to where it was pressed, and the page is found again after a refresh.
+    on(mut m, plasma.Msg { kind: BACK })
+    assert m.path() == "track"
+    m.go("queues/a")
+    assert m.here() == plasma.Msg { kind: RUN, arg: 0 }
+    // Silent for too long: it was cut off, and says so instead of pulsing for ever.
+    m.now = "2026-12-27T13:02:00Z"
+    assert draw(m).live is .None && draw(m).subtitle.starts_with("Not running now")
+    // Two at once lead to the queues.
+    m.now = "2026-12-27T13:00:30Z"
+    let other = m.turns[0].clone()
+    other.id = "b"
+    other.app = "car"
+    m.turns.push(other)
+    assert (draw(m).live ?? dot).message == plasma.Msg { kind: VIEW, arg: QUEUES }
+    // The turn has ended while somebody looked.
+    m.turns = []
+    assert m.path() == "queues/a" && "${draw(m).body}".contains("This run is over") && plasma.audit(draw(m)) == []
+}
+
 test "how long ago reads in a few characters" {
     assert ago("2026-12-27T15:00:00Z", "2026-12-27T14:59:30Z") == "30s" && ago("2026-12-27T15:00:00Z", "2026-12-27T14:15:00.123Z") == "45m"
     assert ago("2026-12-27T15:00:00Z", "2026-12-25T15:00:00Z") == "2d" && ago("2027-03-01T00:00:00Z", "2026-12-27T00:00:00Z") == "9w"
@@ -1131,7 +1252,8 @@ test "a refresh and a rename both lead back to the same place, and a bad choice 
 test "Garden has nothing to press but Refresh, and keeps up while others work" {
     let (g, tests) = sample()
     let m = Model.new(g, tests)
-    assert draw(m).tools.is_empty() && draw(m).follow is .None
+    // Also alone and with nothing going on: an agent on this machine may begin at any time.
+    assert draw(m).tools.is_empty() && draw(m).follow is .Some(_) && draw(m).live is .None
     m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", asked: "2026-12-27T13:00:00Z" }]
     assert draw(m).follow is .Some(_)
     m.turns = []

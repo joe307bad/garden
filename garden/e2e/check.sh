@@ -69,6 +69,15 @@ case $1 in
     ! grep -i "busy\|isError" read? wrote? > turned || fail "somebody was turned away $(wc -l < turned) times: $(head -2 turned)"
     [ "$(cat wrote? | grep -c "1 passed, 0 failed")" = 24 ] || fail "not every run was recorded"
     out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i (t$i)"; done ;;
+  live) # While Robot runs, everybody can see which step it is at, as the test's file has it.
+    command -v robot >/dev/null || { echo "live: skipped, it needs Robot Framework"; exit 0; }
+    printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Log    before\n    FOR    ${i}    IN    1    2\n        Sleep    2s\n    END\n    Log    after\nIt refunds\n    Fail    no money\n' > tests/shop.robot
+    shop; mkfifo ask; garden mcp < ask > said & exec 3> ask; { hello; call 1 'start_run {"app":"shop","agent":"Tester"}'; } >&3
+    n=0; until grep -q 'robot --listener' said; do n=$((n+1)); [ $n -lt 50 ] || fail "no turn: $(cat said)"; sleep 0.2; done
+    run=$(grep -o "cd '[^\\]*robot --listener [^\\]*" said | head -1); sh -c "$run" > robot.log 2>&1 & r=$!
+    n=0; until garden status | grep -q 'at test 1 of 2, It pays, step 2 of 3: FOR'; do n=$((n+1)); [ $n -lt 60 ] || fail "it doesn't say where it is: $(garden status; tail -3 robot.log)"; sleep 0.1; done
+    wait $r || true; hasnt "$(garden status)" "at test"; has "$(garden status)" "running: shop"
+    exec 3>&-; wait; hasnt "$(garden status)" "running: shop" ;;
   locked) # With the screen locked, as when the lid is closed, a Mac application's window is still recorded.
     [ "$(uname)" = Darwin ] && command -v robot >/dev/null && command -v ffmpeg >/dev/null || { echo "locked: skipped, it needs a Mac with Robot Framework and ffmpeg"; exit 0; }
     cat > w.m <<'M'
