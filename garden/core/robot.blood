@@ -15,14 +15,38 @@ pub struct Outcome {
 }
 
 /// A test in an application's Robot files. `id` stays the same while its file and name do.
-/// `steps` are its lines, as written, to show beside its result.
+/// `steps` are its lines, as written, to show beside its result. `missing`: its file wasn't there
+/// when the files were last read, so it isn't shown and doesn't count, but how it went is kept.
 @derive(Eq, Show, std.Json)
-pub struct Test { pub id: str, pub app: str, pub name: str, pub file: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub last: Option<Outcome> = .None }
+pub struct Test { pub id: str, pub app: str, pub name: str, pub file: str, pub tags: Vec<str> = [], pub steps: Vec<str> = [], pub last: Option<Outcome> = .None, pub missing: bool = false }
 
 pub fn test_id(app: str, file: str, name: str) -> str {
     let sum = std.crypto.Sha256.new()
     sum.update("$app\n$file\n$name")
     "$app-${std.enc.hex_32(sum.finish())[..16]}"
+}
+
+/// What Garden knows of an application's tests once its files are read again: every test it knew,
+/// and any new ones. Nothing is ever dropped and no result is lost, because the agent may be in the
+/// wrong folder or on an older branch: a test whose file isn't there is only marked missing, and is
+/// back as it was when its file is. Finding none where there were some is refused outright.
+pub fn look_again(app: str, known: Vec<Test>, found: Vec<Test>) -> Vec<Test> fails { Invalid } {
+    let there: u64 = 0
+    for o in known { if !o.missing { there += 1 } }
+    if found.is_empty() && there > 0 { fail Invalid { at: app.clone(), why: "no Robot tests are here, but Garden knows $there of $app's: is this the right folder? Nothing was changed" } }
+    let out: Vec<Test> = []
+    for f in found {
+        let x = f.clone()
+        x.missing = false
+        for o in known { if o.id == f.id { x.last = o.last.clone() } }
+        out.push(x)
+    }
+    for o in known {
+        let still = false
+        for f in found { if f.id == o.id { still = true } }
+        if !still { let x = o.clone(); x.missing = true; out.push(x) }
+    }
+    out
 }
 
 /// The criteria a test proves, from tags such as `AC-1`.
@@ -225,4 +249,35 @@ test "tests are read from a file, with the file's tags and their own" {
     assert t.len() == 2
     assert t[0].name == "It opens" && t[0].tags == ["smoke", "AC-1", "case:plasma/two-systems/mac"] && t[0].steps == ["Open App    Garden", "...    and wait"]
     assert t[0].proves("ac-1") && t[0].cases() == ["plasma/two-systems/mac"] && t[1].steps == ["Close App"] && t[0].id != t[1].id
+}
+
+fn ran_before(name: str, passed: bool) -> Test { Test { id: test_id("shop", "shop.robot", name), app: "shop", name: name.clone(), file: "shop.robot", last: .Some(Outcome { passed, commit: "abc", recording: "r1", shots: [Shot { file: File { name: "a.png" } }] }) } }
+fn read(name: str) -> Test { let t = ran_before(name, true); t.last = .None; t }
+
+test "reading a folder with no tests is refused, so a run started in the wrong folder wipes nothing" {
+    let refused = match try look_again("shop", [ran_before("pays", true), ran_before("refunds", false)], []) { .Ok(_) => "", .Err(e) => e.why.clone() }
+    assert refused.contains("Garden knows 2 of shop's") && refused.contains("Nothing was changed")
+    // An application that has no tests yet is fine.
+    assert look_again("shop", [], [])? == []
+}
+
+test "a folder with other tests loses no result of the ones it doesn't have" {
+    let before: Vec<Test> = [ran_before("pays", true), ran_before("refunds", false)]
+    let after = look_again("shop", before, [read("something else")])?
+    assert after.len() == 3 && !after[0].missing
+    for i in 0..2 { assert after[i + 1].missing && after[i + 1].id == before[i].id && after[i + 1].last == before[i].last }
+}
+
+test "a missing test comes back with its result when its file does, however often it was missed" {
+    let before: Vec<Test> = [ran_before("pays", true), ran_before("refunds", false)]
+    let older = look_again("shop", before, [read("pays")])?
+    let again = look_again("shop", older, [read("pays")])?
+    assert again.len() == 2 && again[1].missing && again[1].last == before[1].last
+    assert look_again("shop", again, [read("pays"), read("refunds")])? == before
+}
+
+test "reading the same files again changes no result, and a new test has none" {
+    let before: Vec<Test> = [ran_before("pays", true)]
+    let after = look_again("shop", before, [read("pays"), read("refunds")])?
+    assert after[0] == before[0] && after[1].last is .None && !after[1].missing
 }

@@ -102,22 +102,23 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
 }
 
-/// Every test of every application, or of one.
+/// Every test of every application, or of one, but for those whose files are missing.
 pub fn Book.tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs } fails { Error } {
+    let out: Vec<garden.core.Test> = []
+    for t in b.known_tests(app)? { if !t.missing { out.push(t.clone()) } }
+    out
+}
+/// The same with those whose files are missing, for deciding what may be thrown away.
+pub fn Book.known_tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs } fails { Error } {
     let out: Vec<garden.core.Test> = []
     for t in b.texts("tests", "id")? { try { let x = std.json.decode<garden.core.Test>(t)?; if app == "" || x.app == app { out.push(x) } } catch { std.json.Bad { .. } => {} } }
     out
 }
-/// The tests an application's files have now. A test that is still there keeps how it last went;
-/// one that is gone is forgotten.
+/// The tests an application's files have now: see `garden.core.look_again`. No result is lost.
 pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let old = b.tests(app)?
-    for f in found {
-        let x = f.clone()
-        for o in old { if o.id == f.id { x.last = o.last.clone() } }
-        b.put("tests", x.id, std.json.encode(x))?
-    }
-    for o in old { let still = false; for f in found { if f.id == o.id { still = true } }; if !still { b.gone("tests", o.id)? } }
+    let known = b.known_tests(app)?
+    let all = garden.core.look_again(app, known, found) catch { e => fail Error { why: e.why.clone() } }
+    for t in all { b.put("tests", t.id, std.json.encode(t))? }
     found.len()
 }
 /// How one test went, in place of how it went before.

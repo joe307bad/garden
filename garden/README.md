@@ -111,6 +111,8 @@ None of them creates, changes or runs a Robot test. What a call leaves out stays
 
 `save_app` says where an application's project and its Robot tests are, each as a git address and a folder. They can be the same repository or two. This is synced, so every agent of the team finds them. On one machine, `GARDEN_PROJECT_APP` and `GARDEN_TESTS_APP` (the id in capitals, `-` as `_`), or `~/.garden/places.toml` (or `$GARDEN_PLACES`), put them somewhere else. Those are never synced. Without a tests folder, Garden looks in `.garden/tests`.
 
+Reading the files never loses a result. A test whose file isn't there, because the agent is on another branch or in another folder, is hidden and comes back with its file. A folder with no tests at all, where Garden knows some, is refused.
+
 ## For people
 
 ```sh

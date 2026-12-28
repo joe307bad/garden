@@ -371,7 +371,7 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     if x.ticket != "" && g.ticket(x.ticket) is .None { fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" } }
     let p = places(a)?
     let found = read_tests(a, p.tests)
-    let _ = book.found_tests(a.id, found) catch { e => fail sorry(e) }
+    let _ = book.found_tests(a.id, found) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let branch = if x.branch != "" { x.branch.clone() } else { last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output) }
     let commit = if x.commit != "" { x.commit.clone() } else { last_line(run("git rev-parse HEAD", p.project).output) }
     book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
@@ -456,7 +456,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     let app_id = if x.app != "" { x.app.clone() } else if turn is .Some(t) { t.app.clone() } else if x.ticket != "" { g.tickets[g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }].app.clone() } else if g.apps.len() == 1 { g.apps[0].id.clone() } else { fail garden.core.Invalid { at: "arguments", why: "which application? give `app`" } }
     let a = g.apps[g.app(app_id) ?? fail garden.core.Invalid { at: app_id, why: "there is no such application" }]
     let p = places(a)?
-    let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail sorry(e) }
+    let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let (commit, branch, ticket) = match turn {
         .Some(t) => (t.commit.clone(), t.branch.clone(), if x.ticket != "" { x.ticket.clone() } else { t.ticket.clone() })
         .None => (last_line(run("git rev-parse HEAD", p.project).output), last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output), x.ticket.clone())
@@ -497,7 +497,8 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
 /// with the files only they had.
 fn prune(mut book: garden.records.Book, argv: Vec<str>) needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
     let keep: Vec<str> = []
-    for t in book.tests()? { if t.last is .Some(o) { keep.push(o.recording.clone()) } }
+    // A test whose file is missing may come back, and needs its pictures then.
+    for t in book.known_tests()? { if t.last is .Some(o) { keep.push(o.recording.clone()) } }
     let g = book.board()?
     for t in g.tickets { for r in t.relied { keep.push(r.clone()) } }
     let all = book.recordings()?
@@ -553,7 +554,7 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
     let note: str = ""
     let where_ = try { places(a)? } catch { e => { note = " The tests' files weren't read again: ${e.why}."; Places { project: ".", tests: "" } } }
-    if where_.tests != "" { let _ = book.found_tests(a.id, read_tests(a, where_.tests)) catch { e => fail sorry(e) } }
+    if where_.tests != "" { let _ = book.found_tests(a.id, read_tests(a, where_.tests)) catch { e => { note = " The tests' files weren't read again: ${where_.tests}: ${e.why}."; 0u64 } } }
     let head = t.head.clone()
     if t.pr != "" {
         // GitHub's API says it, so it is the same wherever this runs.

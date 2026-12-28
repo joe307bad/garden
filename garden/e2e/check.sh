@@ -76,6 +76,25 @@ case $1 in
     # asked about example.org, so the commit last checked stands.
     out=$(agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Screenshots in the PR (shots), no link to the screenshots"
     out=$(agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#comment-1"}' 'check_gates {"ticket":"go"}'); has "$out" "passed: Screenshots in the PR"; has "$out" "for Shop: through every gate" ;;
+  wrong) # An agent in the wrong folder, or on a branch without the tests, wipes no result or picture.
+    # Shop doesn't say which repository it is in, so any checkout is taken for it.
+    shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
+    home=$PWD; before=$(garden show shop/buy/pay; garden tickets); has "$before" "passed at"
+    files=$(ls "$work/files"); [ -n "$files" ] || fail "no picture was kept"
+    same() { cd "$home"; [ "$before" = "$(garden show shop/buy/pay; garden tickets)" ] || fail "$1 changed: $(garden show shop/buy/pay)"; [ "$files" = "$(ls "$work/files")" ] || fail "$1 took pictures away"; }
+    git init -q -b main "$work/other"; cd "$work/other"; git config user.email test@example.com; git config user.name test; git commit -q --allow-empty -m other
+    out=$(agent 'start_run {"app":"shop"}'); has "$out" "is this the right folder? Nothing was changed"; hasnt "$out" "It is your turn"; same "start_run in an empty folder"
+    cd "$work/other"; out=$(agent "add_evidence {\"app\":\"shop\",\"output\":\"$home/output.xml\"}"); has "$out" "Nothing was changed"; same "add_evidence in an empty folder"
+    cd "$work/other"; has "$(agent 'check_gates {"ticket":"go"}')" "weren't read again"
+    # A folder with tests of its own can't be told apart, but the results are back with the files,
+    # even when a run was handed in from there and old runs were cleared.
+    cd "$work/other"; mkdir tests; printf '*** Test Cases ***\nOther\n    Log    x\n' > tests/other.robot
+    has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
+    sed -e 's/It pays/Other/' -e "s#$work/tests/shop.robot#$work/other/tests/other.robot#" "$home/output.xml" > output.xml; printf 'other' > shot.png
+    has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed"
+    cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
+    has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
+    garden show shop/buy/pay | grep -q . && has "$(agent 'show {"path":"shop/buy/pay"}')" "1 screenshots" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"
