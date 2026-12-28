@@ -25,6 +25,9 @@ const SECOND: u64 = 1_000_000_000
 pub fn main() {
     provide { std.sys.Host, plasma.mac.Kit } {
         let path = book_path()
+        // The app that people download holds an updater, which must be opened: it isn't in the sandbox.
+        let updater = "${std.path.parent(plasma.mac.app_folder()) ?? "."}/Helpers/${garden.app.NAME} Updater.app"
+        if std.sys.Fs.exists(updater) ?? false { plasma.mac.browse("file://${updater.replace("%", "%25").replace(" ", "%20")}") }
         let first = load(path)
         // `--show PATH` opens at a ticket, an application, a scenario or a use case.
         let argv = std.os.args()

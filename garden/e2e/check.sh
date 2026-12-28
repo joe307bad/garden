@@ -2,7 +2,7 @@
 # Garden's own end-to-end tests. Each works in an empty git checkout with its own database, and talks
 # to the real program as an agent does. usage: check.sh NAME   (needs `garden` and git on PATH)
 set -eu
-work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
+root=$(cd "$(dirname "$0")/../.." && pwd); work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
 export GARDEN_DB="$work/garden.db" GARDEN_MACHINE=test GARDEN_PLACES="$work/none.toml"
 fail() { echo "FAILED: $1"; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
@@ -171,6 +171,31 @@ T
     has "$(garden status)" "running: shop one"
     exec 3>&-; wait $first
     has "$(agent 'start_run {"app":"shop","branch":"two"}')" "It is your turn" ;;
+  update) # The Mac app replaces itself with a newer release, and with nothing else.
+    [ "$(uname)" = Darwin ] || { echo "update: skipped, it needs a Mac"; exit 0; }
+    made() { # made FOLDER VERSION: an app with an updater, sealed as a release's is
+      mkdir -p "$1/Garden.app/Contents/MacOS"; cp /usr/bin/true "$1/Garden.app/Contents/MacOS/Garden"
+      echo '<plist version="1.0"><dict/></plist>' > "$1/Garden.app/Contents/Info.plist"
+      for x in "CFBundleExecutable Garden" "CFBundleIdentifier ${3:-test.garden}" "CFBundleShortVersionString $2" "CFBundleVersion 1" "LSMinimumSystemVersion 26.0" "CFBundlePackageType APPL"; do plutil -insert "${x% *}" -string "${x#* }" "$1/Garden.app/Contents/Info.plist"; done
+      echo '<plist version="1.0"><dict/></plist>' > rights; codesign -s - --force --entitlements rights "$1/Garden.app" 2>/dev/null
+      sh "$root/garden/mac/updater.sh" "$1/Garden.app" "$(command -v garden)" >/dev/null 2>&1 || fail "the updater can't be put in"
+    }
+    released() { # released VERSION [SUM]: what GitHub would say
+      rm -f new.zip; ditto -c -k --keepParent new/Garden.app new.zip
+      echo "{\"tag_name\":\"v$1\",\"assets\":[{\"name\":\"Garden-$1-mac.zip\",\"browser_download_url\":\"file://$PWD/new.zip\",\"digest\":\"sha256:${2:-$(shasum -a 256 new.zip | cut -d' ' -f1)}\"}]}" > latest.json
+    }
+    version() { plutil -extract CFBundleShortVersionString raw apps/Garden.app/Contents/Info.plist; }
+    export GARDEN_RELEASES="file://$PWD/latest.json"; own="$PWD/apps/Garden.app/Contents/Helpers/Garden Updater.app/Contents/MacOS/garden"
+    made apps 0.0.9; ln -s "$own" linked
+    refuse() { out=$("$own" 2>&1) && fail "it took $1"; has "$out" "$2"; [ "$(version)" = 0.0.9 ] || fail "$1 took its place"; codesign --verify --strict --deep apps/Garden.app || fail "$1 broke it"; [ ! -e apps/.Garden-update ] || fail "it left something behind"; }
+    made new 0.0.10; released 0.0.10 "$(printf %064d 0)"; refuse "a damaged download" "isn't what GitHub says"
+    released 0.0.11; refuse "another version" "another version"
+    echo x >> new/Garden.app/Contents/Info.plist; released 0.0.10; refuse "a broken seal" "signature is broken"
+    rm -rf new; made new 0.0.10 test.other; released 0.0.10; refuse "another app" "another app"
+    rm -rf new; made new 0.0.8; released 0.0.8; has "$("$own")" "0.0.9 is the newest"
+    rm -rf new; made new 0.0.10; released 0.0.10; has "$(./linked update)" "0.0.9 is now 0.0.10"; [ "$(version)" = 0.0.10 ] || fail "it isn't replaced"
+    has "$(./linked)" "0.0.10 is the newest"; [ "$(ls -A apps)" = Garden.app ] || fail "it left something behind"
+    out=$(garden update 2>&1) && fail "a \`garden\` without an app updates"; has "$out" "isn't the" ;;
   rename) # Anything can be renamed; tickets follow, and tests tagged with the old id still count.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
     out=$(agent 'rename {"path":"shop/buy","id":"purchase","name":"Purchase"}' 'show {"path":"shop/purchase/pay"}' 'show_ticket {"ticket":"go"}')

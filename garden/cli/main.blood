@@ -12,6 +12,7 @@ usage: garden mcp                         serves Garden to an agent, over standa
        garden sync [--watch]              sends and fetches now, or until stopped
        garden listener FILE               writes the Robot listener that records runs
        garden progress TURN FILE          for that listener: how far the run in FILE has come
+       garden update                      the Mac app's: installs the newest release, if there is one
 PATH is app, app/scenario or app/scenario/case.
 all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
 Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.
@@ -118,6 +119,8 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let argv = std.os.args()
+        // Opened by the Mac app, as its updater: nobody passes it any words.
+        if argv.is_empty() && own_app() is .Some(_) { return update() }
         if argv.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
         match argv[0] {
             "mcp" => return serve(argv)
@@ -132,6 +135,7 @@ pub fn main() -> u8 {
                 return 0
             }
             "progress" => return progress(argv)
+            "update" => return update()
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
     }

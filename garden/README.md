@@ -185,6 +185,14 @@ Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's 
 
 Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched at a release tag and pinned by `package.lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) checks out the commit the lock pins into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
 
+The Mac app from a release keeps itself up to date: each time it opens, it looks at GitHub, and a newer release takes its place and opens again within seconds. Its `garden` is inside it, so agents get the same version; put that on the PATH once:
+
+```sh
+ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/MacOS/garden" ~/.local/bin/garden
+```
+
+`garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
+
 Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
 
 1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `com.joebad.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
