@@ -164,12 +164,12 @@ struct OldTicket { id: str, name: str = "", about: str = "", criteria: Vec<str> 
 @derive(std.Json)
 struct OldCatalog { apps: Vec<OldApp> = [], tickets: Vec<OldTicket> = [] }
 
-/// What an old catalogue holds, as applications and tickets. Mac apps need the whole screen.
+/// What an old catalogue holds, as applications and tickets.
 pub fn carried(text: str) -> garden.core.Board fails { std.json.Bad } {
     let old = std.json.decode<OldCatalog>(text)?
     let g = garden.core.Board {}
     for a in old.apps {
-        let app = garden.core.App { id: a.id.clone(), name: a.name.clone(), about: a.about.clone(), symbol: a.symbol.clone(), screen: a.on == "mac", was: a.was.clone() }
+        let app = garden.core.App { id: a.id.clone(), name: a.name.clone(), about: a.about.clone(), symbol: a.symbol.clone(), was: a.was.clone() }
         for s in a.scenarios {
             let one = garden.core.Scenario { id: s.id.clone(), name: s.name.clone(), about: s.about.clone(), was: s.was.clone() }
             for k in s.cases { one.cases.push(garden.core.Case { id: k.id.clone(), name: k.name.clone(), was: k.was.clone() }) }
@@ -208,7 +208,7 @@ fn Book.carry_over(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Erro
 
 test "an old catalogue is carried over, tickets and all" {
     let g = carried("{\"apps\":[{\"id\":\"plasma\",\"name\":\"Plasma\",\"on\":\"mac\",\"bench\":\"x\",\"scenarios\":[{\"id\":\"s\",\"name\":\"S\",\"cases\":[{\"id\":\"k\",\"name\":\"K\",\"run\":\"true\"}]}]}],\"tickets\":[{\"id\":\"t\",\"name\":\"T\",\"criteria\":[\"a\",\"b\"],\"cases\":[\"plasma/s/k\"],\"checks\":[]}]}")?
-    assert g.apps[0].screen && g.apps[0].scenarios[0].cases[0].name == "K"
+    assert g.apps[0].scenarios[0].cases[0].name == "K"
     assert g.tickets[0].app == "plasma" && g.tickets[0].plan.criteria[1].id == "AC-2"
     g.check()?
 }

@@ -7,15 +7,15 @@ namespace garden.core
 @derive(Eq, Show, std.Json)
 pub struct Turn {
     pub id: str, pub machine: str, pub app: str, pub branch: str = "", pub commit: str = "", pub ticket: str = "", pub agent: str = ""
-    pub pid: u64 = 0, pub asked: str, pub started: str = "", pub screen: bool = false
+    pub pid: u64 = 0, pub asked: str, pub started: str = ""
 }
 
 /// A machine as the team last heard of it.
 @derive(Eq, Show, std.Json)
 pub struct Machine { pub name: str, pub system: str = "", pub at: str = "" }
 
-/// Two turns that can't run side by side: the same application, or one that needs the whole screen.
-pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app || a.screen || b.screen }
+/// Two turns that can't run side by side: the same application's. Different ones never wait for each other.
+pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app }
 
 /// What a waiting turn waits for: the turns it clashes with that run, or that asked first and
 /// wait themselves, so nobody is passed over for ever. Empty means it may start.
@@ -39,15 +39,12 @@ pub fn queue_of(machine: str, all: Vec<Turn>) -> Vec<Turn> {
     out
 }
 
-fn turn(id: str, app: str, asked: str, started: str, screen: bool) -> Turn { Turn { id: id.clone(), machine: "m", app: app.clone(), asked: asked.clone(), started: started.clone(), screen } }
+fn turn(id: str, app: str, asked: str, started: str) -> Turn { Turn { id: id.clone(), machine: "m", app: app.clone(), asked: asked.clone(), started: started.clone() } }
 
-test "one version of an application at a time, and the whole screen for one" {
-    let all: Vec<Turn> = [turn("a", "shop", "1", "1", false), turn("b", "shop", "2", "", false), turn("c", "blog", "3", "", false)]
+test "one version of an application at a time, and any number of applications" {
+    let all: Vec<Turn> = [turn("a", "shop", "1", "1"), turn("b", "shop", "2", ""), turn("c", "blog", "3", ""), turn("d", "shop", "4", "")]
     assert all[1].behind(all).len() == 1 && all[2].behind(all).is_empty()
-    all.push(turn("d", "mac", "4", "", true))
-    assert all[3].behind(all).len() == 3
-    // Whoever asked first goes first, even if a later one could slip in.
-    let line: Vec<Turn> = [turn("e", "mac", "1", "", true), turn("f", "blog", "2", "", false)]
-    assert line[0].behind(line).is_empty() && line[1].behind(line).len() == 1
+    // Whoever asked first goes first.
+    assert all[3].behind(all).len() == 2
     assert queue_of("m", all)[0].id == "a"
 }

@@ -21,12 +21,12 @@ Garden ships a small Robot Framework listener. `start_run` answers with the `rob
 
 - **A video of each test** wherever the machine can make one, with `screencapture` on a Mac or `ffmpeg`. If it can't, the test still counts, and its page says why.
 - **Screenshots at moments that matter:** after a step that changes the screen, when a test fails, at the end, and every few seconds during a long step. A picture that looks the same as the last one is dropped.
-- **On a Mac,** `GARDEN_WINDOW=APP` keeps the pictures and the video to that app's window, so nothing else on the screen is recorded.
+- **On a Mac, only the windows the test opened** are recorded, even with other windows over them, so tests of several applications can run at once. `GARDEN_WINDOW=APP` names a window that something else started, such as Simulator's. It needs `pyobjc-framework-Quartz` beside Robot Framework.
 - **Tests can still take their own.** Those tagged with an AC are what the screenshot gate looks at.
 
 <Note>
 
-A recording shows whatever is on the screen. Use made-up accounts and data in tests.
+A recording shows whatever is in the window, or on the whole display on Linux. Use made-up accounts and data in tests.
 
 </Note>
 

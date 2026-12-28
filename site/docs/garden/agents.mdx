@@ -33,7 +33,7 @@ It speaks over standard input and output. It keeps everything in `$GARDEN_DB`, o
 Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. So each machine has its own queue, and every Garden MCP on the machine shares it.
 
 - One version of an application runs at a time; the next waits.
-- Different applications may run side by side, unless one needs the whole screen, as a Mac app's tests do. `save_app` with `"screen": true` says so.
+- Different applications run side by side.
 - A turn ends with `end_run`, or by itself when the Garden MCP holding it stops.
 - Machines never wait for each other. The queue works without a hub, and the apps show every machine's.
 

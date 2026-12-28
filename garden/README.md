@@ -81,7 +81,7 @@ A gate needs one kind of evidence: `criteria`, `tests`, `results`, `pictures`, `
 Two versions of one application tested at once on one machine would collide over the same installed app, ports and data. So each machine has a queue, shared by every Garden MCP on it:
 
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
-- One version of an application runs at a time. Different applications may run side by side, unless one of them needs the whole screen, as a Mac app's tests do.
+- One version of an application runs at a time. Different applications run side by side.
 - The agent keeps its turn while it edits and reruns, and `end_run` lets the next one go.
 - A turn ends by itself when the Garden MCP that holds it stops.
 
@@ -89,7 +89,7 @@ Machines never wait for each other. The queue works without the hub, and is sync
 
 ### Recordings
 
-`garden listener FILE` writes a small Robot listener, and `start_run` hands it out. It takes a video of each test where the machine can make one, and screenshots after steps that change the screen, when a test fails, at the end, and every few seconds during a long step. Pictures that look the same as the last are dropped. On a Mac, `GARDEN_WINDOW=APP` keeps the pictures and the video to that app's window. A test without a video still counts, and says why.
+`garden listener FILE` writes a small Robot listener, and `start_run` hands it out. It takes a video of each test where the machine can make one, and screenshots after steps that change the screen, when a test fails, at the end, and every few seconds during a long step. Pictures that look the same as the last are dropped. On a Mac it records only the windows the test opened, never the whole screen; `GARDEN_WINDOW=APP` names a window that something else started. A test without a video still counts, and says why.
 
 ## For agents
 

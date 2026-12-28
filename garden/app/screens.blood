@@ -361,7 +361,7 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.body.push(.Group { title: "Where It Lives", items: [
         .Row { space: .Snug, items: [plasma.text("Project", .Body), plasma.note(where_text(a.project, "Wherever the agent works"))] }
         .Row { space: .Snug, items: [plasma.text("Tests", .Body), plasma.note(where_text(a.tests, "In the project"))] }
-        plasma.note("${count(found, "Robot test", "Robot tests")} found${if a.screen { ". They need the whole screen, so nothing runs beside them." } else { "" }}")
+        plasma.note("${count(found, "Robot test", "Robot tests")} found")
     ] })
 }
 
@@ -878,7 +878,7 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
 
 fn sample() -> (garden.core.Board, Vec<garden.core.Test>) {
     let cases: Vec<garden.core.Case> = [garden.core.Case { id: "runs", name: "it runs" }, garden.core.Case { id: "later", name: "it waits" }]
-    let engine = garden.core.App { id: "engine", name: "engine", about: "What moves it.", screen: true, scenarios: [garden.core.Scenario { id: "start", name: "it starts", cases }, garden.core.Scenario { id: "stop", name: "it stops" }] }
+    let engine = garden.core.App { id: "engine", name: "engine", about: "What moves it.", scenarios: [garden.core.Scenario { id: "start", name: "it starts", cases }, garden.core.Scenario { id: "stop", name: "it stops" }] }
     let tickets: Vec<garden.core.Ticket> = [
         garden.core.Ticket { id: "go", name: "it goes", app: "engine", plan: garden.core.Plan { goal: "At last.", users_see: "It moves.", criteria: garden.core.criteria(["It goes", "It stops"]), mockups: [garden.core.File { name: "abc.png", about: "The engine running" }, garden.core.File { address: "https://example.org/a.png" }] }, cases: ["engine/start/runs", "engine/start/later"], pr: "https://example.org/pull/1", head: "abcdef1234" }
         garden.core.Ticket { id: "bare", name: "a bare one", app: "car" }
@@ -900,7 +900,7 @@ test "every screen Garden can show passes Plasma's audit" {
                 m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux" }]
-                m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", screen: true }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
+                m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z" }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
             for x in m.everywhere() { on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
         }

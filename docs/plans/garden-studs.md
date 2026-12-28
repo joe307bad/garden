@@ -19,7 +19,7 @@ Garden stops running things. It holds plans, the gates each plan must pass, and 
 ## A queue on each machine
 - **Why:** two versions of the same app tested at once on one machine would collide over the same installed app, ports and data.
 - **Each machine has its own queue**, such as one for the MacBook Pro and one for the cloud agent. Machines never wait for each other. Every Garden MCP on a machine shares its queue, so two agents on one Mac can't collide either.
-- **An entry is the app and the version being tested** (branch and commit), with its ticket and agent. One version of an app runs at a time; the next waits. Different apps may run side by side, unless their tests need the whole screen, as Mac app tests do.
+- **An entry is the app and the version being tested** (branch and commit), with its ticket and agent. One version of an app runs at a time; the next waits. Different apps may run side by side.
 - **Garden still runs nothing.** The agent calls `start_run`, which answers when it is its turn or says what it is waiting for. It then runs `robot` itself, and `end_run` lets the next one go.
 - **Nothing gets stuck:** if an agent stops or its MCP goes away, its turn ends by itself.
 - **The queue works without the hub,** as it is local. What it holds is synced, so every device can show it.

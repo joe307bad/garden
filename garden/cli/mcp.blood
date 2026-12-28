@@ -47,7 +47,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("status", "How everything stands", "Every application with its use cases and how their tests last went, every ticket with how many gates it has passed, and every machine's queue.", "", "")?
         tool("show", "Look at one thing", "An application, scenario or use case: what is in it, the Robot tests tagged with it (`case:APP/SCENARIO/CASE`), how each last went, with its pictures and video, and the tickets that touch it.", PATH, "\"path\"")?
         tool("save_app", "Add or change an application", "Adds an application, or changes the one with this id. `project` and `tests` say where its code and its Robot tests live, as a git address and a folder; they can be the same repository. A machine can put them elsewhere with GARDEN_PROJECT_APP and GARDEN_TESTS_APP, or ~/.garden/places.toml. What you leave out stays as it was.",
-            "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"symbol\":{\"type\":\"string\",\"enum\":[\"container\",\"cycle\",\"server\",\"drop\",\"leaf\",\"cube\"]},\"project\":$WHERE,\"tests\":$WHERE,\"screen\":{\"type\":\"boolean\",\"description\":\"its tests need the whole screen, as a Mac app's do, so nothing else runs beside them\"},\"gates\":$GATES", "\"id\"")?
+            "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"symbol\":{\"type\":\"string\",\"enum\":[\"container\",\"cycle\",\"server\",\"drop\",\"leaf\",\"cube\"]},\"project\":$WHERE,\"tests\":$WHERE,\"gates\":$GATES", "\"id\"")?
         tool("save_scenario", "Add or change a scenario", "Adds an overarching feature to an application, or changes it, with any of its use cases. A use case is proved by Robot tests tagged `case:APP/SCENARIO/CASE`, which you write as files in the tests' folder. A use case can name the other applications it `uses`, and `setup` and `verify` tasks for before and after its tests run. What you leave out stays; use `remove` to take something away.",
             r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"uses":{"type":"array","items":{"type":"string"},"description":"other applications it depends on, by id"},"setup":{"type":"array","items":{"type":"string"},"description":"tasks to do before its tests run"},"verify":{"type":"array","items":{"type":"string"},"description":"tasks to check after its tests run"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
         tool("sync_app", "Read an application's garden.toml", "Reads `.garden/garden.toml` (or `file`) from a GitHub repository at one commit, through GitHub's API, and makes the application it names exactly as it says: its name, scenarios and use cases, with their dependencies and setup and verification tasks. `at` is a branch, tag or commit; the default branch if left out. Garden keeps which commit and its message, and from then on that application's scenarios change only by changing the file and syncing again. Its tickets and test results stay. $$GITHUB_TOKEN reaches private repositories.",
@@ -175,7 +175,6 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
     if at.scenario is .None {
         out.push("project: ${if a.project.git == "" { "wherever the agent works" } else { a.project.git }}${if a.project.folder == "" { "" } else { ", in ${a.project.folder}" }}\n")
         out.push("tests: ${if a.tests.git == "" { "in the project" } else { a.tests.git }}${if a.tests.folder == "" { "" } else { ", in ${a.tests.folder}" }}\n")
-        if a.screen { out.push("its tests need the whole screen\n") }
         let gates: Vec<str> = []
         for x in a.all_gates() { gates.push(x.name.clone()) }
         out.push("gates: ${garden.core.joined(gates, ", ")}\n")
@@ -379,7 +378,7 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     tidy(mut book, machine) catch { e => fail sorry(e) }
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
         .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; if x.agent != "" { u.agent = x.agent.clone() }; u }
-        .None => garden.core.Turn { id: fresh_id(), machine: machine.clone(), app: a.id.clone(), branch: branch.clone(), commit: commit.clone(), ticket: x.ticket.clone(), agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, pid: std.sys.Process.pid().to_u64(), asked: now(), screen: a.screen }
+        .None => garden.core.Turn { id: fresh_id(), machine: machine.clone(), app: a.id.clone(), branch: branch.clone(), commit: commit.clone(), ticket: x.ticket.clone(), agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, pid: std.sys.Process.pid().to_u64(), asked: now() }
     }
     let all = book.turns() catch { e => fail sorry(e) }
     let ahead = t.behind(all)
@@ -396,10 +395,9 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let out = "${std.path.parent(book_path(argv)) ?? "."}/runs/${a.id}-$stamp"
     let tests_dir = p.tests.clone()
     let lines = "It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
-    lines.push("Run them with Garden's listener, which records a video and screenshots of each test:\n")
+    lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
     lines.push("  cd ${quote(p.project)} && robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
     lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn while you fix and rerun; call end_run when you are done.")
-    if a.screen { lines.push("\nThese tests use the whole screen: nothing else runs on $machine until you end the turn.") }
     lines
 }
 

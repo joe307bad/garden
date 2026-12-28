@@ -31,13 +31,12 @@ pub struct Where { pub git: str = "", pub folder: str = "" }
 @std.Json(deny_unknown_fields)
 pub struct Gate { pub id: str, pub name: str, pub needs: str, pub unit: str = "", pub under: Option<f64> = .None, pub over: Option<f64> = .None }
 
-/// `project` is the code, `tests` the Robot tests, maybe in the same repo. `screen`: its tests
-/// need the whole screen, as a Mac app's do, so nothing else runs beside them on a machine.
+/// `project` is the code, `tests` the Robot tests, maybe in the same repo.
 /// `gates`: what its tickets must pass; none means the usual ones.
 @derive(Eq, Show, std.Json)
 pub struct App {
     pub id: str, pub name: str = "", pub about: str = "", pub symbol: str = ""
-    pub project: Where = Where {}, pub tests: Where = Where {}, pub screen: bool = false
+    pub project: Where = Where {}, pub tests: Where = Where {}
     pub gates: Vec<Gate> = [], pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
     /// Where its scenarios come from, if they are kept in its repository's `garden.toml`.
     pub source: Option<Source> = .None
@@ -165,7 +164,7 @@ pub fn Board.check(g: Board) fails { Invalid } {
 @std.Json(deny_unknown_fields)
 pub struct AppChange {
     pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub symbol: Option<str> = .None
-    pub project: Option<Where> = .None, pub tests: Option<Where> = .None, pub screen: Option<bool> = .None, pub gates: Option<Vec<Gate>> = .None
+    pub project: Option<Where> = .None, pub tests: Option<Where> = .None, pub gates: Option<Vec<Gate>> = .None
 }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
@@ -182,7 +181,6 @@ pub fn Board.save_app(g: Board, a: AppChange) -> Board fails { Invalid } {
     if a.symbol is .Some(x) { out.apps[i].symbol = x.clone() }
     if a.project is .Some(x) { out.apps[i].project = x.clone() }
     if a.tests is .Some(x) { out.apps[i].tests = x.clone() }
-    if a.screen is .Some(x) { out.apps[i].screen = x }
     if a.gates is .Some(x) { out.apps[i].gates = x.clone() }
     out.check()?
     out
