@@ -9,7 +9,7 @@ Package {
         Dep { name: "garden.core" }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "acf23c039e564718c3f08710667ab55d999fcb99", path: "core" } }
-        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "acf23c039e564718c3f08710667ab55d999fcb99", path: "mac" }, allow_callbacks: ["plasma_links", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
+        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "4399df7a88f301b446182dc370bb6aec440907ac", path: "core" } }
+        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "4399df7a88f301b446182dc370bb6aec440907ac", path: "mac" }, allow_callbacks: ["plasma_links", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
     ]
 }

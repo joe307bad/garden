@@ -607,6 +607,11 @@ fn queues(m: Model, mut s: plasma.Screen) {
 /// whatever it said last.
 const SILENT: u64 = 60
 fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + SILENT) }
+/// Whether a run went silent in the last `seconds`: then its dot turns grey, though nothing arrived.
+pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
+    for t in m.turns { let end = unix(t.live.at) + SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
+    false
+}
 fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.len() { if runs(m, m.turns[i]) { out.push(i) } }; out }
 
 fn live_state(state: str) -> (plasma.Symbol, plasma.Color, str) {
@@ -1221,7 +1226,7 @@ test "a dot says that tests are running, and leads to the results of the use cas
     assert m.path() == "car"
     // Silent for too long: it was cut off, and says so instead of pulsing for ever.
     m.now = "2026-12-27T13:02:00Z"
-    assert idle(m)
+    assert idle(m) && m.fell_silent(60) && !m.fell_silent(30)
 }
 
 test "the queues are one thin table of agents" {
