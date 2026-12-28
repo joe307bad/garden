@@ -193,14 +193,12 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, once the checks pass ([`main.yml`](../.github/workflows/main.yml)).
-
-TestFlight's builds of Garden for iPhone and for Mac come from your own Mac, on the newest `main`:
+A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. Before a merge that changes the apps, `sh tools/mac-checks.sh` tests them. After it, on the newest `main`:
 
 ```sh
 ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8
 ```
 
-It uploads build N of the newest release, and makes that release first if GitHub hasn't. It needs an app record in App Store Connect with **both the iOS and the macOS platform**, and an App Store Connect API key; Apple's cloud signing for distribution most likely needs the **Admin** role.
+This makes `v0.0.N` on GitHub with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac to TestFlight. It needs an app record in App Store Connect with **both the iOS and the macOS platform**, and an App Store Connect API key; Apple's cloud signing for distribution most likely needs the **Admin** role.
 
 The Mac app is sandboxed, as TestFlight requires, with one exception: it may use `~/.garden`, where the command line keeps its database. Internal testing accepts that. App Store review may not, and a public release would need a shared app group instead.

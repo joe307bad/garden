@@ -1,7 +1,7 @@
 #!/bin/sh
 # Releases Garden from your own Mac: the GitHub release with the Mac app, and both apps to TestFlight.
-# TestFlight gets its builds only this way; .github/workflows/main.yml makes the release on GitHub, if
-# this hasn't yet. The version is the last release's plus one. If an upload failed, run it again for that one: it keeps the version.
+# Nothing else releases it: GitHub's own Macs are too seldom free. Run tools/mac-checks.sh first. The
+# version is the last release's plus one. If an upload failed, run it again for that one: it keeps the version.
 # usage: ASC_ISSUER_ID=... APPLE_TEAM_ID=... release.sh AuthKey_ID.p8 [phone] [mac]
 # Needs Apple silicon, macOS 26, Xcode 26 or newer with iOS, and `gh`, logged in.
 set -eu
