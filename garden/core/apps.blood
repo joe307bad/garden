@@ -7,7 +7,10 @@ namespace garden.core
 
 /// One thing a person or program does. Robot tests tagged `case:APP/SCENARIO/CASE` prove it.
 @derive(Eq, Show, std.Json)
-pub struct Case { pub id: str, pub name: str = "", pub about: str = "", pub was: Vec<str> = [] }
+/// `created` is when it was added, as RFC 3339; empty for one added before Garden kept that.
+/// `uses` are the other applications it depends on, by id. `setup` is what must be done before its
+/// tests run, and `verify` what is checked afterwards, each a task in words.
+pub struct Case { pub id: str, pub name: str = "", pub about: str = "", pub was: Vec<str> = [], pub created: str = "", pub uses: Vec<str> = [], pub setup: Vec<str> = [], pub verify: Vec<str> = [] }
 
 /// An overarching feature.
 @derive(Eq, Show, std.Json)
@@ -19,6 +22,8 @@ pub struct Scenario { pub id: str, pub name: str = "", pub about: str = "", pub 
 pub struct Where { pub git: str = "", pub folder: str = "" }
 
 /// What a ticket must pass. `needs` is the evidence: `criteria` (the plan has acceptance criteria),
+/// `cases` (the ticket has use cases), `scenario` (each of them has tests, which all passed),
+/// `posted` (the pull request shows screenshots of those passes: a link to them is handed in),
 /// `tests` (every criterion has a Robot test), `results` (each of those passed), `pictures` (each
 /// has a screenshot), `link` (a pull request, or another address), `picture` (one handed in), or
 /// `number` (a measurement, which must be `under` or `over` a limit, in `unit`).
@@ -34,16 +39,17 @@ pub struct App {
     pub id: str, pub name: str = "", pub about: str = "", pub symbol: str = ""
     pub project: Where = Where {}, pub tests: Where = Where {}, pub screen: bool = false
     pub gates: Vec<Gate> = [], pub scenarios: Vec<Scenario> = [], pub was: Vec<str> = []
+    /// Where its scenarios come from, if they are kept in its repository's `garden.toml`.
+    pub source: Option<Source> = .None
 }
 
 /// What every application asks for unless it has gates of its own.
 pub fn usual_gates() -> Vec<Gate> {
     [
         Gate { id: "criteria", name: "AC written", needs: "criteria" }
-        Gate { id: "tests", name: "Every AC has a test", needs: "tests" }
-        Gate { id: "passed", name: "Every test passed", needs: "results" }
-        Gate { id: "shots", name: "Every AC has a screenshot", needs: "pictures" }
-        Gate { id: "pr", name: "PR added", needs: "link" }
+        Gate { id: "scenario", name: "Scenario written", needs: "cases" }
+        Gate { id: "passed", name: "Scenario passed", needs: "scenario" }
+        Gate { id: "shots", name: "Screenshots in the PR", needs: "posted" }
     ]
 }
 pub fn App.all_gates(a: App) -> Vec<Gate> { if a.gates.is_empty() { usual_gates() } else { a.gates.clone() } }
@@ -108,7 +114,7 @@ fn check_gates(all: Vec<Gate>, at: str) fails { Invalid } {
     for g in all {
         ids.push(g.id.clone())
         if g.name == "" { fail bad("$at gate ${g.id}", "needs a name") }
-        if !among(["criteria", "tests", "results", "pictures", "link", "picture", "number"], g.needs) { fail bad("$at gate ${g.id}", "`${g.needs}` isn't evidence Garden knows") }
+        if !among(["criteria", "cases", "scenario", "posted", "tests", "results", "pictures", "link", "picture", "number"], g.needs) { fail bad("$at gate ${g.id}", "`${g.needs}` isn't evidence Garden knows") }
         if (g.needs == "number") != (g.under is .Some(_) || g.over is .Some(_)) { fail bad("$at gate ${g.id}", "a number gate, and no other, has a limit: `under` or `over`") }
     }
     unique(ids, "$at gates")?
@@ -139,7 +145,15 @@ pub fn Board.check(g: Board) fails { Invalid } {
             let cases: Vec<str> = []
             for k in s.cases { cases.push(k.id.clone()) }
             unique(cases, at)?
-            for k in s.cases { if k.name == "" { fail bad("$at/${k.id}", "needs a name") } }
+            for k in s.cases {
+                if k.name == "" { fail bad("$at/${k.id}", "needs a name") }
+                for i in 0..k.uses.len() {
+                    let u = k.uses[i]
+                    if u == a.id { fail bad("$at/${k.id}", "can't depend on its own application") }
+                    if !among(ids, u) { fail bad("$at/${k.id}", "depends on `$u`, which isn't an application") }
+                    for j in 0..i { if k.uses[j] == u { fail bad("$at/${k.id}", "depends on `$u` twice") } }
+                }
+            }
         }
     }
     check_tickets(g)?
@@ -155,7 +169,7 @@ pub struct AppChange {
 }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
-pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None }
+pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub uses: Option<Vec<str>> = .None, pub setup: Option<Vec<str>> = .None, pub verify: Option<Vec<str>> = .None }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct ScenarioChange { pub app: str, pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub cases: Vec<CaseChange> = [] }
@@ -174,20 +188,27 @@ pub fn Board.save_app(g: Board, a: AppChange) -> Board fails { Invalid } {
     out
 }
 
-pub fn Board.save_scenario(g: Board, s: ScenarioChange) -> Board fails { Invalid } {
+/// `at` is the time now, which a new use case keeps as when it was added.
+pub fn Board.save_scenario(g: Board, s: ScenarioChange, at: str = "") -> Board fails { Invalid } {
     let out = g.clone()
     let a = out.app(s.app) ?? fail bad(s.app, "there is no such application")
     let i = match out.apps[a].scenario(s.id) { .Some(i) => i, .None => { out.apps[a].scenarios.push(Scenario { id: s.id.clone() }); out.apps[a].scenarios.len() - 1 } }
     if s.name is .Some(x) { out.apps[a].scenarios[i].name = x.clone() }
     if s.about is .Some(x) { out.apps[a].scenarios[i].about = x.clone() }
     for k in s.cases {
-        let j = match out.apps[a].scenarios[i].case(k.id) { .Some(j) => j, .None => { out.apps[a].scenarios[i].cases.push(Case { id: k.id.clone() }); out.apps[a].scenarios[i].cases.len() - 1 } }
+        let j = match out.apps[a].scenarios[i].case(k.id) { .Some(j) => j, .None => { out.apps[a].scenarios[i].cases.push(Case { id: k.id.clone(), created: at.clone() }); out.apps[a].scenarios[i].cases.len() - 1 } }
         if k.name is .Some(x) { out.apps[a].scenarios[i].cases[j].name = x.clone() }
         if k.about is .Some(x) { out.apps[a].scenarios[i].cases[j].about = x.clone() }
+        if k.uses is .Some(x) { out.apps[a].scenarios[i].cases[j].uses = x.clone() }
+        if k.setup is .Some(x) { out.apps[a].scenarios[i].cases[j].setup = tasks(x) }
+        if k.verify is .Some(x) { out.apps[a].scenarios[i].cases[j].verify = tasks(x) }
     }
     out.check()?
     out
 }
+
+/// Tasks as given, without empty ones.
+fn tasks(all: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for t in all { if t.trim() != "" { out.push(t.trim().clone()) } }; out }
 
 /// The ids something went by, now that it goes by `now`.
 fn moved(was: Vec<str>, from: str, now: str) -> Vec<str> {
@@ -219,6 +240,11 @@ pub fn Board.rename(g: Board, p: Path, name: str, id: str) -> Board fails { Inva
             out.apps[at.app].was = moved(old.was, old.id, id)
             out.apps[at.app].id = id.clone()
             for i in 0..out.tickets.len() { if out.tickets[i].app == old.id { out.tickets[i].app = id.clone() } }
+            // Use cases that depend on it follow.
+            for x in 0..out.apps.len() { for s in 0..out.apps[x].scenarios.len() { for k in 0..out.apps[x].scenarios[s].cases.len() {
+                let uses = out.apps[x].scenarios[s].cases[k].uses.clone()
+                for u in 0..uses.len() { if uses[u] == old.id { out.apps[x].scenarios[s].cases[k].uses[u] = id.clone() } }
+            } } }
         }
     }
     out.follow(g)
@@ -238,6 +264,12 @@ pub fn Board.remove(g: Board, p: Path) -> Board fails { Invalid } {
         let kept: Vec<Ticket> = []
         for t in out.tickets { if t.app != gone { kept.push(t.clone()) } }
         out.tickets = kept
+        // Nothing depends on it any more.
+        for x in 0..out.apps.len() { for s in 0..out.apps[x].scenarios.len() { for k in 0..out.apps[x].scenarios[s].cases.len() {
+            let left: Vec<str> = []
+            for u in out.apps[x].scenarios[s].cases[k].uses { if u != gone { left.push(u.clone()) } }
+            out.apps[x].scenarios[s].cases[k].uses = left
+        } } }
     }
     out.follow(g)
     out.check()?
@@ -249,4 +281,24 @@ pub fn is_about(tag: str, a: App, s: Scenario, k: Case) -> bool {
     if !tag.lower().starts_with("case:") { return false }
     let parts = tag[5..].trim().split("/")
     parts.len() == 3 && known(a.id, a.was, parts[0]) && known(s.id, s.was, parts[1]) && known(k.id, k.was, parts[2])
+}
+
+test "a use case names the applications it needs, which follow a rename and go with a removal" {
+    let g = Board {}
+    g = g.save_app(AppChange { id: "shop", name: .Some("Shop") })?
+    g = g.save_app(AppChange { id: "pay", name: .Some("Pay") })?
+    let one = CaseChange { id: "buy", name: .Some("Buy"), uses: .Some(["pay"]), setup: .Some(["Sign in", " "]), verify: .Some(["The order is paid"]) }
+    g = g.save_scenario(ScenarioChange { app: "shop", id: "cart", name: .Some("Cart"), cases: [one] }, "2026-12-27T00:00:00Z")?
+    let c = g.apps[0].scenarios[0].cases[0]
+    assert c.uses == ["pay"] && c.setup == ["Sign in"] && c.verify == ["The order is paid"]
+    // Only other applications that exist, and each once.
+    let bads: Vec<Vec<str>> = [["shop"], ["nope"], ["pay", "pay"]]
+    for bad in bads {
+        let r = try g.save_scenario(ScenarioChange { app: "shop", id: "cart", cases: [CaseChange { id: "buy", uses: .Some(bad.clone()) }] })
+        assert r is .Err(_)
+    }
+    g = g.rename(Path.parse("pay")?, "", "payments")?
+    assert g.apps[0].scenarios[0].cases[0].uses == ["payments"]
+    g = g.remove(Path.parse("payments")?)?
+    assert g.apps[0].scenarios[0].cases[0].uses.is_empty() && g.apps[0].scenarios[0].cases[0].setup == ["Sign in"]
 }

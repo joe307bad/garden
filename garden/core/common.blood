@@ -18,9 +18,11 @@ pub fn is_id(text: str) -> bool {
 }
 
 /// An address that is safe to hand to a command: https, and only plain characters.
+/// A plain https address: letters, digits and `-._:/`, and a `#` for a place on the page, such as
+/// a comment on a pull request.
 pub fn is_address(text: str) -> bool {
     if !text.starts_with("https://") || text.len() > 300 { return false }
-    for i in 0..text.len() { let b = text.byte(i); if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 46 && b <= 58) || b == 45 || b == 95) { return false } }
+    for i in 0..text.len() { let b = text.byte(i); if !((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 46 && b <= 58) || b == 45 || b == 95 || b == 35) { return false } }
     true
 }
 

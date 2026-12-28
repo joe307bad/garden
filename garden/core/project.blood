@@ -1,0 +1,121 @@
+/// A project's `garden.toml`: what the application is, and its scenarios and use cases, kept in its
+/// repository so they change with the code in the same pull request. Garden reads it at one commit
+/// with `sync_app`; from then on that application's scenarios come only from the file.
+///
+/// ```toml
+/// [app]
+/// id = "plasma"
+/// name = "Plasma"
+/// about = "Native apps for Apple's systems, from Blood."
+///
+/// [[scenario]]
+/// id = "production"
+/// name = "Get Plasma production ready"
+///
+/// [[scenario.case]]
+/// id = "mac"
+/// name = "An app opens as a Mac window"
+/// uses = ["garden"]               # other applications it needs, by id
+/// setup = ["Build the example"]   # done before its tests run
+/// verify = ["The window has a toolbar"]  # checked after
+/// ```
+///
+/// `[[benchmark]]` and `[[guardrail]]` belong to `checks`, which runs them; Garden leaves them be.
+namespace garden.core
+
+/// Where an application's scenarios come from: a file in a GitHub repository, as it was at one
+/// commit. `message` is that commit's, and `at` when Garden read it.
+@derive(Eq, Show, std.Json)
+pub struct Source { pub repo: str = "", pub file: str = "garden.toml", pub commit: str = "", pub message: str = "", pub at: str = "" }
+
+/// What a `garden.toml` says.
+@derive(Eq, Show)
+pub struct Project { pub id: str, pub name: str, pub about: str = "", pub scenarios: Vec<Scenario> = [] }
+
+fn toml_need(v: toml.Value, key: str, at: str) -> str fails { Invalid } {
+    match v.get_str(key) { .Some(s) => if s.trim() == "" { fail Invalid { at: at.clone(), why: "`$key` is empty" } } else { s }, .None => fail Invalid { at: at.clone(), why: "needs `$key`" } }
+}
+/// A misspelt key would quietly drop what it holds, so keys Garden doesn't know are refused.
+fn toml_keys(v: toml.Value, keys: [str], at: str) fails { Invalid } {
+    let toml.Value.Table { entries } = v else { fail Invalid { at: at.clone(), why: "must be a table" } }
+    for e in entries {
+        let ok = false
+        for k in keys { if k == e.key { ok = true } }
+        if !ok { fail Invalid { at: at.clone(), why: "has no key `${e.key}`" } }
+    }
+}
+fn toml_words(v: toml.Value, key: str, at: str) -> Vec<str> fails { Invalid } {
+    let out: Vec<str> = []
+    for x in v.get_array(key) ?? [] {
+        match x { toml.Value.Str { v } => if v.trim() != "" { out.push(v.trim().clone()) }, _ => fail Invalid { at: at.clone(), why: "`$key` is a list of strings" } }
+    }
+    out
+}
+
+pub fn Project.parse(text: str) -> Project fails { Invalid } {
+    let doc = toml.parse(text) catch { e => fail Invalid { at: "garden.toml line ${e.line}", why: e.msg.clone() } }
+    toml_keys(doc, ["app", "scenario", "benchmark", "guardrail"], "garden.toml")?
+    let app = doc.get("app") ?? fail Invalid { at: "garden.toml", why: "needs an [app] table" }
+    toml_keys(app, ["id", "name", "about"], "[app]")?
+    let p = Project { id: toml_need(app, "id", "[app]")?, name: toml_need(app, "name", "[app]")?, about: app.get_str("about") ?? "" }
+    if !is_id(p.id) { fail Invalid { at: "[app]", why: "`id` is lower-case letters, digits and hyphens" } }
+    for s in doc.get_array("scenario") ?? [] {
+        let id = toml_need(s, "id", "[[scenario]]")?
+        let at = "scenario $id"
+        toml_keys(s, ["id", "name", "about", "case"], at)?
+        let sc = Scenario { id, name: toml_need(s, "name", at)?, about: s.get_str("about") ?? "" }
+        for k in s.get_array("case") ?? [] {
+            let cid = toml_need(k, "id", "$at, [[scenario.case]]")?
+            let cat = "$at, case $cid"
+            toml_keys(k, ["id", "name", "about", "uses", "setup", "verify"], cat)?
+            sc.cases.push(Case { id: cid, name: toml_need(k, "name", cat)?, about: k.get_str("about") ?? "", uses: toml_words(k, "uses", cat)?, setup: toml_words(k, "setup", cat)?, verify: toml_words(k, "verify", cat)? })
+        }
+        p.scenarios.push(sc)
+    }
+    p
+}
+
+/// The board once the application is as `p` says, read from `from`. Its scenarios and use cases
+/// become the file's; one that was there before keeps when it was added, and a new one is stamped
+/// `now`. Its tickets, tests and gates stay. An application that isn't there yet is added.
+pub fn Board.synced(g: Board, p: Project, from: Source, now: str) -> Board fails { Invalid } {
+    let out = g.clone()
+    let i = match out.app(p.id) { .Some(i) => i, .None => { out.apps.push(App { id: p.id.clone(), name: p.name.clone() }); out.apps.len() - 1 } }
+    let was = out.apps[i].scenarios.clone()
+    let next = p.scenarios.clone()
+    for s in 0..next.len() {
+        for k in 0..next[s].cases.len() {
+            next[s].cases[k].created = now.clone()
+            for o in was { if o.id == next[s].id { for c in o.cases { if c.id == next[s].cases[k].id && c.created != "" { next[s].cases[k].created = c.created.clone() } } } }
+        }
+    }
+    out.apps[i].name = p.name.clone()
+    if p.about != "" { out.apps[i].about = p.about.clone() }
+    out.apps[i].scenarios = next
+    out.apps[i].source = .Some(from.clone())
+    out.check()?
+    out
+}
+
+/// Refuses to change the scenarios of an application whose scenarios come from its repository.
+pub fn Board.unsourced(g: Board, app: str) fails { Invalid } {
+    if g.app(app) is .Some(i) { if g.apps[i].source is .Some(s) { fail Invalid { at: app.clone(), why: "its scenarios come from ${s.file} in ${s.repo}: change the file in a pull request, then `sync_app`" } } }
+}
+
+test "a garden.toml names the application, its scenarios and use cases, and nothing misspelt" {
+    let text = "[app]\nid = \"shop\"\nname = \"Shop\"\n\n[[scenario]]\nid = \"cart\"\nname = \"Cart\"\n\n[[scenario.case]]\nid = \"buy\"\nname = \"Buy\"\nsetup = [\"Sign in\"]\nverify = [\"Paid\"]\n\n[[benchmark]]\nname = \"fast\"\nrun = \"true\"\n"
+    let p = Project.parse(text)?
+    assert p.id == "shop" && p.scenarios.len() == 1 && p.scenarios[0].cases[0].setup == ["Sign in"] && p.scenarios[0].cases[0].verify == ["Paid"]
+    for bad in ["[app]\nid = \"shop\"\n", "[app]\nid = \"Shop!\"\nname = \"S\"\n", "[app]\nid = \"s\"\nname = \"S\"\ncolour = \"red\"\n", "[app]\nid = \"s\"\nname = \"S\"\n[[scenario]]\nid = \"c\"\nname = \"C\"\n[[scenario.case]]\nid = \"b\"\nname = \"B\"\nsteps = [\"x\"]\n"] {
+        let r = try Project.parse(bad)
+        assert r is .Err(_)
+    }
+    // Reading it again keeps when each use case was added, and the scenarios are then the file's only.
+    let g = Board {}.synced(p, Source { repo: "me/shop", commit: "abc" }, "2026-12-01T00:00:00Z")?
+    let again = Project.parse(text.replace("name = \"Buy\"", "name = \"Buy it\""))?
+    g = g.synced(again, Source { repo: "me/shop", commit: "def" }, "2026-12-27T00:00:00Z")?
+    let c = g.apps[0].scenarios[0].cases[0]
+    assert c.name == "Buy it" && c.created == "2026-12-01T00:00:00Z" && g.apps[0].source == .Some(Source { repo: "me/shop", commit: "def" })
+    let (refused, free) = (try g.unsourced("shop"), try Board {}.unsourced("shop"))
+    assert refused is .Err(_) && free is .Ok(_)
+}

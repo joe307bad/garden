@@ -113,15 +113,11 @@ fn shown(m: plasma.Msg) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.
 
 fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(.Some(m)), animated) }
 
-/// The first screen lists applications only, so its rows are the places at level 0.
+/// The first screen lists applications only: the picks of the first choice.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
-        let left = plasma.phone.chosen_row(table, path)
-        for p in screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })).places {
-            if p.level > 0 { continue }
-            if left == 0 { shown(p.message); go(this, p.message, true); return }
-            left -= 1
-        }
+        let row = plasma.phone.chosen_row(table, path)
+        if plasma.phone.row_message(screen(.Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })), row) is .Some(m) { shown(m); go(this, m, true) }
     }
 }
 
@@ -141,6 +137,13 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK && busy && !done.changed && load().team.page != "" { plasma.phone.later(this, m, 5.0) }
             }
             garden.app.PAGE => plasma.phone.browse(garden.team.act(book_path(), m.kind, "").page)
+            garden.app.SAVE => {
+                let tickets = load().board.tickets
+                if m.arg >= tickets.len() { return }
+                let done = garden.team.act(book_path(), m.kind, "${tickets[m.arg].id}\n${plasma.phone.typed(this)}")
+                if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                redraw(this, "track/${tickets[m.arg].id}")
+            }
             garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {
                 let typed = plasma.phone.typed(this)
                 let done = garden.team.act(book_path(), m.kind, typed)

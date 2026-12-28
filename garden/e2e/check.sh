@@ -51,7 +51,7 @@ shop() {
 
 case $1 in
   plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
-    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 1 of 5 gates"
+    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 2 of 4 gates"
     code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay" ;;
   refuse) # A bad call is answered, changes nothing, and the session goes on.
     shop; before=$(garden show shop; garden tickets)
@@ -66,15 +66,16 @@ case $1 in
     ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
     has "$out" "1 failed; 1 screenshots"; has "$out" "FAILED at $(git rev-parse --short=7 HEAD)"; has "$out" "it didn't pay"; has "$out" "without Garden's listener"
     ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed" ;;
-  gates) # Gates count only results from the newest commit, and the ticket says what is left.
+  gates) # The usual steps count only results from the newest commit, and the ticket says what is left.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' >/dev/null
-    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: Every test passed"; has "$out" "passed: Every AC has a screenshot"; has "$out" "not passed: PR added"
-    agent 'add_evidence {"ticket":"go","gate":"pr","link":"https://example.org/pull/1"}' >/dev/null
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: AC written"; has "$out" "passed: Scenario written"; has "$out" "passed: Scenario passed"; has "$out" "not passed: Screenshots in the PR (shots), no pull request yet"
     echo more >> tests/shop.robot; git commit -qam two
-    out=$(agent 'save_ticket {"id":"go","pr":""}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Every test passed"; has "$out" "not $(git rev-parse --short=7 HEAD)"
-    agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null
-    # GitHub can't be asked about example.org, so the branch's commit stands.
-    out=$(agent 'save_ticket {"id":"go","pr":""}' 'check_gates {"ticket":"go"}'); has "$out" "passed: Every test passed" ;;
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "not passed: Scenario passed"; has "$out" "not $(git rev-parse --short=7 HEAD)"
+    has "$(agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}')" "passed: Scenario passed"
+    # The PR shows the screenshots: its address, and a link to them, are handed in. GitHub can't be
+    # asked about example.org, so the commit last checked stands.
+    out=$(agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Screenshots in the PR (shots), no link to the screenshots"
+    out=$(agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#comment-1"}' 'check_gates {"ticket":"go"}'); has "$out" "passed: Screenshots in the PR"; has "$out" "for Shop: through every gate" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"

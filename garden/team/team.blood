@@ -30,8 +30,9 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 
 /// What the apps show from this device's database. `db` is where it is, so the files it has
 /// fetched can be found beside it.
-pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs } fails { garden.records.Error } {
+pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let m = garden.app.Model.new(b.board()?, b.tests()?)
+    m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
     m.files = files_folder(db)
@@ -79,6 +80,12 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 let _ = meet(mut b, 4000, 0)?
                 b.leave()?
                 return Done { changed: true, reached: true }
+            }
+            // `what` is the ticket's id, a line break, and its acceptance criteria as markdown.
+            garden.app.SAVE => {
+                let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
+                let before = b.board()?
+                b.keep(before, before.save_ticket(garden.core.TicketChange { id: what[..at].clone(), ac: .Some(what[at + 1..].clone()) }, .None)?)?
             }
             garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             _ => {}

@@ -49,6 +49,6 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
   sh plasma/mac/release.sh "$out/mac/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
   gh release create "$tag" "$zip" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
 fi
-for kind in $kinds; do echo "== TestFlight: $kind"; sh plasma/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
+for kind in $kinds; do echo "== TestFlight: $kind"; sh plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
 [ -z "$failed" ] || stop "failed:$failed"
 echo "== released $tag; TestFlight shows it once Apple has looked at it, usually within minutes"

@@ -13,9 +13,37 @@ pub struct Criterion { pub id: str, pub text: str }
 pub struct File { pub name: str = "", pub address: str = "", pub size: u64 = 0, pub about: str = "" }
 pub fn File.is_video(f: File) -> bool { f.name.ends_with(".mp4") || f.name.ends_with(".mov") || f.name.ends_with(".webm") }
 
-/// The goal, what people will see, pictures of it, and numbered acceptance criteria.
+/// The goal, what people will see, pictures of it, and numbered acceptance criteria. `ac` is the
+/// criteria as markdown, as they were last written in the app; the list items in it are `criteria`.
 @derive(Eq, Show, std.Json)
-pub struct Plan { pub goal: str = "", pub users_see: str = "", pub mockups: Vec<File> = [], pub criteria: Vec<Criterion> = [] }
+pub struct Plan { pub goal: str = "", pub users_see: str = "", pub mockups: Vec<File> = [], pub criteria: Vec<Criterion> = [], pub ac: str = "" }
+
+/// The acceptance criteria as markdown: as written, or else as a list of the criteria.
+pub fn Plan.ac_text(p: Plan) -> str {
+    if p.ac.trim() != "" { return p.ac.clone() }
+    let out: str = ""
+    for c in p.criteria { out.push("${if out == "" { "" } else { "\n" }}- ${c.text}") }
+    out
+}
+
+/// The criteria in markdown: its list items, or, without any, its lines that aren't headings.
+pub fn criteria_of(text: str) -> Vec<str> {
+    let (items, lines): (Vec<str>, Vec<str>) = ([], [])
+    for raw in text.split("\n") {
+        let l = raw.trim()
+        if l == "" { continue }
+        let item = if l.starts_with("- ") || l.starts_with("* ") || l.starts_with("+ ") { l[2..].trim().clone() } else { numbered(l) }
+        if item != "" { items.push(item) } else if !l.starts_with("#") { lines.push(l.clone()) }
+    }
+    if items.is_empty() { lines } else { items }
+}
+/// What follows `1.` or `1)` at the start of a line, or nothing.
+fn numbered(l: str) -> str {
+    let i: u64 = 0
+    while i < l.len() && l.byte(i) >= 48 && l.byte(i) <= 57 { i += 1 }
+    if i == 0 || i + 1 >= l.len() || (l.byte(i) != 46 && l.byte(i) != 41) || l.byte(i + 1) != 32 { return "" }
+    l[i + 2..].trim().clone()
+}
 
 /// Something handed in for a gate: a number, a picture or an address, and the commit it is about.
 @derive(Eq, Show, std.Json)
@@ -26,12 +54,14 @@ pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File
 pub struct Standing { pub gate: str, pub name: str, pub passed: bool, pub why: str }
 
 /// `app` is whose gates it must pass. `cases` are full paths. `head` is the newest commit of the
-/// pull request that Garden knows of; results from any other don't count.
+/// pull request that Garden knows of; results from any other don't count. `created` is when it was
+/// added and `green` when its gates last all passed, empty while they don't, both as RFC 3339.
 @derive(Eq, Show, std.Json)
 pub struct Ticket {
     pub id: str, pub name: str = "", pub app: str = "", pub plan: Plan = Plan {}, pub cases: Vec<str> = []
     pub pr: str = "", pub branch: str = "", pub head: str = "", pub gates: Vec<Gate> = [], pub evidence: Vec<Evidence> = []
     pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
+    pub created: str = "", pub green: str = ""
 }
 
 pub fn Board.ticket(g: Board, id: str) -> Option<u64> { for i in 0..g.tickets.len() { if g.tickets[i].id == id { return .Some(i) } }; .None }
@@ -65,6 +95,8 @@ pub struct TicketChange {
     pub id: str, pub name: Option<str> = .None, pub app: Option<str> = .None, pub goal: Option<str> = .None, pub users_see: Option<str> = .None
     pub criteria: Option<Vec<str>> = .None, pub cases: Option<Vec<str>> = .None, pub pr: Option<str> = .None, pub branch: Option<str> = .None
     pub gates: Option<Vec<Gate>> = .None
+    /// The acceptance criteria as markdown, instead of `criteria`: its list items become them.
+    pub ac: Option<str> = .None
 }
 
 pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
@@ -74,14 +106,16 @@ pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
 }
 
 /// `mockups`, when given, replace the old ones; they are already in the store.
-pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>) -> Board fails { Invalid } {
+/// `at` is the time now, which a new ticket keeps as when it was added.
+pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, at: str = "") -> Board fails { Invalid } {
     let out = g.clone()
-    let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: x.id.clone() }); out.tickets.len() - 1 } }
+    let i = match out.ticket(x.id) { .Some(i) => i, .None => { out.tickets.push(Ticket { id: x.id.clone(), created: at.clone() }); out.tickets.len() - 1 } }
     if x.name is .Some(v) { out.tickets[i].name = v.clone() }
     if x.app is .Some(v) { out.tickets[i].app = v.clone() }
     if x.goal is .Some(v) { out.tickets[i].plan.goal = v.clone() }
     if x.users_see is .Some(v) { out.tickets[i].plan.users_see = v.clone() }
-    if x.criteria is .Some(v) { out.tickets[i].plan.criteria = criteria(v) }
+    if x.criteria is .Some(v) { out.tickets[i].plan.criteria = criteria(v); out.tickets[i].plan.ac = "" }
+    if x.ac is .Some(v) { out.tickets[i].plan.ac = v.trim().clone(); out.tickets[i].plan.criteria = criteria(criteria_of(v)) }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }

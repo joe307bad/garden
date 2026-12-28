@@ -43,19 +43,20 @@ rename() {
   if [ -d "site/docs/$old" ]; then move "site/docs/$old" "site/docs/$new"; fi
   files | grep -E "(^|/)([^/]*-)?$old(-cases)?(\.[a-z]+)$" | while read -r f; do move "$f" "$(dirname "$f")/$(basename "$f" | sed -E "s/$old(-cases)?\./$new\1./")"; done
 }
-files() { if [ "${COPY:-}" ]; then find . -type f | sed 's|^\./||'; else git ls-files -co --exclude-standard; fi; }
+files() { if [ "${COPY:-}" ]; then find . -type f -not -path './plasma/*' | sed 's|^\./||'; else git ls-files -co --exclude-standard; fi; }
 move() { if [ "${COPY:-}" ]; then mv "$1" "$2"; else git mv "$1" "$2"; fi; }
 
 if [ "${1:-}" != --check ]; then [ $# = 2 ] || { sed -n 2,5p "$0"; exit 2; }; cd "$root"; rename "$1" "$2"; echo "renamed $1 to $2"; exit; fi
 
 copy="$root/target/rename-check"; rm -rf "$copy" "$copy.db"; mkdir -p "$copy"; cd "$root"
-git ls-files -co --exclude-standard | grep -vE '^site/(package-lock|content/)' | while read -r f; do [ -f "$f" ] || continue; mkdir -p "$copy/$(dirname "$f")"; cp "$f" "$copy/$f"; done
+# Plasma is a submodule, its own project with its own names: copied, so Garden compiles, not renamed.
+{ git ls-files -co --exclude-standard; git -C plasma ls-files | sed 's|^|plasma/|'; } | grep -vE '^site/(package-lock|content/)' | while read -r f; do [ -f "$f" ] || continue; mkdir -p "$copy/$(dirname "$f")"; cp "$f" "$copy/$f"; done
 cd "$copy"; export COPY=1 GARDEN_DB="$copy.db"
-for pair in plasma:lattice sync:relay vessel:hull marrow:spine garden:orchard; do rename "${pair%:*}" "${pair#*:}"; done
+for pair in sync:relay vessel:hull marrow:spine garden:orchard; do rename "${pair%:*}" "${pair#*:}"; done
 # checks.toml still lists every application, under its new name, ...
-for n in lattice relay hull spine orchard; do grep -q "^id = \"$n\"$" checks.toml || { echo "checks.toml has no $n"; exit 1; }; done
+for n in relay hull spine orchard; do grep -q "^id = \"$n\"$" checks.toml || { echo "checks.toml has no $n"; exit 1; }; done
 # ... nothing still points at the old folders, ...
-if grep -rnE '(^|[^[:alnum:]_./-])(plasma|sync|vessel|marrow|garden)/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream'; then echo "old folders are still named"; exit 1; fi
+if grep -rnE '(^|[^[:alnum:]_./-])(sync|vessel|marrow|garden)/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream\|^./plasma/'; then echo "old folders are still named"; exit 1; fi
 # ... and all of it compiles.
 blood pkg fetch >/dev/null; blood check --all-errors | tail -40; blood check >/dev/null
 cd "$root"; rm -rf "$copy" "$copy.db"; echo "everything can be renamed"

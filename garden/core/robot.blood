@@ -6,10 +6,11 @@ namespace garden.core
 @derive(Eq, Show, std.Json)
 pub struct Shot { pub file: File, pub step: str = "", pub at_ms: u64 = 0 }
 
-/// How a test last went. `commit` is the code it tested; `recording` the run it was part of.
+/// How a test last went. `commit` is the code it tested, and `message` that commit's message;
+/// `recording` the run it was part of.
 @derive(Eq, Show, std.Json)
 pub struct Outcome {
-    pub passed: bool, pub why: str = "", pub commit: str = "", pub branch: str = "", pub at: str = "", pub machine: str = "", pub ms: f64 = 0.0
+    pub passed: bool, pub why: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub at: str = "", pub machine: str = "", pub ms: f64 = 0.0
     pub recording: str = "", pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
 }
 
@@ -30,7 +31,7 @@ pub fn Test.cases(t: Test) -> Vec<str> { let out: Vec<str> = []; for g in t.tags
 
 /// One run of `robot`, as it is shown: every test in it with its pictures and video.
 @derive(Eq, Show, std.Json)
-pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [] }
+pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [] }
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)

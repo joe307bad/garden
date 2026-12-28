@@ -14,6 +14,13 @@ pub fn proving(t: Ticket, c: Criterion, tests: Vec<Test>) -> Vec<Test> {
     out
 }
 
+/// The tests of an application tagged with one of a ticket's use cases.
+pub fn of_case(t: Ticket, k: str, tests: Vec<Test>) -> Vec<Test> {
+    let out: Vec<Test> = []
+    for x in tests { if x.app == t.app && among(x.cases(), k) { out.push(x.clone()) } }
+    out
+}
+
 /// The commit results must be about: the pull request's newest, or else the newest any of the
 /// ticket's tests ran on.
 pub fn head_of(t: Ticket, tests: Vec<Test>) -> str {
@@ -21,7 +28,28 @@ pub fn head_of(t: Ticket, tests: Vec<Test>) -> str {
     let newest: str = ""
     let when: str = ""
     for c in t.plan.criteria { for x in proving(t, c, tests) { if x.last is .Some(o) { if o.at > when { when = o.at.clone(); newest = o.commit.clone() } } } }
+    for k in t.cases { for x in of_case(t, k, tests) { if x.last is .Some(o) { if o.at > when { when = o.at.clone(); newest = o.commit.clone() } } } }
     newest
+}
+
+/// What keeps each of a ticket's use cases from having passed at `head`, with a screenshot if
+/// `pictures`; nothing when they all have.
+fn unpassed(t: Ticket, tests: Vec<Test>, head: str, pictures: bool) -> Vec<str> {
+    let left: Vec<str> = []
+    for k in t.cases {
+        let mine = of_case(t, k, tests)
+        if mine.is_empty() { left.push("$k has no test"); continue }
+        let shot = false
+        let good = true
+        for x in mine {
+            let o = x.last ?? { good = false; left.push("“${x.name}” never ran"); continue }
+            if !same(o.commit, head) { good = false; left.push("“${x.name}” last ran on ${if o.commit == "" { "an unknown commit" } else { short(o.commit) }}, not ${short(head)}"); continue }
+            if !o.passed { good = false; left.push("“${x.name}” failed${if o.why == "" { "" } else { ": ${o.why}" }}"); continue }
+            if o.shots.len() > 0 { shot = true }
+        }
+        if good && pictures && !shot { left.push("$k has no screenshot of its pass") }
+    }
+    left
 }
 
 fn short(commit: str) -> str { commit[..std.num.min(7, commit.len())].clone() }
@@ -39,6 +67,17 @@ pub fn standings(a: App, t: Ticket, tests: Vec<Test>) -> Vec<Standing> {
     for g in all {
         match g.needs {
             "criteria" => out.push(if acs.is_empty() { stand(g, false, "the plan has no acceptance criteria") } else { stand(g, true, "${acs.len()} written") })
+            "cases" => out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else { stand(g, true, "${t.cases.len()} use case${if t.cases.len() == 1 { "" } else { "s" }}") })
+            "scenario" => {
+                let left = unpassed(t, tests, head, false)
+                out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else if left.is_empty() { stand(g, true, "${t.cases.len()} of ${t.cases.len()} passed at ${short(head)}") } else { stand(g, false, joined(left, "; ")) })
+            }
+            "posted" => {
+                let left = unpassed(t, tests, head, true)
+                let link: str = ""
+                for e in t.evidence { if e.gate == g.id { link = e.address.clone() } }
+                out.push(if t.cases.is_empty() { stand(g, false, "no use cases chosen") } else if t.pr == "" { stand(g, false, "no pull request yet") } else if !left.is_empty() { stand(g, false, joined(left, "; ")) } else if link == "" { stand(g, false, "no link to the screenshots in the pull request handed in") } else { stand(g, true, link) })
+            }
             "tests" => {
                 let without: Vec<str> = []
                 for c in acs { if proving(t, c, tests).is_empty() { without.push(c.id.clone()) } }
@@ -96,28 +135,39 @@ fn sample() -> (App, Ticket, Vec<Test>) {
 }
 fn marks(all: Vec<Standing>) -> str { let out: str = ""; for s in all { out.push(if s.passed { "+" } else { "-" }) }; out }
 
-test "a ticket passes its gates one by one, from evidence alone" {
+test "a ticket passes the usual steps one by one, from evidence alone" {
     let (a, t, tests) = sample()
-    assert marks(standings(a, t, tests)) == "+----"
-    tests.push(Test { id: "y", app: "shop", name: "Thanks", file: "pay.robot", tags: ["ac-2", "case:shop/buy/pay"] })
-    assert marks(standings(a, t, tests)) == "++---"
+    // AC written and the scenario written; it hasn't run yet.
+    assert marks(standings(a, t, tests)) == "++--"
+    tests[0].last = .Some(Outcome { passed: false, commit: "abc1234ff", at: "1", why: "no receipt" })
+    assert standings(a, t, tests)[2].why == "“Pays” failed: no receipt"
     tests[0].last = .Some(Outcome { passed: true, commit: "abc1234ff", at: "2" })
-    tests[1].last = .Some(Outcome { passed: true, commit: "abc1234ff", at: "1", shots: [Shot { file: File { name: "a.png" } }] })
-    assert marks(standings(a, t, tests)) == "+++--"
-    tests[0].last = .Some(Outcome { passed: true, commit: "abc1234ff", at: "2", shots: [Shot { file: File { name: "b.png" } }] })
+    assert marks(standings(a, t, tests)) == "+++-"
     t.pr = "https://github.com/o/r/pull/1"
+    assert standings(a, t, tests)[3].why == "shop/buy/pay has no screenshot of its pass"
+    tests[0].last = .Some(Outcome { passed: true, commit: "abc1234ff", at: "2", shots: [Shot { file: File { name: "b.png" } }] })
+    assert standings(a, t, tests)[3].why == "no link to the screenshots in the pull request handed in"
+    t.evidence = [Evidence { gate: "shots", address: "https://github.com/o/r/pull/1#issuecomment-1" }]
     assert all_passed(standings(a, t, tests))
-    // A newer commit on the pull request reopens the tests and their pictures.
+    // A newer commit on the pull request reopens the scenario and its pictures.
     t.head = "def5678"
-    assert marks(standings(a, t, tests)) == "++--+"
+    assert marks(standings(a, t, tests)) == "++--"
+    t.cases = []
+    assert marks(standings(a, t, tests)) == "+---"
+}
+
+test "the acceptance criteria are markdown, and its list items are the criteria" {
+    assert criteria_of("# AC\n\n- It pays\n* It thanks\n2. It sends a receipt\n\nNot this line") == ["It pays", "It thanks", "It sends a receipt"]
+    assert criteria_of("It pays\n## Later\nIt thanks") == ["It pays", "It thanks"]
+    assert Plan { criteria: criteria(["a", "b"]) }.ac_text() == "- a\n- b"
 }
 
 test "a benchmark is a gate with a number" {
     let (a, t, tests) = sample()
     t.gates = [Gate { id: "launch", name: "Launch under 300 ms", needs: "number", unit: "ms", under: .Some(300.0) }]
-    assert !standings(a, t, tests)[5].passed
+    assert !standings(a, t, tests)[4].passed
     t.evidence = [Evidence { gate: "launch", value: 212.0 }]
-    assert standings(a, t, tests)[5].passed
+    assert standings(a, t, tests)[4].passed
     t.evidence = [Evidence { gate: "launch", value: 340.0 }]
-    assert standings(a, t, tests)[5].why == "340.0 ms, which must be under 300.0 ms"
+    assert standings(a, t, tests)[4].why == "340.0 ms, which must be under 300.0 ms"
 }

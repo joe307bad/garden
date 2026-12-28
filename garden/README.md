@@ -1,6 +1,6 @@
 # Garden
 
-Our software factory: a native macOS and iOS app, built with [Plasma](../plasma/README.md), that holds the plan for each piece of work, the gates it must pass, and the evidence that it did.
+Our software factory: a native macOS and iOS app, built with [Plasma](https://github.com/joe307bad/plasma), that holds the plan for each piece of work, the gates it must pass, and the evidence that it did.
 
 Garden runs nothing. An agent does all the work: it writes the plan, writes [Robot Framework](https://robotframework.org) tests as ordinary files in the repository, runs them with its own shell, and hands Garden the results over MCP. Garden works out the gates from those files, never from the agent's word. The Mac and iPhone apps only show how it stands.
 
@@ -33,7 +33,32 @@ Robot tests are ordinary `.robot` files in the application's tests folder. The a
 - `case:APP/SCENARIO/CASE`, the use case it proves, such as `case:plasma/mac/opens`.
 - `AC-1`, `AC-2` and so on, the acceptance criteria of a ticket it proves.
 
-Garden learns which tests exist by reading the files, so nothing is registered by hand. [`plasma/tests/garden.robot`](../plasma/tests/garden.robot) is a real example.
+Garden learns which tests exist by reading the files, so nothing is registered by hand. Plasma's [`tests/tour.robot`](https://github.com/joe307bad/plasma/blob/main/tests/tour.robot) is a real example.
+
+### A project's `garden.toml`
+
+A project can keep its application's scenarios and use cases in its own repository, in a `garden.toml`, so they change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/blob/main/garden.toml) is the first:
+
+```toml
+[app]
+id = "plasma"
+name = "Plasma"
+
+[[scenario]]
+id = "production"
+name = "Get Plasma production ready"
+
+[[scenario.case]]
+id = "mac"
+name = "An app opens as a Mac window"
+uses = ["garden"]                       # other applications it needs
+setup = ["blood build tour.mac.main"]   # done before its tests run
+verify = ["A window shows within 20 seconds"]
+```
+
+The MCP's `sync_app` reads it through GitHub's API at one commit (a branch, tag or hash; `$GITHUB_TOKEN` for a private repository) and makes the application exactly what it says. Garden keeps the commit and its message, shows them on the application's page, and from then on refuses `save_scenario`, `rename` and `remove` for that application's scenarios: they change only in the file. Its tickets and results stay where they are, driven by the MCP as before. `[[benchmark]]` and `[[guardrail]]` in the same file are for `checks`.
+
+Every result records the commit it tested and that commit's message, from GitHub when the application is synced from there, and `check_gates` asks GitHub's API for a pull request's newest commit, so the answer doesn't depend on the machine.
 
 ### Tickets and gates
 
@@ -133,3 +158,19 @@ Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's 
 | `garden.cli` | `garden`: the MCP server, the commands for people, and the Robot listener |
 | `garden.app` | The screens, the same on Mac and iPhone |
 | `garden.mac`, `garden.phone` | The two apps |
+
+## TestFlight
+
+Garden is built with [Plasma](https://github.com/joe307bad/plasma), which is the `plasma/` submodule here, pinned to a commit; `git submodule update --init` fetches it. Plasma signs and uploads with its `tools/testflight.sh`.
+
+Every merge to `main` that changes the apps makes a [release](https://github.com/joe307bad/blood/releases), `v0.0.N` with the Mac app, and uploads build N of Garden for iPhone and Garden for Mac, for internal testers ([`main.yml`](../.github/workflows/main.yml)). The checks must pass first, and a small Linux job decides whether there is anything to upload, so no Mac time is spent finding out. It needs, once:
+
+1. An app record in App Store Connect with **both the iOS and the macOS platform**. If its bundle ID isn't `com.joebad.garden`, set yours as the repository variable `GARDEN_BUNDLE_ID`.
+2. An App Store Connect API key. Apple's cloud signing for distribution most likely needs the **Admin** role.
+3. Four secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and the key itself, from the machine that has it:
+
+```sh
+gh secret set ASC_KEY_P8 --repo joe307bad/blood < ~/Downloads/AuthKey_XXXXXXXXXX.p8
+```
+
+The Mac app is sandboxed, as TestFlight requires, with one exception: it may use `~/.garden`, where the command line keeps its database. Internal testing accepts that. App Store review may not, and a public release would need a shared app group instead.

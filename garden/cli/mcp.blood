@@ -29,13 +29,13 @@ struct Hand { ticket: str = "", app: str = "", output: str = "", gate: str = "",
 struct SaveTicket {
     id: str, name: Option<str> = .None, app: Option<str> = .None, goal: Option<str> = .None, users_see: Option<str> = .None
     criteria: Option<Vec<str>> = .None, mockups: Option<Vec<str>> = .None, cases: Option<Vec<str>> = .None, pr: Option<str> = .None, branch: Option<str> = .None
-    gates: Option<Vec<garden.core.Gate>> = .None
+    gates: Option<Vec<garden.core.Gate>> = .None, ac: Option<str> = .None
 }
 
 const TICKET: str = r#""ticket":{"type":"string","description":"a ticket's id"}"#
 const PATH: str = r#""path":{"type":"string","description":"app, app/scenario or app/scenario/case"}"#
 const WHERE: str = r#"{"type":"object","properties":{"git":{"type":"string","description":"the repository's address"},"folder":{"type":"string","description":"a folder in it; empty for the top"}},"additionalProperties":false}"#
-const GATES: str = r#"{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"needs":{"type":"string","enum":["criteria","tests","results","pictures","link","picture","number"],"description":"the evidence: criteria in the plan; a Robot test tagged with each AC; each of those passed; each has a screenshot; an address such as the PR; a picture handed in; or a number"},"unit":{"type":"string"},"under":{"type":"number","description":"for a number: it must be below this"},"over":{"type":"number","description":"for a number: it must be above this"}},"required":["id","name","needs"],"additionalProperties":false}}"#
+const GATES: str = r#"{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"needs":{"type":"string","enum":["criteria","cases","scenario","posted","tests","results","pictures","link","picture","number"],"description":"the evidence: criteria in the plan; use cases chosen; each use case's tests passed; a link to the PR's screenshots of those passes handed in; a Robot test tagged with each AC; each of those passed; each has a screenshot; an address such as the PR; a picture handed in; or a number"},"unit":{"type":"string"},"under":{"type":"number","description":"for a number: it must be below this"},"over":{"type":"number","description":"for a number: it must be above this"}},"required":["id","name","needs"],"additionalProperties":false}}"#
 
 fn tool(name: str, title: str, about: str, properties: str, required: str) -> mcp.Tool fails { mcp.Error } {
     let schema = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{$properties},\"required\":[$required],\"additionalProperties\":false}")?
@@ -48,18 +48,20 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("show", "Look at one thing", "An application, scenario or use case: what is in it, the Robot tests tagged with it (`case:APP/SCENARIO/CASE`), how each last went, with its pictures and video, and the tickets that touch it.", PATH, "\"path\"")?
         tool("save_app", "Add or change an application", "Adds an application, or changes the one with this id. `project` and `tests` say where its code and its Robot tests live, as a git address and a folder; they can be the same repository. A machine can put them elsewhere with GARDEN_PROJECT_APP and GARDEN_TESTS_APP, or ~/.garden/places.toml. What you leave out stays as it was.",
             "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"about\":{\"type\":\"string\"},\"symbol\":{\"type\":\"string\",\"enum\":[\"container\",\"cycle\",\"server\",\"drop\",\"leaf\",\"cube\"]},\"project\":$WHERE,\"tests\":$WHERE,\"screen\":{\"type\":\"boolean\",\"description\":\"its tests need the whole screen, as a Mac app's do, so nothing else runs beside them\"},\"gates\":$GATES", "\"id\"")?
-        tool("save_scenario", "Add or change a scenario", "Adds an overarching feature to an application, or changes it, with any of its use cases. A use case is proved by Robot tests tagged `case:APP/SCENARIO/CASE`, which you write as files in the tests' folder. What you leave out stays; use `remove` to take something away.",
-            r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
+        tool("save_scenario", "Add or change a scenario", "Adds an overarching feature to an application, or changes it, with any of its use cases. A use case is proved by Robot tests tagged `case:APP/SCENARIO/CASE`, which you write as files in the tests' folder. A use case can name the other applications it `uses`, and `setup` and `verify` tasks for before and after its tests run. What you leave out stays; use `remove` to take something away.",
+            r#""app":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"cases":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"about":{"type":"string"},"uses":{"type":"array","items":{"type":"string"},"description":"other applications it depends on, by id"},"setup":{"type":"array","items":{"type":"string"},"description":"tasks to do before its tests run"},"verify":{"type":"array","items":{"type":"string"},"description":"tasks to check after its tests run"}},"required":["id"],"additionalProperties":false}}"#, "\"app\",\"id\"")?
+        tool("sync_app", "Read an application's garden.toml", "Reads `garden.toml` (or `file`) from a GitHub repository at one commit, through GitHub's API, and makes the application it names exactly as it says: its name, scenarios and use cases, with their dependencies and setup and verification tasks. `at` is a branch, tag or commit; the default branch if left out. Garden keeps which commit and its message, and from then on that application's scenarios change only by changing the file and syncing again. Its tickets and test results stay. $$GITHUB_TOKEN reaches private repositories.",
+            "\"repo\":{\"type\":\"string\",\"description\":\"owner/name on GitHub\"},\"at\":{\"type\":\"string\",\"description\":\"a branch, tag or commit\"},\"file\":{\"type\":\"string\",\"description\":\"garden.toml if left out\"}", "\"repo\"")?
         tool("rename", "Rename anything", "Gives an application, scenario or use case (`path`), or a ticket (`ticket`), a new name, a new id, or both. Tickets follow, and tests tagged with an old id still count.", "$PATH,$TICKET,\"name\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}", "")?
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), away.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("tickets", "All tickets", "Every ticket, how many of its gates it has passed, and what is left.", "", "")?
         tool("show_ticket", "Look at one ticket", "A ticket's plan, each gate passed or not and why, and each acceptance criterion with its test and screenshot.", TICKET, "\"ticket\"")?
-        tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, mockups (image files here, or https addresses), and acceptance criteria, numbered AC-1, AC-2 and so on in order. Tag each test with the AC it proves. Its use cases must be the application's. What you leave out stays; a list you give replaces the old one.",
-            "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
+        tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, mockups (image files here, or https addresses), acceptance criteria (a list, or `ac` as markdown, whose list items are the criteria; people edit it in the app too), and its use cases, which tickets can share. Unless the application has gates of its own, every ticket goes through four steps: AC written, its scenario written (use cases chosen), the scenario passed (every Robot test tagged with one of its use cases passed at the PR's newest commit), and screenshots of those passes in the PR (hand in the link to them with add_evidence, gate `shots`). What you leave out stays; a list you give replaces the old one.",
+            "\"id\":{\"type\":\"string\",\"description\":\"lower-case letters, digits and hyphens\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
         tool("start_run", "Take a turn to test", "Asks for this machine's turn to test an application at a version. It answers at once: either it is your turn, with the `robot` options that record the run, or what you wait for; then ask again. Keep the turn while you edit and rerun, and call `end_run` when you are done. Two versions of one application never run at once on a machine.",
             "\"app\":{\"type\":\"string\"},$TICKET,\"branch\":{\"type\":\"string\",\"description\":\"the version being tested; this checkout's branch if left out\"},\"commit\":{\"type\":\"string\",\"description\":\"this checkout's commit if left out\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"}", "\"app\"")?
         tool("end_run", "Give up a turn", "Ends this agent's turn on this machine, so the next may start.", "\"app\":{\"type\":\"string\",\"description\":\"which; all of yours if left out\"}", "")?
-        tool("add_evidence", "Hand in evidence", "Hands Garden what proves something. `output` is the path of Robot's output.xml: every test in it is recorded, with its pictures and video, at the commit being tested; rerunning one test changes only that test. Or, for a ticket's `gate`: a `number` (a benchmark), a `picture` (an image file), or a `link` (such as the pull request, for the gate `pr`).",
+        tool("add_evidence", "Hand in evidence", "Hands Garden what proves something. `output` is the path of Robot's output.xml: every test in it is recorded, with its pictures and video, at the commit being tested; rerunning one test changes only that test. Or, for a ticket's `gate`: a `number` (a benchmark), a `picture` (an image file), or a `link`: for the gate `shots`, the address of the PR comment that shows the screenshots of the passing scenario; for the gate `pr`, the pull request itself.",
             "$TICKET,\"app\":{\"type\":\"string\"},\"output\":{\"type\":\"string\",\"description\":\"path of output.xml\"},\"gate\":{\"type\":\"string\"},\"number\":{\"type\":\"number\"},\"picture\":{\"type\":\"string\"},\"link\":{\"type\":\"string\"}", "")?
         tool("check_gates", "Check a ticket's gates", "Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket from the evidence. Results from older commits don't count.", TICKET, "\"ticket\"")?
     ]
@@ -224,6 +226,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
     if read(argv, call)? is .Some(said) { return said }
     let said = match call.name {
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
+        "sync_app" => sync_app(argv, call.decode<Sync>()?)?
         "start_run" => start_run(argv, call.decode<Start>()?)?
         "end_run" => end_run(argv, call.decode<End>()?.app)?
         "add_evidence" => add_evidence(argv, call.decode<Hand>()?)?
@@ -268,7 +271,7 @@ fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
     let g = book.board() catch { e => fail sorry(e) }
     let (said, now): (str, garden.core.Board) = match call.name {
         "save_app" => { let x = call.decode<garden.core.AppChange>()?; ("Saved ${x.id}.", g.save_app(x)?) }
-        "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; ("Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.", g.save_scenario(x)?) }
+        "save_scenario" => { let x = call.decode<garden.core.ScenarioChange>()?; g.unsourced(x.app)?; ("Saved ${x.app}/${x.id} with ${x.cases.len()} use cases.", g.save_scenario(x, now())?) }
         "save_ticket" => {
             let x = call.decode<SaveTicket>()?
             let mockups: Option<Vec<garden.core.File>> = .None
@@ -281,17 +284,59 @@ fn change(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
                 }
                 mockups = .Some(kept)
             }
-            let c = garden.core.TicketChange { id: x.id.clone(), name: x.name.clone(), app: x.app.clone(), goal: x.goal.clone(), users_see: x.users_see.clone(), criteria: x.criteria.clone(), cases: x.cases.clone(), pr: x.pr.clone(), branch: x.branch.clone(), gates: x.gates.clone() }
-            let after = g.save_ticket(c, mockups)?
+            let c = garden.core.TicketChange { id: x.id.clone(), name: x.name.clone(), app: x.app.clone(), goal: x.goal.clone(), users_see: x.users_see.clone(), criteria: x.criteria.clone(), cases: x.cases.clone(), pr: x.pr.clone(), branch: x.branch.clone(), gates: x.gates.clone(), ac: x.ac.clone() }
+            let after = g.save_ticket(c, mockups, now())?
             let t = after.tickets[after.ticket(x.id) ?? 0]
-            ("Saved ${x.id}${if t.plan.criteria.is_empty() { "" } else { " with ${t.plan.criteria.len()} acceptance criteria, AC-1 to AC-${t.plan.criteria.len()}: tag each test with the one it proves, and with case:APP/SCENARIO/CASE" }}.", after)
+            ("Saved ${x.id}${if t.plan.criteria.is_empty() { "" } else { " with ${t.plan.criteria.len()} acceptance criteria" }}${if t.cases.is_empty() { "" } else { " and ${t.cases.len()} use cases: tag each Robot test with case:APP/SCENARIO/CASE for the use case it proves" }}.", after)
         }
-        "rename" => { let x = call.decode<Rename>()?; one_of(x.path, x.ticket)?; ("Renamed ${x.path}${x.ticket}.", if x.ticket != "" { g.rename_ticket(x.ticket, x.name, x.id)? } else { g.rename(garden.core.Path.parse(x.path)?, x.name, x.id)? }) }
-        _ => { let x = call.decode<Drop>()?; one_of(x.path, x.ticket)?; ("Removed ${x.path}${x.ticket}.", if x.ticket != "" { g.remove_ticket(x.ticket)? } else { g.remove(garden.core.Path.parse(x.path)?)? }) }
+        "rename" => { let x = call.decode<Rename>()?; one_of(x.path, x.ticket)?; sourced_part(g, x.path)?; ("Renamed ${x.path}${x.ticket}.", if x.ticket != "" { g.rename_ticket(x.ticket, x.name, x.id)? } else { g.rename(garden.core.Path.parse(x.path)?, x.name, x.id)? }) }
+        _ => { let x = call.decode<Drop>()?; one_of(x.path, x.ticket)?; sourced_part(g, x.path)?; ("Removed ${x.path}${x.ticket}.", if x.ticket != "" { g.remove_ticket(x.ticket)? } else { g.remove(garden.core.Path.parse(x.path)?)? }) }
     }
     book.keep(g, now) catch { e => fail sorry(e) }
     said
 }
+/// A scenario or use case of an application synced from its repository changes only there.
+fn sourced_part(g: garden.core.Board, path: str) fails { garden.core.Invalid } {
+    if path == "" { return }
+    let p = garden.core.Path.parse(path)?
+    if p.scenario != "" { g.unsourced(p.app)? }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Sync { repo: str, at: str = "HEAD", file: str = "garden.toml" }
+
+fn token() -> str needs { std.sys.Env } { std.sys.Env.var("GITHUB_TOKEN") ?? "" }
+
+fn sync_app(argv: Vec<str>, x: Sync) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
+    let c = garden.team.commit_of(x.repo, x.at, token()) catch { e => fail garden.core.Invalid { at: x.repo.clone(), why: e.why.clone() } }
+    let text = garden.team.file_at(x.repo, c.sha, x.file, token()) catch { e => fail garden.core.Invalid { at: x.repo.clone(), why: e.why.clone() } }
+    let p = garden.core.Project.parse(text)?
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    let after = g.synced(p, garden.core.Source { repo: x.repo.clone(), file: x.file.clone(), commit: c.sha.clone(), message: c.message.clone(), at: now() }, now())?
+    book.keep(g, after) catch { e => fail sorry(e) }
+    let cases: u64 = 0
+    for s in p.scenarios { cases += s.cases.len() }
+    let first = c.message.find("\n") ?? c.message.len()
+    "Synced ${p.name} from ${x.file} in ${x.repo} at ${short(c.sha)} (“${c.message[..first]}”, ${c.author}, ${c.date}): ${p.scenarios.len()} scenarios, $cases use cases."
+}
+
+/// The message of the commit a run tested: from GitHub when the application is synced from there,
+/// else from the checkout.
+fn message_of(a: garden.core.App, commit: str, project: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    if commit == "" { return "" }
+    if a.source is .Some(s) {
+        let found = try garden.team.commit_of(s.repo, commit, token())
+        match found { .Ok(c) => return c.message.clone(), .Err(_) => {} }
+    }
+    let r = run("git log -1 --format=%B ${quote(commit)}", project)
+    if r.code == 0 { r.output.trim().clone() } else { "" }
+}
+
 fn one_of(path: str, ticket: str) fails { garden.core.Invalid } { if (path == "") == (ticket == "") { fail garden.core.Invalid { at: "arguments", why: "give either `path` or `ticket`" } } }
 
 // The queue.
@@ -419,7 +464,8 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
         .None => (last_line(run("git rev-parse HEAD", p.project).output), last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output), x.ticket.clone())
     }
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
-    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
+    let message = message_of(a, commit, p.project)
+    let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     for f in found {
@@ -437,7 +483,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
         if ran.video is .Some(_) { videos += 1 }
         let t = garden.core.Test { id: ran.test_id.clone(), app: a.id.clone(), name: ran.name.clone(), file: ran.file.clone(), tags: ran.tags.clone() }
         for old in tests { if old.id == ran.test_id { t = old.clone() } }
-        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone() })
+        t.last = .Some(garden.core.Outcome { passed: ran.passed, why: ran.why.clone(), commit: commit.clone(), message: message.clone(), branch: branch.clone(), at: rec.at.clone(), machine: machine.clone(), ms: ran.ms, recording: rec.id.clone(), shots: ran.shots.clone(), video: ran.video.clone(), no_video: ran.no_video.clone() })
         book.outcome(t) catch { e => fail sorry(e) }
         rec.tests.push(ran)
     }
@@ -498,7 +544,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     "Handed in for ${t.name}'s gate ${x.gate}."
 }
 
-fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
     let book = open(argv)?
@@ -512,8 +558,11 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     if where_.tests != "" { let _ = book.found_tests(a.id, read_tests(a, where_.tests)) catch { e => fail sorry(e) } }
     let head = t.head.clone()
     if t.pr != "" {
-        let r = run("gh pr view ${quote(t.pr)} --json headRefOid --jq .headRefOid", where_.project)
-        if r.code == 0 && last_line(r.output) != "" { head = last_line(r.output) } else { note.push(" GitHub didn't say the pull request's newest commit (${last_line(r.error)}), so the last one known counts.") }
+        // GitHub's API says it, so it is the same wherever this runs.
+        match try garden.team.pull_head(t.pr, token()) {
+            .Ok(h) => head = h
+            .Err(e) => note.push(" GitHub didn't say the pull request's newest commit (${e.why}), so the last one known counts.")
+        }
     } else if t.branch != "" {
         let r = run("git rev-parse ${quote("origin/${t.branch}")} 2>/dev/null || git rev-parse ${quote(t.branch)}", where_.project)
         if r.code == 0 { head = last_line(r.output) }
@@ -524,6 +573,9 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let now_t = after.tickets[i].clone()
     after.tickets[i].standings = garden.core.standings(a, now_t, tests)
     after.tickets[i].checked = now()
+    // When it turned all green: kept while it stays so, and forgotten when a gate fails.
+    let green = garden.core.all_passed(after.tickets[i].standings)
+    if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }
     let relied: Vec<str> = []
     for c in now_t.plan.criteria { for x in garden.core.proving(now_t, c, tests) { if x.last is .Some(o) { if !garden.core.among(relied, o.recording) { relied.push(o.recording.clone()) } } } }
     after.tickets[i].relied = relied
