@@ -165,6 +165,23 @@ id = "source"
 name = "A renamed application's code still builds"
 
 [[scenario]]
+id = "server"
+name = "A server anywhere"
+about = "What .garden/plans/kyu94-cloud-mcp.md builds, step by step: any machine can run the server, and any agent can reach it."
+
+[[scenario.case]]
+id = "https"
+name = "Agents reach the server over HTTPS, and refuse one that nobody vouches for"
+
+[[scenario.case]]
+id = "phone"
+name = "The iPhone app reaches the server over HTTPS"
+
+[[scenario.case]]
+id = "windows"
+name = "An agent on Windows plans work with garden mcp"
+
+[[scenario]]
 id = "apps"
 name = "People can see it"
 

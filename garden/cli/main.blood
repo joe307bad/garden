@@ -118,7 +118,7 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host } { provide { garden.team.Trust(garden.team.trusted("")) } {
         let argv = std.os.args()
         // Opened by the Mac app, as its updater: nobody passes it any words.
         if argv.is_empty() && own_app() is .Some(_) { return update() }
@@ -140,7 +140,7 @@ pub fn main() -> u8 {
             "update" => return update()
             _ => { std.sys.Stdio.eprintln(USAGE); return 2 }
         }
-    }
+    } }
 }
 
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.

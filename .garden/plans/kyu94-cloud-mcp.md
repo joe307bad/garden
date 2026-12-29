@@ -54,13 +54,16 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - The apps already sign in through Keycloak, and somebody without a team gets one of their own.
 - The apps already show each machine's queue, the running step, results, pictures and gates.
 - The command line builds as one file for Linux in CI.
-- The code compiles for Windows. It was only linked on a Mac, which lacks Windows' linker, so it has never run there. Tried on 2026-12-29.
+- The code compiles for Windows. GitHub's Windows machine builds and runs it, and `garden mcp` answers there. Tried on 2026-12-29.
 
 ## What stands in the way
 
 - Today's hub is five services in one Linux container: Postgres, Sync, Keycloak, a migration and a backup.
 - Sync gets its news from Postgres's change stream, so it can't run without Postgres.
-- Blood's network library can't serve HTTPS, and can't go through a web proxy. Claude's cloud machines need the proxy.
+- Blood's network library can't go through a web proxy. Claude's cloud machines need the proxy.
+- Blood calls its encryption early and unaudited. It works, but on the open internet a well-known web server in front is safer.
+- It speaks TLS 1.3 only.
+- iOS doesn't tell an app which certificate authorities it trusts.
 - The MCP runs its commands through `/bin/sh`, and uses `kill`, `ps`, `uname` and `readlink`. Windows has none of these.
 - Garden has a list of private addresses, Tailscale's among them, where it allows plain HTTP.
 - Links with keys are still how a cloud agent joins.
@@ -81,6 +84,9 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Serve HTTPS from a small Blood program, and connect to it from an iPhone.
 - Build `garden` on a Windows machine, and run `garden mcp` there.
 - If either fails, change this plan before building the rest.
+- Done, and both work. With `SYNC_CERT` and `SYNC_CERT_KEY` today's server speaks HTTPS by itself. curl, `garden` and the iPhone app in a simulator connect to it. It hasn't been tried on a real iPhone.
+- The iPhone app now brings its own list of authorities, taken from macOS when it is built. One that somebody added to their iPhone themselves isn't on it.
+- `SSL_CERT_FILE` names another list, on every system. Step 7 needs that too.
 
 ### 3. Make the command line cross-platform
 

@@ -27,7 +27,7 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
 const SECOND: u64 = 1_000_000_000
 
 pub fn main() {
-    provide { std.sys.Host, plasma.mac.Kit } {
+    provide { std.sys.Host, plasma.mac.Kit } { provide { garden.team.Trust(garden.team.trusted("")) } {
         let path = book_path()
         // The app that people download holds an updater, which must be opened: it isn't in the sandbox.
         let updater = "${std.path.parent(plasma.mac.app_folder()) ?? "."}/Helpers/${garden.app.NAME} Updater.app"
@@ -85,5 +85,5 @@ pub fn main() {
             if msg.kind == garden.app.SYNC || msg.kind == garden.app.TICK && m.team.hub != "" { m.synced(msg.kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
             m.rest_until = rest
         }, .Some(plasma.Msg { kind: garden.app.LINK }))
-    }
+    } }
 }
