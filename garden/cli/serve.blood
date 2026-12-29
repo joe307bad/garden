@@ -44,7 +44,7 @@ fn serve_team(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Std
     while issuer.ends_with("/") { issuer = issuer[..issuer.len() - 1].clone() }
     let plain = has(argv, "--plain")
     if issuer == "" { std.sys.Stdio.eprintln(SERVE_USAGE); return 2 }
-    if !issuer.starts_with("https://") && !(plain && issuer.starts_with("http://")) { return complain("$issuer must start with https://. With --plain, http:// will do, and everyone on the network can read the passwords.") }
+    if !issuer.starts_with("https://") && !(issuer.starts_with("http://") && (plain || is_here(issuer))) { return complain("$issuer must start with https://. With --plain, http:// will do, and everyone on the network can read the passwords.") }
     if !issuer.contains("/realms/") { issuer = "$issuer/realms/garden" }
     let (cert, key) = (option(argv, "--cert", ""), option(argv, "--key", ""))
     if (cert == "") != (key == "") { return complain("--cert and --key go together") }
@@ -60,4 +60,12 @@ fn serve_team(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Std
     }
     provide { http.DnsLookup, http.tls.Live } { sync.service.serve_alone(x) catch { e => return complain(e.why) } }
     0
+}
+
+/// Whether an address means this very machine: nobody on a network can read what goes there.
+fn is_here(url: str) -> bool { for x in ["http://127.0.0.1:", "http://localhost:"] { if url.starts_with(x) { return true } }; false }
+
+test "a login without encryption is only for this machine" {
+    assert is_here("http://127.0.0.1:8080/realms/garden") && is_here("http://localhost:8080/realms/garden")
+    assert !is_here("http://localhost.example.com/realms/garden") && !is_here("http://192.168.1.5:8080/")
 }

@@ -43,7 +43,7 @@ pub fn main() {
             if !ours { if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }; garden.app.on(mut m, msg); if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }; let _ = garden.team.fetch_shown(path, m.files_shown()); return }
             let now = std.sys.Clock.now()
             // While agents are testing, the queues are worth asking about often; otherwise news can
-            // wait, and a server that didn't answer gets a minute's peace.
+            // wait a few seconds, and a server that didn't answer gets a minute's peace.
             if msg.kind == garden.app.TICK && now < m.rest_until { return }
             // Drawing again would take away what somebody is writing.
             if msg.kind == garden.app.TICK && m.editing { return }
@@ -59,7 +59,7 @@ pub fn main() {
             if msg.kind == garden.app.PAGE { return }
             if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-            let rest = now + (if !done.reached { 60 } else if m.turns.len() > 0 { 2 } else if m.team.page != "" || done.page != "" { 5 } else { 10 }) * SECOND
+            let rest = now + (if !done.reached { 60 } else if m.turns.len() > 0 { 2 } else if m.team.page != "" || done.page != "" { 5 } else if m.team.hub != "" { 4 } else { 10 }) * SECOND
             // Agents on this Mac write to the same database, without a server to say so.
             let local = msg.kind == garden.app.TICK
             // Drawing again would take away what somebody is typing.

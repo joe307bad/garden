@@ -63,12 +63,12 @@ fn same_case(at: str, m: plasma.Msg) -> bool needs { std.sys.Fs, std.sys.Clock, 
 }
 
 /// How many seconds until it looks again: few while agents test.
-fn often(m: garden.app.Model) -> u64 { if m.turns.len() > 0 { 3 } else { 15 } }
+fn often(m: garden.app.Model) -> u64 { if m.turns.len() > 0 { 3 } else if m.team.hub != "" { 5 } else { 15 } }
+
+const IPHONE: garden.team.Named = garden.team.Named { name: "iPhone", system: "iphone" }
 
 /// Whether the place at `at` shows the same in both. Then it isn't drawn again under somebody's
 /// finger; a change elsewhere waits until they go there.
-const IPHONE: garden.team.Named = garden.team.Named { name: "iPhone", system: "iphone" }
-
 fn same(before: garden.app.Model, after: garden.app.Model, at: str) -> bool {
     let (a, b) = (before.clone(), after.clone())
     a.go(at)
