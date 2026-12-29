@@ -20,7 +20,7 @@ PGPASSWORD=$(cat "$work/password") "$pg/psql" -q -h 127.0.0.1 -p 55432 -U postgr
 export SYNC_DATABASE="postgres://postgres:$(cat "$work/password")@127.0.0.1:55432/postgres" SYNC_KEY=$(openssl rand -hex 32) SYNC_AUDIENCE=garden SYNC_HOST=127.0.0.1 SYNC_PORT=18437 SYNC_RULES="$root/garden/hub/rules.yaml"
 sync-service > "$work/sync.log" 2>&1 & service=$!
 n=0; until grep -q 'listening' "$work/sync.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "Sync didn't start"; sleep 1; done
-# The same hub at another address, as after a move.
+# The same hub, which also lets people sign in.
 SYNC_PORT=18439 SYNC_LOGIN=http://127.0.0.1:18449/realms/garden SYNC_LOGIN_CLIENT=garden SYNC_LOGIN_OWN=team sync-service > "$work/other.log" 2>&1 & other=$!
 n=0; until grep -q 'listening' "$work/other.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "the second Sync didn't start"; sleep 1; done
 key() { sync-service token "$1" 1 team=home; }
@@ -47,7 +47,7 @@ mac_open() {
 }
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no picture of the Mac app"; }
-HUB=12 SIGNIN=13 # garden/app/screens.blood
+SIGNIN=13 # garden/app/screens.blood
 
 # People sign in with a real Keycloak, set up as on the hub.
 kc=26.7.5; mkdir "$work/kc"; kept="$HOME/.cache/garden-tests/keycloak-$kc.tar.gz"; mkdir -p "$(dirname "$kept")"; [ -s "$kept" ] || curl -fsSL -o "$kept" "https://github.com/keycloak/keycloak/releases/download/$kc/keycloak-$kc.tar.gz"
@@ -71,13 +71,11 @@ GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; mac_open "$ma
 add for-the-mac
 wait_for "an application added elsewhere reaches the open Mac app" "$macdb" "select count(*) from apps where id = 'for-the-mac'" 1 40
 mac_shot garden-mac-team
-mac_open "$macdb" 127.0.0.1:18439 $HUB
-moved="select count(*) from team where id = 1 and url = 'http://127.0.0.1:18439' and trouble = '' and synced <> ''"
-wait_for "the Mac app uses the hub whose address was typed" "$macdb" "$moved" 1 30; sleep 1; mac_shot garden-mac-moved; mac_quit
+mac_quit
 
 # Signing in, on a device that is in no team yet.
 n=0; until curl -fs -o /dev/null http://127.0.0.1:18449/realms/garden; do n=$((n+1)); [ $n -lt 120 ] || { tail -20 "$work/keycloak.log"; fail "Keycloak didn't start"; }; sleep 1; done
-logindb="$work/login.db"; mac_open "$logindb" 127.0.0.1:18439 $SIGNIN
+logindb="$work/login.db"; mac_open "$logindb" http://127.0.0.1:18439 $SIGNIN
 allow "$logindb" "the Mac app"; wait_for "somebody signed in on the Mac" "$logindb" "$signed_in" 1 40
 wait_for "what their team has is on the Mac" "$logindb" "select count(*) from apps where id = 'for-the-mac'" 1 10
 sleep 2; mac_shot garden-mac-signed-in; mac_quit
@@ -99,10 +97,8 @@ xcrun simctl terminate "$phone" "$id"; GARDEN_DB=$phonedb garden join "http://12
 add for-the-phone; launch -PlasmaOpen team
 wait_for "opening the iPhone app fetches the news" "$phonedb" "select count(*) from apps where id = 'for-the-phone'" 1 20
 sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-team.png"
-xcrun simctl terminate "$phone" "$id"; launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 12
-wait_for "the iPhone app uses the hub whose address was typed" "$phonedb" "$moved" 1 30; sleep 1; xcrun simctl io "$phone" screenshot "$out/garden-phone-moved.png"
 xcrun simctl terminate "$phone" "$id"; sqlite3 -cmd '.timeout 3000' "$phonedb" 'delete from team'
-launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 13
+launch -PlasmaOpen team -PlasmaType http://127.0.0.1:18439 -PlasmaPress 13
 allow "$phonedb" "the iPhone app"; xcrun simctl io "$phone" screenshot "$out/garden-phone-browser.png"
 launch   # the browser is in front; this is somebody returning to the app
 wait_for "somebody signed in on the iPhone" "$phonedb" "$signed_in" 1 40; sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-signed-in.png"

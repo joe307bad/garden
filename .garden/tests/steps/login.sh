@@ -23,7 +23,7 @@ person rival '"team":["rivals"]'; person newcomer ''; person other ''
 # `on DEVICE COMMAND...`; each device has a project of the same name, `shop`.
 on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_MACHINE=$d GARDEN_DB="$work/$d.db" "$@" ); }
 login() { # DEVICE USER PASSWORD
-  mkdir -p "$work/$1/shop"; on "$1" garden login "$hub" > "$work/$1.log" 2>&1 & p=$!
+  mkdir -p "$work/$1/shop"; on "$1" garden login "http://$hub" > "$work/$1.log" 2>&1 & p=$!
   n=0; until grep -q user_code "$work/$1.log"; do n=$((n+1)); [ $n -lt 40 ] || fail "$1 got no page: $(cat "$work/$1.log")"; sleep 0.25; done
   sh "$root/.garden/tests/steps/browser.sh" "$(sed -n 's/^ *\(http.*\)/\1/p' "$work/$1.log")" "$2" "$3" || { kill $p; return 1; }
   wait $p; }
