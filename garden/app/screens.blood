@@ -26,6 +26,8 @@ pub struct Model {
     pub past: Vec<str> = [], pub future: Vec<str> = []
     /// Whether the ticket that is showing has its acceptance criteria open to be edited.
     pub editing: bool = false
+    /// Which of the ticket's two texts `editing` is about: its plan, or else its acceptance criteria.
+    pub planning: bool = false
     /// Which part of a use case is showing: one of `PARTS`, by number.
     pub part: u64 = 0
     pub tracked: Tracked = Tracked {}
@@ -97,6 +99,12 @@ pub const FORWARD: u32 = 20
 pub const EDIT: u32 = 21
 pub const SAVE: u32 = 22
 pub const CANCEL: u32 = 23
+/// The same for a ticket's plan. CANCEL gives up either.
+pub const EDIT_PLAN: u32 = 31
+pub const SAVE_PLAN: u32 = 32
+/// Copies a ticket's id, or its id and title; `arg` is the ticket. The app puts `copied` on the clipboard.
+pub const COPY_ID: u32 = 33
+pub const COPY_TITLE: u32 = 34
 /// Shows part `arg` of the use case that is showing.
 pub const PART: u32 = 24
 
@@ -712,7 +720,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
     for n in 0..SORTS.len() {
         let on = m.tracked.sort == n
-        line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
+        line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, lead: if n == 0 { "Sort by" } else { "" }, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
     }
     s.body.push(.Links { label: "Tickets", items: line })
     let shown: u64 = 0
@@ -856,12 +864,20 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     for x in all { if x.passed { through += 1 } }
     s.subtitle = t.id.clone()
     s.body.push(verdict(good, if good { "Through every gate" } else { "Not through every gate" }, "$through of ${all.len()} gates passed${if t.head == "" { "" } else { " at ${short(t.head)}" }}"))
-    if t.plan.goal != "" || t.plan.users_see != "" {
-        let items: Vec<plasma.View> = []
+    // Not while its text is open: pressing something draws the page again, and what was typed would go.
+    if !m.editing { s.body.push(.Group { title: "ID", items: [
+        plasma.text(t.id, .Headline)
+        .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Copy ID", plasma.Msg { kind: COPY_ID, arg: i }) }, .Press { button: plasma.Button.new("Copy ID and Title", plasma.Msg { kind: COPY_TITLE, arg: i }) }] }
+    ] }) }
+    // What it is for, and how it will be done: markdown, shown, or open to be edited.
+    let items: Vec<plasma.View> = []
+    if m.editing && m.planning { items = editor("Plan, in markdown: # for a heading, - for a list", t.plan.text, "Save Plan", SAVE_PLAN, i) } else {
         if t.plan.goal != "" { items.push(plasma.text(t.plan.goal, .Body)) }
         if t.plan.users_see != "" { items.push(plasma.text("What people will see", .Headline)); items.push(plasma.text(t.plan.users_see, .Body)) }
-        s.body.push(.Group { title: "Plan", items })
+        if t.plan.text != "" { items.push(plasma.markdown(t.plan.text)) }
+        items.push(.Press { button: plasma.Button.new(if t.plan.text == "" { "Write a Plan" } else { "Edit Plan" }, plasma.Msg { kind: EDIT_PLAN, arg: i }) })
     }
+    s.body.push(.Group { title: "Plan", items })
     if all.len() > 0 {
         let items: Vec<plasma.View> = []
         for x in all {
@@ -872,11 +888,8 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
         s.body.push(.Group { title: "Gates", items })
     }
     // The acceptance criteria, as markdown: shown, or open to be edited.
-    if m.editing {
-        s.body.push(.Group { title: "Acceptance Criteria", items: [
-            .Editor { label: "Markdown: each list item is one criterion", value: t.plan.ac_text() }
-            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Save", plasma.Msg { kind: SAVE, arg: i }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: CANCEL, arg: i }) }] }
-        ] })
+    if m.editing && !m.planning {
+        s.body.push(.Group { title: "Acceptance Criteria", items: editor("Markdown: each list item is one criterion", t.plan.ac_text(), "Save", SAVE, i) })
     } else {
         s.body.push(.Group { title: "Acceptance Criteria", items: [plasma.markdown(t.plan.ac_text()), .Press { button: plasma.Button.new("Edit", plasma.Msg { kind: EDIT, arg: i }) }] })
     }
@@ -900,6 +913,21 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     if t.branch != "" { links.push(.Row { space: .Snug, items: [plasma.text("Branch", .Body), plasma.note(t.branch)] }) }
     if t.checked != "" { links.push(plasma.note("Gates last checked ${moment(t.checked)}")) }
     if links.len() > 0 { s.body.push(.Group { title: "Where It Is", items: links }) }
+}
+
+/// What a message puts on the clipboard, if it does.
+pub fn copied(m: Model, msg: plasma.Msg) -> Option<str> {
+    if msg.kind != COPY_ID && msg.kind != COPY_TITLE || msg.arg >= m.board.tickets.len() { return .None }
+    let t = m.board.tickets[msg.arg]
+    .Some(if msg.kind == COPY_ID { t.id.clone() } else { "${t.id} ${titled(t.name)}" })
+}
+
+/// Text open to be edited, with what keeps it and what gives up. A screen has one at most.
+fn editor(label: str, value: str, save: str, kind: u32, i: u64) -> Vec<plasma.View> {
+    [
+        .Editor { label: label.clone(), value: value.clone() }
+        .Row { space: .Regular, items: [.Press { button: plasma.Button.new(save, plasma.Msg { kind, arg: i }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: CANCEL, arg: i }) }] }
+    ]
 }
 
 fn nothing(mut s: plasma.Screen) {
@@ -1035,6 +1063,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         TEAM => turn(mut m, TEAM_VIEW)
         REFRESH => m.syncing()
         HIDE => m.toast = .None
+        COPY_ID | COPY_TITLE => if copied(m, msg) is .Some(_) { m.toast = .Some(.Done { text: if msg.kind == COPY_ID { "Copied the ID" } else { "Copied the ID and title" }, hide: plasma.Msg { kind: HIDE } }) }
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
         UNFINISHED => m.tracked.unfinished = msg.arg == 1
@@ -1053,7 +1082,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
             }
         }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
-        EDIT => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true }
+        EDIT | EDIT_PLAN => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true; m.planning = msg.kind == EDIT_PLAN }
         PART => {
             let (i, part) = (msg.arg / PARTS.len(), msg.arg % PARTS.len())
             if i < m.spots.len() && m.spots[i].case is .Some(_) { turn(mut m, APPS); place(mut m, i); m.part = part }
@@ -1397,6 +1426,22 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
     assert !m.editing && "${draw(m).body}".contains("It goes") && !"${draw(m).body}".contains("Editor")
     assert plasma.audit(draw(m)) == []
+    // Its id can be copied, alone or with its title.
+    let (id, both) = (plasma.Msg { kind: COPY_ID, arg: 0 }, plasma.Msg { kind: COPY_TITLE, arg: 0 })
+    assert copied(m, id) == .Some("go") && copied(m, both) == .Some("go ${titled(m.board.tickets[0].name)}") && copied(m, plasma.Msg { kind: COPY_ID, arg: 99 }) is .None
+    on(mut m, both)
+    assert m.toast is .Some(.Done { .. }) && m.path() == "track/go"
+    m.toast = .None
+    // So is its plan, and only one of the two is open at a time.
+    assert "${draw(m).body}".contains("Write a Plan")
+    m.board.tickets[0].plan.text = "# Steps\n\n- Build the piston"
+    assert "${draw(m).body}".contains("Edit Plan") && "${draw(m).body}".contains("Build the piston")
+    on(mut m, plasma.Msg { kind: EDIT, arg: 0 })
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    let open = "${draw(m).body}"
+    assert open.split("Editor").len() == 2 && open.contains("- Build the piston") && open.contains("Save Plan") && !open.contains("Copy ID") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
+    assert !m.editing && m.path() == "track/go"
     // An application read from its repository says from where, and a result says its commit's message.
     m.board.apps[0].source = .Some(garden.core.Source { repo: "me/engine", commit: "0123456789abcdef", message: "Start faster\n\nDetails.", at: "2026-12-27T00:00:00Z" })
     m.go("engine")
@@ -1521,4 +1566,11 @@ test "Track groups tickets by application, and any of them can be chosen, folded
     // One that is gone doesn't hide the others.
     m.tracked.chosen = ["gone"]
     assert tracked(m).len() == 2
+}
+
+test "Track starts with nothing chosen, newest first, also after a Garden that hid applications" {
+    let new = Tracked {}
+    assert new.chosen.is_empty() && !new.unfinished && new.sort == 0 && !new.rising
+    let old = try { std.json.decode<Tracked>("{\"hidden\":[\"garden\",\"plasma\"],\"folded\":[],\"unfinished\":false,\"sort\":0,\"rising\":false}")? } catch { _ => Tracked {} }
+    assert old == new
 }

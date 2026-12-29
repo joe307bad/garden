@@ -162,6 +162,28 @@ test "the acceptance criteria are markdown, and its list items are the criteria"
     assert Plan { criteria: criteria(["a", "b"]) }.ac_text() == "- a\n- b"
 }
 
+test "a plan is markdown of its own, and stays when something else is saved" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }] }.save_ticket(TicketChange { id: "go", name: .Some("Go"), plan: .Some("# How\n\n- First this\n") }, .None)?
+    assert g.tickets[0].plan.text == "# How\n\n- First this" && g.tickets[0].plan.criteria.is_empty()
+    let g = g.save_ticket(TicketChange { id: "go", ac: .Some("- It goes") }, .None)?
+    assert g.tickets[0].plan.text == "# How\n\n- First this" && g.tickets[0].plan.criteria.len() == 1
+    assert g.save_ticket(TicketChange { id: "go", plan: .Some("") }, .None)?.tickets[0].plan.text == ""
+}
+
+test "a ticket's id has a code before its words, and either finds it" {
+    let code = code_of([0, 1, 2, 3, 4])
+    assert code.len() == CODE && code == "abcd6" && code_of([255, 255, 255, 255, 255]).len() == CODE
+    let g = Board { apps: [App { id: "shop", name: "Shop" }] }.save_ticket(TicketChange { id: "go", name: .Some("Go") }, .None, "", code)?
+    assert g.tickets[0].id == "abcd6-go" && g.ticket("go") is .Some(_) && g.ticket("abcd6") is .Some(_) && g.ticket("abcd6-go") is .Some(_) && g.ticket("abcd") is .None
+    // The same words change the same ticket, and a new name for it keeps its code.
+    let g = g.save_ticket(TicketChange { id: "go", goal: .Some("Sell") }, .None, "", "zzzz9")?
+    assert g.tickets.len() == 1 && g.tickets[0].id == "abcd6-go"
+    assert g.rename_ticket("go", "", "stay")?.tickets[0].id == "abcd6-stay"
+    // One from before gets a code when it is renamed, and words with a hyphen aren't a code.
+    let old = Board { apps: g.apps.clone(), tickets: [Ticket { id: "other-thing", name: "O", app: "shop" }] }
+    assert old.ticket("thing") is .None && old.rename_ticket("other-thing", "", "other-thing", "abcd6")?.tickets[0].id == "abcd6-other-thing"
+}
+
 test "a benchmark is a gate with a number" {
     let (a, t, tests) = sample()
     t.gates = [Gate { id: "launch", name: "Launch under 300 ms", needs: "number", unit: "ms", under: .Some(300.0) }]

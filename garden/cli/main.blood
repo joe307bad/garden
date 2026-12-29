@@ -10,6 +10,7 @@ usage: garden mcp                         serves Garden to an agent, over standa
        garden logout                      leaves the team, and takes its data off this machine
        garden join LINK                   shares with a team from now on; its hub gives the link
        garden sync [--watch]              sends and fetches now, or until stopped
+       garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden listener FILE               writes the Robot listener that records runs
        garden progress TURN FILE          for that listener: how far the run in FILE has come
        garden update                      the Mac app's: installs the newest release, if there is one
@@ -127,6 +128,7 @@ pub fn main() -> u8 {
             "status" | "show" | "tickets" | "ticket" => return look(argv)
             "sync" => return share(argv)
             "join" => return join(argv)
+            "plans" => return plans(argv)
             "login" => return login(argv)
             "logout" => return logout(argv)
             "listener" => {

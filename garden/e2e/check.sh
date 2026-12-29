@@ -51,8 +51,35 @@ shop() {
 
 case $1 in
   plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
-    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 2 of 4 gates"
-    code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay" ;;
+    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "-go): 2 of 4 gates"
+    code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay"
+    # A new ticket gets a code before its id, and is found by either.
+    id=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-go\)).*/\1/p'); case $id in [a-z]???[2-9]-go) ;; *) fail "its id is \"$id\"" ;; esac
+    for x in "$id" "${id%-go}"; do has "$(garden ticket "$x" || true)" "AC-1: People can pay"; done
+    # Its plan is markdown, kept as written, also when something else changes.
+    agent 'save_ticket {"id":"go","plan":"# How\\n\\n- Add a card form"}' 'save_ticket {"id":"go","goal":"Sell"}' >/dev/null; out=$(garden ticket go || true); has "$out" "# How"; has "$out" "- Add a card form" ;;
+  files) # A plan is a file in the project, and whoever edits it, there or in Garden, changes both.
+    shop; git remote add origin https://example.org/me/shop.git; agent 'save_app {"id":"shop","project":{"git":"https://example.org/me/shop"}}' >/dev/null
+    id=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-go\)).*/\1/p'); f=.garden/plans/$id.md
+    in_garden() { n=0; until garden ticket "$id" | grep -q "$1"; do n=$((n+1)); [ $n -lt 40 ] || fail "Garden doesn't have \"$1\": $(cat said)"; sleep 0.2; done; }
+    in_file() { n=0; until grep -qs "$1" "$f"; do n=$((n+1)); [ $n -lt 40 ] || fail "the file doesn't have \"$1\": $(cat "$f" 2>&1)"; sleep 0.2; done; }
+    # An agent's session is open and does nothing: the files are watched all the same.
+    mkfifo ask; garden mcp < ask > said 2>&1 & m=$!; exec 3> ask; hello >&3
+    mkdir -p .garden/plans; echo "# First, by hand" > "$f"; in_garden "First, by hand"
+    echo "# Second, by hand" > "$f"; in_garden "Second, by hand"; sleep 1.5; [ "$(ls .garden/plans)" = "$id.md" ] || fail "there is more than the plan: $(ls .garden/plans)"
+    agent 'save_ticket {"id":"go","plan":"# Third, in Garden"}' >/dev/null; in_file "Third, in Garden"
+    # An older branch doesn't bring its old plan back.
+    git add "$f"; git commit -qm third; git branch old; echo "# Fourth" > "$f"; in_garden Fourth; git commit -qam fourth
+    git checkout -q old; sleep 2.5; has "$(garden ticket "$id" || true)" "Fourth"; has "$(cat "$f")" "Third"; [ -z "$(git status --porcelain "$f")" ] || fail "the old branch was changed"
+    git checkout -q main; sleep 1.5
+    # It ends with the session, and never leaves a watcher behind.
+    exec 3>&-; wait $m || true; sleep 0.5; [ -z "$(ps -ax -o command= | grep -F -- "--beside --db $GARDEN_DB" | grep -v grep)" ] || fail "the watcher is still there"
+    # Both edited while nothing watched: the file counts, and the other text is beside it.
+    echo "# Mine" > "$f"; mv .garden away; agent 'save_ticket {"id":"go","plan":"# Theirs"}' >/dev/null; mv away .garden
+    garden plans; has "$(garden ticket "$id" || true)" "Mine"; has "$(cat "${f%.md}.garden.md")" "Theirs"
+    # A plan written in Garden alone gets its file, unless somebody took that away.
+    agent 'save_ticket {"id":"more","name":"More","app":"shop","plan":"# More of it"}' >/dev/null; f=$(ls .garden/plans/*-more.md); has "$(cat "$f")" "More of it"
+    rm "$f"; garden plans; [ ! -e "$f" ] || fail "a deleted file came back" ;;
   refuse) # A bad call is answered, changes nothing, and the session goes on.
     shop; before=$(garden show shop; garden tickets)
     out=$(agent 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"shop"}' 'save_ticket {"id":"x","name":"X","app":"shop","cases":["shop/buy/nothing"]}' 'show {"path":"shop"}')
@@ -68,7 +95,7 @@ case $1 in
     wait $w; touch over; wait
     ! grep -i "busy\|isError" read? wrote? > turned || fail "somebody was turned away $(wc -l < turned) times: $(head -2 turned)"
     [ "$(cat wrote? | grep -c "1 passed, 0 failed")" = 24 ] || fail "not every run was recorded"
-    out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i (t$i)"; done ;;
+    out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i ("; has "$out" "-t$i)"; done ;;
   live) # While Robot runs, everybody can see which step it is at, as the test's file has it.
     command -v robot >/dev/null || { echo "live: skipped, it needs Robot Framework"; exit 0; }
     printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Log    before\n    FOR    ${i}    IN    1    2\n        Sleep    2s\n    END\n    Log    after\nIt refunds\n    Fail    no money\n' > tests/shop.robot
@@ -80,10 +107,10 @@ case $1 in
     # What the run has recorded so far is kept once, and goes with a turn that hands nothing in.
     turn=$(grep -o 'GARDEN_TURN=[^ ]*' said | head -1 | cut -d= -f2); printf 'a picture' > now.png; kept=$(shasum -a 256 now.png | cut -d' ' -f1).png
     echo "{\"running\":true,\"tests\":[{\"name\":\"It pays\",\"state\":\"running\",\"shots\":[{\"file\":{\"about\":\"$PWD/now.png\"},\"step\":\"Log\"}]}]}" > live.json
-    garden progress "$turn" live.json; [ -n "$(find "$HOME" . -name "$kept")" ] || fail "the picture isn't kept"
+    garden progress "$turn" live.json; [ -n "$(find . -name "$kept")" ] || fail "the picture isn't kept"
     rm now.png; garden progress "$turn" live.json
     call 2 'end_run {"app":"shop"}' >&3; n=0; until ! garden status | grep -q 'running: shop'; do n=$((n+1)); [ $n -lt 50 ] || fail "the turn doesn't end"; sleep 0.1; done
-    n=0; while [ -n "$(find "$HOME" . -name "$kept")" ]; do n=$((n+1)); [ $n -lt 50 ] || fail "the picture stays"; sleep 0.1; done
+    n=0; while [ -n "$(find . -name "$kept")" ]; do n=$((n+1)); [ $n -lt 50 ] || fail "the picture stays"; sleep 0.1; done
     exec 3>&-; wait; hasnt "$(garden status)" "running: shop" ;;
   locked) # With the screen locked, as when the lid is closed, a Mac application's window is still recorded.
     [ "$(uname)" = Darwin ] && command -v robot >/dev/null && command -v ffmpeg >/dev/null || { echo "locked: skipped, it needs a Mac with Robot Framework and ffmpeg"; exit 0; }
