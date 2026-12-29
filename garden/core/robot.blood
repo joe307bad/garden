@@ -141,7 +141,7 @@ pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
 
 /// A test as output.xml has it. Pictures are paths as written, from output.xml's folder.
 @derive(Eq, Show)
-pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)> }
+pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)>, pub skipped: bool = false }
 
 fn elapsed(p: Piece) -> f64 {
     let e = p.attr("elapsed")
@@ -186,7 +186,7 @@ pub fn results(doc: str) -> Vec<Found> fails { Invalid } {
                     out.push(Found { longname: "${joined(suites, ".")}.${p.attr("name")}", name: p.attr("name"), source, tags: [], passed: false, why: "", ms: 0.0, pictures: [] })
                 }
                 if in_test && name == "kw" && stack.len() == test_depth { step = p.attr("name") }
-                if in_test && stack.len() == test_depth && name == "status" { let n = out.len() - 1; out[n].passed = p.attr("status") == "PASS"; out[n].ms = elapsed(p) }
+                if in_test && stack.len() == test_depth && name == "status" { let n = out.len() - 1; out[n].passed = p.attr("status") == "PASS"; out[n].skipped = p.attr("status") == "SKIP"; out[n].ms = elapsed(p) }
                 reading = if !closed && (name == "tag" || name == "msg" || name == "status") { name.clone() } else { "" }
                 html = name == "msg" && p.attr("html") == "true"
                 if !closed { stack.push(name.clone()) }

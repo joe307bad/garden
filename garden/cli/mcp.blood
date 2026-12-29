@@ -539,8 +539,16 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let skipped: Vec<str> = []
     for f in found {
         let rel = if f.source.starts_with("${p.tests}/") { f.source[p.tests.len() + 1..].clone() } else { std.path.file_name(f.source) ?? f.source.clone() }
+        // One that was skipped didn't run, so it says nothing: what was known of it stays. Before 0.0.7
+        // Garden took it for a failure, with the same reason; that is taken back.
+        if f.skipped {
+            skipped.push("\n  skipped: ${f.name}${if f.why == "" { "" } else { ", ${f.why}" }}")
+            for old in tests { if old.id == garden.core.test_id(a.id, rel, f.name) { if old.last is .Some(o) { if !o.passed && o.why == f.why { let t = old.clone(); t.last = .None; book.outcome(t) catch { e => fail sorry(e) } } } } }
+            continue
+        }
         let ran = garden.core.Ran { test_id: garden.core.test_id(a.id, rel, f.name), name: f.name.clone(), file: rel, tags: f.tags.clone(), passed: f.passed, why: f.why.clone(), ms: f.ms }
         for (src, step) in f.pictures { keep_picture(mut book, argv, beside(dir, src), step, 0, mut ran.shots, mut trouble) }
         for e in extra.tests {
@@ -560,9 +568,10 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     }
     book.record(rec) catch { e => fail sorry(e) }
     prune(mut book, argv) catch { e => fail sorry(e) }
-    let out = "Recorded ${found.len()} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
-    if videos < found.len() { out.push(" A test without a video says why on its page.") }
+    let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
+    if videos < good + bad { out.push(" A test without a video says why on its page.") }
     if trouble != "" { out.push(" Pictures aren't at the hub yet: $trouble.") }
+    if skipped.len() > 0 { out.push("\n${skipped.len()} didn't run, and nothing is recorded of them:"); for x in skipped { out.push(x) } }
     out
 }
 
