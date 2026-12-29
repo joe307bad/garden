@@ -142,7 +142,8 @@ P
     other() { { hello; call 1 "$1"; } | "$work/other-garden" mcp; }
     command_of() { echo "$1" | grep -o "cd '[^\\]*robot --listener [^\\]*" | head -1; }
     listener_of() { echo "$1" | sed "s/.*--listener '\([^']*\):5'.*/\1/"; }
-    out_of() { echo "$1" | sed "s/.*--outputdir '\([^']*\)'.*/\1/"; }
+    # The command, with a folder of its own for what it leaves: Garden names them by the second.
+    into() { echo "$2" | sed "s#--outputdir '[^']*'#--outputdir '$work/$1'#"; }
     sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
     # On a Mac the run opens a window, behind all others, and the listener records it as on a locked screen.
     look=Log; pictures=no
@@ -169,23 +170,23 @@ M
     mine=$(listener_of "$first"); before=$(sum "$mine")
     ! ls "$robots" "$robots/__pycache__" | grep 111111111111 || fail "a listener nobody used for years is still there"
     [ -e "$robots/garden_listener_222222222222.py" ] || fail "a listener used lately was taken away"
-    SAYS="Started by one version of Garden. Its listener is $(basename "$mine"), and stays so while other versions start runs." GARDEN_OWN_ALWAYS=1 sh -c "$first" > first.log 2>&1 & r=$!
-    n=0; until [ -e "$(out_of "$first")/garden" ]; do n=$((n+1)); [ $n -lt 150 ] || fail "the first run doesn't start: $(tail -3 first.log)"; sleep 0.1; done
+    SAYS="Started by one version of Garden. Its listener is $(basename "$mine"), and stays so while other versions start runs." GARDEN_OWN_ALWAYS=1 sh -c "$(into first "$first")" > first.log 2>&1 & r=$!
+    n=0; until [ -e first/garden ]; do n=$((n+1)); [ $n -lt 150 ] || fail "the first run doesn't start: $(tail -3 first.log)"; sleep 0.1; done
     second=$(command_of "$(other 'start_run {"app":"shop"}')"); [ -n "$second" ] || fail "the other version got no turn"
     theirs=$(listener_of "$second"); [ "$mine" != "$theirs" ] || fail "both versions use $mine"
     echo 'raise Exception("an old listener")' > "$robots/garden_listener.py"
     [ "$(sum "$mine")" = "$before" ] || fail "the other version wrote over $mine"
     wait $r || fail "the first run: $(tail -3 first.log)"
-    GARDEN_OWN_ALWAYS=1 sh -c "$second" > second.log 2>&1 || fail "the second run: $(tail -3 second.log)"
+    GARDEN_OWN_ALWAYS=1 sh -c "$(into second "$second")" > second.log 2>&1 || fail "the second run: $(tail -3 second.log)"
     # A run of this version after that, with the command it was given before.
-    again="$work/again"; sh -c "$(echo "$first" | sed "s#--outputdir '[^']*'#--outputdir '$again'#")" > again.log 2>&1 || fail "the run after that: $(tail -3 again.log)"
+    sh -c "$(into again "$first")" > again.log 2>&1 || fail "the run after that: $(tail -3 again.log)"
     # What each run left says which listener it had.
-    for x in "$(out_of "$first")" "$again"; do grep -q '^ "tests"' "$x/garden.json" || fail "a run of this version had another's listener: $(head -3 "$x/garden.json")"; done
-    grep -q '^  "tests"' "$(out_of "$second")/garden.json" || fail "the other version's run had this one's listener"
+    for x in first again; do grep -q '^ "tests"' "$x/garden.json" || fail "a run of this version had another's listener: $(head -3 "$x/garden.json")"; done
+    grep -q '^  "tests"' second/garden.json || fail "the other version's run had this one's listener"
     echo "this version: $(basename "$mine"), the other: $(basename "$theirs")"; ls "$robots"
     if [ $pictures = yes ]; then
-      shot=$(ls "$(out_of "$first")"/garden/shot-*.png | tail -1); [ -s "$shot" ] || fail "the first run has no picture"
-      has "$(cat "$(out_of "$first")/garden.json")" '"video": "garden/test-1'
+      shot=$(ls first/garden/shot-*.png | tail -1); [ -s "$shot" ] || fail "the first run has no picture"
+      has "$(cat first/garden.json)" '"video": "garden/test-1'
       [ -z "${GARDEN_TEST_PICTURE:-}" ] || cp "$shot" "$GARDEN_TEST_PICTURE"
     fi ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
