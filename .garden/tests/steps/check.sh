@@ -132,7 +132,10 @@ M
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
     ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
     has "$out" "1 failed; 1 screenshots"; has "$out" "FAILED at $(git rev-parse --short=7 HEAD)"; has "$out" "it didn't pay"; has "$out" "without Garden's listener"
-    ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed" ;;
+    ran PASS ""; has "$(agent 'add_evidence {"app":"shop","output":"output.xml"}')" "1 passed, 0 failed"
+    # A test that was skipped didn't fail: it is said, and what was known of it stays.
+    ran SKIP "no till here"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
+    has "$out" "0 passed, 0 failed"; has "$out" "skipped: It pays, no till here"; has "$out" "passed at $(git rev-parse --short=7 HEAD)"; hasnt "$out" "FAILED" ;;
   gates) # The usual steps count only results from the newest commit, and the ticket says what is left.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' >/dev/null
     out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "passed: AC written"; has "$out" "passed: Scenario written"; has "$out" "passed: Scenario passed"; has "$out" "not passed: Screenshots in the PR (shots), no pull request yet"
