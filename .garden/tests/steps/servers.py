@@ -71,6 +71,12 @@ def sign_in_page(link, user, password):
     page = fetch(action(), urllib.parse.urlencode({'username': user, 'password': password}).encode(), opener=opener)
     if 'name="password"' in page:
         raise AssertionError('wrong name or password')
+    if 'name="password-new"' in page:
+        own = 'a new password 1'
+        page = fetch(action(), urllib.parse.urlencode({'password-new': own, 'password-confirm': own}).encode(), opener=opener)
+    for _ in range(2):
+        if 'name="firstName"' in page:  # Keycloak wants to know who they are
+            page = fetch(action(), urllib.parse.urlencode({'username': user, 'email': user + '@example.com', 'firstName': user, 'lastName': user}).encode(), opener=opener)
     if 'name="accept"' in page:
         code = re.search(r'name="code" value="([^"]*)"', page)
         page = fetch(action(), urllib.parse.urlencode({'code': code.group(1) if code else '', 'accept': 'Yes'}).encode(), opener=opener)

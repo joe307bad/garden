@@ -104,7 +104,7 @@ fn setup(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         if !garden.core.is_plain(person, ".-_@") { fail garden.core.Invalid { at: "--person", why: "is a name to sign in with: letters and digits" } }
         let first = old == ""
         let (admin, database, start) = if first { (password()?, password()?, password()?) } else { (kept_setting(old, "ADMIN_PASSWORD"), kept_setting(old, "DATABASE_PASSWORD"), kept_setting(old, "FIRST_PASSWORD")) }
-        let who = "{\"username\":${std.json.encode(person)},\"enabled\":true,\"credentials\":[{\"type\":\"password\",\"value\":${std.json.encode(start)},\"temporary\":true}]}"
+        let who = "{\"username\":${std.json.encode(person)},\"enabled\":true,\"realmRoles\":[\"default-roles-garden\"],\"credentials\":[{\"type\":\"password\",\"value\":${std.json.encode(start)},\"temporary\":true}]}"
         // The passwords are for nobody else on this machine. Keycloak is another user in its container,
         // and reads its file through the mount, which no other user here can reach.
         if !(std.sys.Fs.exists(dir) ?? false) { std.sys.Fs.make_dir_all(std.path.parent(dir) ?? ".")?; std.sys.Fs.create_dir_mode(dir, 0o700)? }

@@ -4,12 +4,14 @@ Resource          steps/garden.resource
 Library           steps/session.py
 Library           steps/screen.py
 Library           steps/teamwork.py
+Library           steps/clean_machine.py
 Suite Setup       Build Garden
-Suite Teardown    Run Keywords    End Teamwork    AND    Delete Iphone
+Suite Teardown    Run Keywords    End Clean Machines    AND    End Teamwork    AND    Delete Iphone
 Test Teardown     End The Test
 
 *** Variables ***
 ${APPS_BUILT}     ${False}
+${LINUX_BUILT}    ${False}
 
 *** Test Cases ***
 Agents reach the server over HTTPS, and refuse one that nobody vouches for
@@ -84,7 +86,44 @@ With the server down, work goes on and is sent later
     Needs Java
     Work Goes On While The Server Is Away
 
+One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in
+    [Tags]    case:garden/server/script
+    Needs A Clean Machine
+    The Script Starts Everything
+
+Running the script again updates the server and keeps its data
+    [Documentation]    Also a backup, everything removed, and the backup put back.
+    [Tags]    case:garden/server/again
+    Needs A Clean Machine
+    Running It Again Keeps Everything
+
+The site's instructions are enough to host Garden
+    [Documentation]    Runs each command of site/docs/garden/host.mdx on a clean machine.
+    [Tags]    case:garden/server/guide
+    Needs A Clean Machine
+    The Guide Is Enough
+
+One downloaded file runs the server on a clean Linux machine
+    [Tags]    case:garden/server/file
+    Needs Java
+    Needs A Clean Machine
+    One File Is A Server
+
+The server starts again by itself, with nothing lost
+    [Documentation]    After its process is killed, and after the machine restarts.
+    [Tags]    case:garden/server/restart
+    Needs Java
+    Needs A Clean Machine
+    It Starts Again By Itself
+
 *** Keywords ***
+Needs A Clean Machine
+    [Documentation]    Built once: the file that a Linux machine would download.
+    Needs Docker
+    IF    $LINUX_BUILT    RETURN
+    IF    $BUILD == 'yes'    In The Checkout    sh    garden/linux.sh
+    Set Suite Variable    $LINUX_BUILT    ${True}
+
 Needs Java
     [Documentation]    Keycloak runs on it.
     ${system}=    Evaluate    platform.system()    modules=platform
