@@ -12,13 +12,13 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
     let stuck = try { renew(mut b, patience)?; "" } catch { garden.records.Error { why } => why }
     let t = b.team()? ?? return News { joined: false }
     if stuck != "" { if stuck != t.trouble { b.heard(stuck)? }; return News { joined: true, trouble: stuck } }
-    let s = sync.client.Service { url: t.team.url.clone(), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()? }
     let w = way(t.team.url, b.pin(t.team.url)?)?
+    let s = sync.client.Service { url: w.asked(t.team.url), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()? }
     let from = std.sys.Clock.now()
     let news = loop { let n = try {
         let r = provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
         News { joined: true, sent: r.sent, received: r.shown }
-    } catch { sync.local.Error { why } => News { joined: true, trouble: if why.contains("sign in again") { "this device was signed out; sign in again" } else { why } } }
+    } catch { sync.local.Error { why } => News { joined: true, trouble: if why.contains("sign in again") { "this device was signed out; sign in again" } else { why.replace(s.url, t.team.url) } } }
         // Another Garden on this machine is writing: that is over soon, and nothing is lost by asking again.
         if n.trouble != "Error.Busy" || std.sys.Clock.now() - from > 5_000_000_000 { break n }
         std.sys.Clock.sleep(std.time.millis(50))
@@ -99,8 +99,9 @@ fn same_place(mut b: garden.records.Book, url: str) -> bool needs { std.sys.Fs, 
 fn put_out(mut b: garden.records.Book, id: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     renew(mut b, 8000)?
     let t = b.team()? ?? return
-    let req = http.ClientRequest.new(.Post, "${t.team.url}/devices/out").with_json_body("{\"id\":${std.json.encode(id)}}").with_bearer(t.team.token).with_header("Garden-Device", b.device()?) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
-    let (status, text) = send_off(req.with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: 8000, total_ms: 16000, idle_ms: 8000 }), t.team.url, b.pin(t.team.url)?)?
+    let pem = b.pin(t.team.url)?
+    let req = http.ClientRequest.new(.Post, way(t.team.url, pem)?.asked("${t.team.url}/devices/out")).with_json_body("{\"id\":${std.json.encode(id)}}").with_bearer(t.team.token).with_header("Garden-Device", b.device()?) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
+    let (status, text) = send_off(req.with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: 8000, total_ms: 16000, idle_ms: 8000 }), t.team.url, pem)?
     if status != 200 { let r = std.json.decode<Refused>(text) catch { _ => Refused {} }; fail garden.records.Error { why: if r.error == "" { "the server answered $status" } else { r.error } } }
 }
 

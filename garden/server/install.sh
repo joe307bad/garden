@@ -30,6 +30,14 @@ there() { [ -f "$dir/compose.yaml" ] || stop "there is no server in $dir"; }
 kept() { sed -n "s/^$1=//p" "$dir/.env"; }
 volumes() { echo "-v garden_garden:/v/garden -v garden_logins:/v/logins -v garden_certificates:/v/certificates"; }
 
+# Asked inside, so a certificate or a name that isn't there yet doesn't look like a server that failed.
+ready() {
+  n=0
+  until compose exec -T web wget -q -O /dev/null http://keycloak:8080/realms/garden 2>/dev/null && compose exec -T web nc -z garden 8437 2>/dev/null; do
+    n=$((n+1)); [ $n -lt 150 ] || { compose ps -a >&2; stop "it didn't start within five minutes; see: install.sh logs"; }; sleep 2
+  done
+}
+
 case ${1:-} in
   help|-h|--help) usage; exit ;;
   status) there; compose ps --format 'table {{.Service}}\t{{.Status}}'; echo; echo "Address: $(kept GARDEN_URL)"; exit ;;
@@ -40,7 +48,7 @@ case ${1:-} in
     umask 077; compose stop -t 20 >/dev/null 2>&1; trap 'compose start >/dev/null 2>&1' EXIT
     # shellcheck disable=SC2046
     docker run --rm $(volumes) -v "$dir:/v/folder:ro" "$box" tar -C /v -czf - garden logins certificates folder > "$2.part" || { rm -f "$2.part"; stop "the backup failed"; }
-    mv "$2.part" "$2"; echo "Everything is in $2. It holds passwords: keep it as safe as the server."; exit ;;
+    trap - EXIT; compose start >/dev/null 2>&1; mv "$2.part" "$2"; ready; echo "Everything is in $2. It holds passwords: keep it as safe as the server."; exit ;;
   restore)
     [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
     gzip -t "$2" 2>/dev/null || stop "$2 isn't a whole backup"
@@ -79,11 +87,7 @@ echo "Starting Garden and Keycloak; the first time takes a few minutes."
 compose pull -q --ignore-pull-failures >/dev/null 2>&1 || true
 compose up -d --remove-orphans --quiet-pull 2> "$dir/start.log" || { tail -5 "$dir/start.log" >&2; stop "Docker couldn't start it"; }
 rm -f "$dir/start.log"
-url=$(kept GARDEN_URL); n=0
-# Asked inside, so a certificate or a name that isn't there yet doesn't look like a server that failed.
-until compose exec -T web wget -q -O /dev/null http://keycloak:8080/realms/garden 2>/dev/null && compose exec -T web nc -z garden 8437 2>/dev/null; do
-  n=$((n+1)); [ $n -lt 150 ] || { compose ps -a >&2; stop "it didn't start within five minutes; see: install.sh logs"; }; sleep 2
-done
+url=$(kept GARDEN_URL); ready
 echo; echo "Garden is running at $url"; echo
 echo "  In the apps: Settings, Server, type ${url#https://} and press Sign In."
 echo "  On an agent's machine: garden mcp --server ${url#https://}"

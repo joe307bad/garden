@@ -116,13 +116,23 @@ layer Detour(w: Way): std.sys.Net needs { std.sys.Net, std.sys.Clock } {
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.close(move fd)? }
 }
 
+/// The address to ask for `url`: a server that made its own certificate has the same name in it
+/// wherever it is, and `Lookup` finds it where it really is.
+fn Way.asked(w: Way, url: str) -> str {
+    if w.pem == "" || !url.starts_with("https://") { return url.clone() }
+    let rest = url[8..].clone()
+    let end = std.num.min(rest.find("/") ?? rest.len(), rest.find("?") ?? rest.len())
+    "https://${sync.core.OWN_NAME}:${w.port}${rest[end..]}"
+}
+
 /// The proxy looks the server up itself, and this machine may not be able to. Then any address will
 /// do here: nobody connects to it.
 layer Lookup(w: Way): http.HostLookup needs { std.sys.Dns } {
     fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
         if !w.proxy.is_empty() { return ["1.1.1.1"] }
-        if http.parse_ip(host) is .Some(_) { return [host.clone()] }
-        std.sys.Dns.resolve(host) catch { _ => fail http.FetchError.NoAddress { host: host.clone() } }
+        let real: str = if host == sync.core.OWN_NAME && w.pem != "" { w.host.clone() } else { host.clone() }
+        if http.parse_ip(real) is .Some(_) { return [real] }
+        std.sys.Dns.resolve(real) catch { _ => fail http.FetchError.NoAddress { host: host.clone() } }
     }
 }
 
@@ -149,6 +159,12 @@ test "which servers a proxy is not for" {
     for x in ["localhost", "127.0.0.1", "git.example.com", "example.com", "10.0.0.5"] { assert goes_straight(x, ".example.com, 10.0.0.5") }
     for x in ["example.org", "notexample.com", "10.0.0.55"] { assert !goes_straight(x, "example.com,10.0.0.5") }
     assert goes_straight("anything", "*") && !goes_straight("anything", "")
+}
+
+test "a trusted server is asked for by the name in its own certificate" {
+    let w = Way { host: "10.0.0.5", port: 8437, pem: "x" }
+    assert w.asked("https://10.0.0.5:8437/login?a") == "https://garden-server.internal:8437/login?a" && w.asked("https://10.0.0.5:8437") == "https://garden-server.internal:8437"
+    assert Way { host: "a.example.com" }.asked("https://a.example.com/x") == "https://a.example.com/x"
 }
 
 test "an address comes apart" {

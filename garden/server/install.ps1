@@ -23,6 +23,14 @@ docker info *> $null; if ($LASTEXITCODE) { Stop-Here "Docker isn't running" }
 docker compose version *> $null; if ($LASTEXITCODE) { Stop-Here 'this needs Docker Compose 2: https://docs.docker.com/compose/install/' }
 function Compose { docker compose --project-directory $dir @args }
 function Kept($name) { foreach ($l in Get-Content (Join-Path $dir '.env')) { if ($l.StartsWith("$name=")) { return $l.Substring($name.Length + 1) } } }
+function Wait-Ready {
+    for ($n = 0; ; $n++) {
+        Compose exec -T web wget -q -O /dev/null http://keycloak:8080/realms/garden *> $null
+        if (-not $LASTEXITCODE) { Compose exec -T web nc -z garden 8437 *> $null; if (-not $LASTEXITCODE) { break } }
+        if ($n -gt 150) { Stop-Here "it didn't start within five minutes; see: install.ps1 logs" }
+        Start-Sleep 2
+    }
+}
 $there = Test-Path (Join-Path $dir 'compose.yaml')
 if ($Do -in 'status', 'logs', 'backup', 'remove' -and -not $there) { Stop-Here "there is no server in $dir" }
 if ($Do -in 'backup', 'restore' -and -not $File) { Stop-Here "say which file: install.ps1 $Do FILE" }
@@ -38,6 +46,7 @@ switch ($Do) {
         docker run --rm @volumes -v "${dir}:/v/folder:ro" -v "$(Split-Path $full):/out" $box tar -C /v -czf "/out/$(Split-Path $full -Leaf)" garden logins certificates folder
         $bad = $LASTEXITCODE; Compose start *> $null
         if ($bad) { Remove-Item $full; Stop-Here 'the backup failed' }
+        Wait-Ready
         Write-Output "Everything is in $full. It holds passwords: keep it as safe as the server."; exit
     }
     'restore' {
@@ -78,12 +87,7 @@ Write-Output 'Starting Garden and Keycloak; the first time takes a few minutes.'
 Compose pull -q --ignore-pull-failures *> $null
 $said = Compose up -d --remove-orphans --quiet-pull 2>&1; if ($LASTEXITCODE) { $said | Select-Object -Last 5; Stop-Here "Docker couldn't start it" }
 $url = Kept GARDEN_URL; $bare = $url -replace '^https://', ''
-for ($n = 0; ; $n++) {
-    Compose exec -T web wget -q -O /dev/null http://keycloak:8080/realms/garden *> $null
-    if (-not $LASTEXITCODE) { Compose exec -T web nc -z garden 8437 *> $null; if (-not $LASTEXITCODE) { break } }
-    if ($n -gt 150) { Stop-Here "it didn't start within five minutes; see: install.ps1 logs" }
-    Start-Sleep 2
-}
+Wait-Ready
 Write-Output "`nGarden is running at $url`n"
 Write-Output "  In the apps: Settings, Server, type $bare and press Sign In."
 Write-Output "  On an agent's machine: garden mcp --server $bare"

@@ -22,19 +22,19 @@ fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>
     let _ = b.team()? ?? fail garden.records.Error { why: "this machine has no team, so its files stay here" }
     renew(mut b, patience)?
     let t = b.team()? ?? fail garden.records.Error { why: "this machine has no team" }
-    let req = http.ClientRequest.new(method, "${t.team.url}/files/$path").with_bearer(t.team.token) catch { _ => fail garden.records.Error { why: "the key can't be sent" } }
+    let w = way(t.team.url, b.pin(t.team.url)?)?
+    let req = http.ClientRequest.new(method, w.asked("${t.team.url}/files/$path")).with_bearer(t.team.token) catch { _ => fail garden.records.Error { why: "the key can't be sent" } }
     if !body.is_empty() { req = req.with_bytes_body(body.clone()).with_header("Content-Type", "application/octet-stream") catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: patience * 4, idle_ms: patience })
     let secret = b.device()?
     if secret != "" { req = req.with_header("Garden-Device", secret) catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
-    let w = way(t.team.url, b.pin(t.team.url)?)?
     provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } {
         let r = http.HttpStream.open(req, http.StreamConfig { allow_http: t.team.url.starts_with("http://"), allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail garden.records.Error { why: "${t.team.host()}: $e" } }
         let ok = r.is_ok()
         let status = r.status()
         let got = r.read_all_bytes() catch { _ => [] }
         r.close()
-        if !ok { fail garden.records.Error { why: "the hub's store answered $status: ${std.text.from_utf8_lossy(got.view_of())}" } }
+        if !ok { fail garden.records.Error { why: "the server answered $status: ${std.text.from_utf8_lossy(got.view_of())}" } }
         got
     }
 }

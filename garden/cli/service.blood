@@ -101,16 +101,20 @@ fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
                 }
                 "restart" => said_started(start("launchctl", ["kickstart", "-k", "$place/garden.server"]))
                 "status" => { let r = start("launchctl", ["print", "$place/garden.server"]); said_status(r.output.contains("state = running"), file) }
-                "logs" => said_log(log)
+                "logs" => said_log(kept_log(file, "<key>StandardOutPath</key><string>", "</string>") ?? log)
                 "remove" => { let _ = start("launchctl", ["bootout", "$place/garden.server"]); std.sys.Fs.remove(file) ?? (); said_removed(data) }
                 _ => { std.sys.Stdio.eprintln(SERVICE_USAGE); 2 }
             }
         }
         .Windows => {
-            let file = "${std.path.parent(whole(data)) ?? "."}/garden-server.cmd"
+            // In one place, wherever the data is, so that the other words find it.
+            let file = "${forward(std.os.env("PROGRAMDATA") ?? home())}/garden-server.cmd"
             match what {
                 "install" => {
                     if !put_file(file, LOOP.replace("@LINE@", joined_as(words, |w: str| -> str { "\"${w.replace("%", "%%")}\"" })).replace("@LOG@", log).replace("\n", "\r\n")) { return complain("$file can't be written") }
+                    // Every user of this machine may read ProgramData, but not this: only the system and administrators.
+                    std.sys.Fs.make_dir_all(whole(data)) ?? ()
+                    let _ = start("icacls", [whole(data).replace("/", "\\"), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
                     let _ = start("schtasks", ["/End", "/TN", "Garden"])
                     let r = start("schtasks", ["/Create", "/F", "/TN", "Garden", "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/TR", "\"${file.replace("/", "\\")}\""])
                     if r.code != 0 { return complain("Windows didn't take it; run this as an administrator: ${last_line("${r.output}${r.error}")}") }
@@ -121,7 +125,7 @@ fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
                 }
                 "restart" => { let _ = start("schtasks", ["/End", "/TN", "Garden"]); said_started(start("schtasks", ["/Run", "/TN", "Garden"])) }
                 "status" => { let r = start("schtasks", ["/Query", "/TN", "Garden", "/FO", "CSV", "/NH"]); said_status(r.code == 0 && r.output.contains("Running"), file) }
-                "logs" => said_log(log)
+                "logs" => said_log(kept_log(file, ">> \"", "\" 2>&1") ?? log)
                 "remove" => {
                     let _ = start("schtasks", ["/End", "/TN", "Garden"])
                     let _ = start("schtasks", ["/Delete", "/F", "/TN", "Garden"])
@@ -150,6 +154,13 @@ fn said_status(up: bool, file: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let there = std.sys.Fs.exists(file) ?? false
     std.sys.Stdio.write_out(if up { "running\n" } else if there { "installed, but not running: see `garden service logs`\n" } else { "not installed\n" }) ?? ()
     if up { 0 } else { 1 }
+}
+/// Where the installed service writes its log: `--data` may have put it anywhere.
+fn kept_log(file: str, before: str, after: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file) catch { _ => return .None }
+    let at = (text.find(before) ?? return .None) + before.len()
+    let end = text[at..].find(after) ?? return .None
+    .Some(text[at..at + end].clone())
 }
 fn said_log(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) catch { _ => return complain("there is no log yet at $path") }

@@ -1,5 +1,6 @@
 """Robot keywords for a team's server and those who use it. One Keycloak runs for all of a suite's tests; each test has
 a server and machines of its own, with made-up people. What happened ends up as pictures in Robot's log."""
+import json
 import os
 import re
 import shutil
@@ -150,8 +151,6 @@ class teamwork:
         assert one(ann.db, 'select count(*) from team') == 0, 'it joined unasked'
         app.open('', TRUST)
         until('the certificate being trusted', lambda: one(ann.db, 'select count(*) from trusted where ok = 1'), 20)
-        if one(ann.db, 'select count(*) from login where id = 2') != 1:
-            app.open(s.url[8:], SIGNIN)
         until('the code to compare', lambda: one(ann.db, 'select count(*) from login where id = 2'), 20)
         self._shot(app, 'sign-in-2-finish-in-the-browser', 'Finish in the Browser')
         self._page(ann.db, 'ann')
@@ -300,10 +299,36 @@ class teamwork:
                     raise AssertionError('after 30 seconds it isn\'t on: ' + ', '.join(left))
                 time.sleep(0.1)
         logger.info('seconds until it was there: %s' % took)
-        self._shot(mac, 'news-mac', 'News 2')
-        screen.iphone_should_say('news-iphone', 'News 2')
+        # A run on that machine: which step it is at shows too.
+        os.makedirs(os.path.join(box.shop, 'tests'), exist_ok=True)
+        with open(os.path.join(box.shop, 'tests', 'slow.robot'), 'w') as f:
+            f.write('*** Test Cases ***\nA slow payment\n' + ''.join('    Sleep    %ds\n' % n for n in (6, 40, 1)))
+        agent.call('save_app', id='news0', name='News 0', tests={'folder': 'tests'})
+        turn = agent.call('start_run', app='news0', agent='An agent on box')
+        at = re.search(r"--listener '?([^'\n]+?)'? --outputdir '?([^'\n]+?)'? ", turn)
+        assert at, turn
+        run = subprocess.Popen(['robot', '--listener', at.group(1), '--outputdir', at.group(2), 'tests'], cwd=box.shop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(box.env, **dict(re.findall(r"(GARDEN_[A-Z]+)='([^']*)'", turn))))
+        try:
+            mac.open(show='queues')
+            screen.open_iphone_at('queues')
+
+            def step(db):
+                for (t,) in rows(db, 'select turn from turns'):
+                    live = json.loads(t).get('live') or {}
+                    if live.get('running') and live.get('tests') and live['tests'][0]['step'] == 1:
+                        return True
+            until('the second step starting where it runs', lambda: step(box.db), 30, 0.1)
+            t = time.time()
+            for k, db in (('Mac', desk.db), ('iPhone', phone_db)):
+                until('the running step showing on the ' + k, lambda: step(db), 20, 0.1)
+                took[k].append(time.time() - t)
+            self._shot(mac, 'news-mac', 'An agent on box', '2 of 3')
+            screen.iphone_should_say('news-iphone', 'An agent on box')
+        finally:
+            run.kill()
         said = '\n'.join('%-7s %s' % (k, '  '.join('%.1f s' % x for x in v)) for k, v in took.items())
-        picture('What an agent does shows in both apps within 10 seconds', [('An agent on another machine added three applications. Seconds until each was in the app', said)], 'news-seconds')
+        picture('What an agent does shows in both apps within 10 seconds', [('An agent on another machine added three applications, then ran a test. Seconds until each, and the running step, was in the app', said)], 'news-seconds')
         slow = max(x for v in took.values() for x in v)
         if slow > 10:
             raise AssertionError('one took %.1f seconds' % slow)
@@ -313,9 +338,10 @@ class teamwork:
         w = self._place()
         s = self._server(w, '--plain')
         desk, lost, bob = Machine(w, 'desk'), Machine(w, 'a-lost-laptop'), Machine(w, 'bobs')
+        # The app lists the newest first.
         desk.login(s.url, 'ann')
-        lost.login(s.url, 'ann')
         bob.login(s.url, 'bob')
+        lost.login(s.url, 'ann')
         held = lost.session()  # an agent is even in the middle of something there
         self.running.append(held)
         says(held.call('save_app', id='before', name='Before'), 'server has it')

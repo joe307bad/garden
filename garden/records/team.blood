@@ -109,6 +109,16 @@ fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Log
     if t is .Some(x) { let _ = b.db.exec_params("DELETE FROM trusted WHERE url <> ?", [bsqlite.OwnedVal.text(x.url)]) catch { e => fail from_db(e) } }
     let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
     done = true
+    if forget { b.scrub() }
+}
+/// A row that is deleted stays readable in the file until something is written over it. This writes the
+/// file anew. Another Garden here may be reading: then it waits for it, a little.
+fn Book.scrub(mut b: Book) needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..100 {
+        let clean = try { let _ = b.db.exec("VACUUM MAIN")?; let _ = b.db.query("PRAGMA wal_checkpoint(TRUNCATE)")?; true } catch { _ => false }
+        if clean { return }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
 }
 /// Notes how the last sync went.
 pub fn Book.heard(mut b: Book, trouble: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {

@@ -33,8 +33,9 @@ fn encoded(text: str) -> str {
 fn fetch(url: str, form: Vec<(str, str)>, patience: u64, answer: u64, pem: str = "") -> (u64, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let parts: Vec<str> = []
     for (k, v) in form { parts.push("$k=${encoded(v)}") }
-    let req = if form.is_empty() { http.ClientRequest.get(url) } else {
-        http.ClientRequest.post(url).with_text_body(std.text.join(parts, "&")).with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail garden.records.Error { why: "the form can't be sent" } }
+    let to = way(url, pem)?.asked(url)
+    let req = if form.is_empty() { http.ClientRequest.get(to) } else {
+        http.ClientRequest.post(to).with_text_body(std.text.join(parts, "&")).with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail garden.records.Error { why: "the form can't be sent" } }
     }
     send_off(req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: answer, total_ms: patience + answer, idle_ms: answer }), url, pem)?
 }
@@ -74,7 +75,7 @@ fn place_of(mut b: garden.records.Book, url: str) -> Where needs { std.sys.Net, 
     let place = std.json.decode<Where>(text) catch { _ => fail garden.records.Error { why: "$url isn't a server of Garden's" } }
     // An older hub says nothing about it, and is only for private networks.
     if url.starts_with("http://") && !place.plain && !garden.core.is_private(host) { fail garden.records.Error { why: "$host doesn't allow a login to be sent unencrypted; use https://" } }
-    if url.starts_with("https://") && !place.issuer.starts_with("https://") { fail garden.records.Error { why: "people sign in for $host without encryption, at ${place.issuer}; that isn't safe" } }
+    if url.starts_with("https://") && !place.issuer.starts_with("https://") && !place.issuer.starts_with("http://127.0.0.1:") { fail garden.records.Error { why: "people sign in for $host without encryption, at ${place.issuer}; that isn't safe" } }
     place
 }
 
@@ -118,7 +119,7 @@ pub fn trust(mut b: garden.records.Book, typed: str, seen: str) needs { std.sys.
 
 /// Tells the server which device this is. It answers with a secret that only this device has.
 fn introduce(url: str, token: str, pem: str, name: str, system: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
-    let req = http.ClientRequest.new(.Post, "$url/devices").with_bearer(token) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
+    let req = http.ClientRequest.new(.Post, way(url, pem)?.asked("$url/devices")).with_bearer(token) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
     req = req.with_json_body("{\"name\":${std.json.encode(name)},\"system\":${std.json.encode(system)}}").with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: ANSWER, total_ms: ANSWER, idle_ms: ANSWER })
     let (status, text) = send_off(req, url, pem)?
     // An older hub keeps no list.

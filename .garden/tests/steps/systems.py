@@ -30,8 +30,12 @@ SYSTEM = {'Darwin': 'mac', 'Linux': 'linux', 'Windows': 'windows'}[platform.syst
 def tunnel(port, folder, name):
     log = os.path.join(folder, name + '-tunnel.log')
     subprocess.Popen(['cloudflared', 'tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:%d' % port], stdout=open(log, 'w'), stderr=subprocess.STDOUT)
-    found = servers.until('a tunnel', lambda: re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', open(log).read()), 60, 0.5)
-    return found.group(0)
+    found = servers.until('a tunnel', lambda: re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', open(log).read()), 60, 0.5).group(0)
+    servers.until('the tunnel being connected', lambda: 'Registered tunnel connection' in open(log).read(), 60, 0.5)
+    # Whoever asks for a name too early is told for a long time that there is none. So Cloudflare itself is asked first.
+    ask = 'https://1.1.1.1/dns-query?type=A&name=' + found.split('//')[1]
+    servers.until('the tunnel having its name', lambda: json.loads(servers.fetch(ask, headers={'Accept': 'application/dns-json'})).get('Answer'), 120, 2)
+    return found
 
 
 def host(folder):
