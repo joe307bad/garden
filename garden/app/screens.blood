@@ -1130,7 +1130,7 @@ fn team_page(m: Model, mut s: plasma.Screen) {
             let here_ = d.id == t.device
             items.push(plasma.text(d.name, .Headline))
             items.push(plasma.note("${system_name(d.system)}${d.who} · ${if here_ { "this device" } else { "last seen ${moment(d.seen)}" }}"))
-            if !here_ && d.user == t.me { items.push(.Press { button: plasma.Button.new("Sign Out ${d.name}", plasma.Msg { kind: OUT, arg: i }) }) }
+            if !here_ && d.user == t.me { items.push(.Press { button: plasma.Button.new("Sign Out This Device", plasma.Msg { kind: OUT, arg: i }) }) }
         }
         if t.refused != "" && t.typed == "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
         s.body.push(.Group { title: "Signed-In Devices", items })
@@ -1336,7 +1336,7 @@ test "every screen Garden can show passes Plasma's audit" {
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits", tags: ["case:engine/start/later"] }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
-            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
+            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); if x.kind != VIEW { let odd = plasma.audit(draw(m)); if odd != [] { assert "" == "${m.path()}: $odd" }; assert m.here() == x } }
         }
     }
 }
@@ -1528,7 +1528,7 @@ test "Garden has nothing to press but Refresh, and keeps up while others work" {
     assert draw(m).follow is .Some(_)
     m.team.page = ""
     m.go("team")
-    assert "${draw(m).body}".contains("Not in a team") && !"${draw(m).body}".contains("kind: 8")
+    assert "${draw(m).body}".contains("Not signed in") && !"${draw(m).body}".contains("kind: 8")
     m.team.offer = "100.64.0.2:8437"
     assert "${draw(m).body}".contains("kind: 8")
     on(mut m, plasma.Msg { kind: VIEW, arg: 1 })
@@ -1659,7 +1659,7 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)
     assert m.team_open() && m.path() == "team" && draw(m).tab == 3
-    assert rows(m) == ["Team", "Diagnostics", "About"]
+    assert rows(m) == ["Server", "Diagnostics", "About"]
     for (i, path) in [(1u64, "settings/diagnostics"), (2, "settings/about"), (0, "team")] {
         on(mut m, draw(m).places[i].message)
         assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
@@ -1670,6 +1670,28 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert !m.team_open()
     on(mut m, plasma.Msg { kind: VIEW, arg: SETTINGS })
     assert m.path() == "settings/about"
+}
+
+fn server_page(m: Model, t: Team) -> str { let x = m.clone(); x.team = t.clone(); assert plasma.audit(draw(x)) == []; "${draw(x).body}" }
+test "the Server page asks before it trusts, changes or deletes anything" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.go("team")
+    let here = Team { hub: "garden.example.com", address: "https://garden.example.com", team: "home", who: "ann", me: "u", device: "a", synced: "2026-12-26T14:05:06Z", devices: [garden.core.Device { id: "a", name: "mac", system: "mac", who: "ann", user: "u" }, garden.core.Device { id: "b", name: "box", system: "linux", who: "ann", user: "u" }, garden.core.Device { id: "c", name: "pc", system: "windows", who: "bob", user: "v" }] }
+    let shown = server_page(m, here)
+    // Only one's own other devices can be signed out.
+    assert shown.contains("Connected") && shown.split("Sign Out This Device").len() == 2 && shown.contains("arg: 1")
+    let away = here.clone()
+    away.trouble = "sign in again: this device was signed out"
+    assert server_page(m, away).contains("Sign In Again")
+    let moving = here.clone()
+    moving.moving = "https://other.example.com"
+    moving.unsent = "2 tickets"
+    shown = server_page(m, moving)
+    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server")
+    shown = server_page(m, Team { stranger: "192.168.1.5:8437", fingerprint: "AB:CD" })
+    assert shown.contains("AB:CD") && shown.contains("They Are the Same")
+    assert server_page(m, Team { page: "https://x/device?user_code=ABCD-EFGH" }).contains("ABCD-EFGH")
 }
 
 fn titles(m: Model) -> Vec<str> { let out: Vec<str> = []; for v in draw(m).body { if v is .Group { title, .. } { out.push(title.clone()) } }; out }

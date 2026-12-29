@@ -3,10 +3,11 @@ namespace garden.cli
 
 const SERVE_USAGE: str = """
 usage: garden serve --login KEYCLOAK [--data FOLDER] [--port 8437] [--listen IP]
-                    [--name NAME] [--cert FILE --key FILE] [--plain] [--login-inside URL]
+                    [--name NAME] [--cert FILE --key FILE] [--behind-proxy] [--plain] [--login-inside URL]
 KEYCLOAK is the address of the realm where people sign in, such as https://login.example.com/realms/garden.
-It serves HTTPS, with your certificate or one of its own for NAME. --plain is for a server behind
-something that does the encrypting, or on a network you trust: it then speaks plain HTTP.
+It serves HTTPS, with your certificate or one of its own for NAME. With --behind-proxy it speaks plain
+HTTP to a web server or cloud host in front, which does the encrypting. --plain lets devices themselves
+sign in without encryption, for a network you trust.
 """
 
 /// Everyone sees and changes their own team's rows, and nobody else's.
@@ -50,6 +51,7 @@ fn serve_team(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Std
     let listen = option(argv, "--listen", "")
     let inside = option(argv, "--login-inside", "")
     let x = sync.service.Alone {
+        behind: has(argv, "--behind-proxy")
         folder: option(argv, "--data", std.os.env("GARDEN_DATA") ?? "${home()}/.garden/server"), rules: RULES, page: PAGE, issuer, cert, key, plain
         keys_at: if inside == "" { "" } else { "$inside/protocol/openid-connect/certs" }
         port: std.num.parse_u16(option(argv, "--port", "8437")) catch { _ => return complain("--port is a number up to 65535") }

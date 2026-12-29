@@ -3,6 +3,8 @@ namespace garden.cli
 const USAGE: str = """
 usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standard input
        garden serve --login KEYCLOAK      the server that a team shares; alone, it says more
+       garden service install|status|logs|remove   the same server, in the background
+       garden realm                       the settings of Keycloak's realm, for a Keycloak of your own
        garden status                      every application, ticket and queue
        garden show PATH                   an application, a scenario or a use case
        garden tickets                     every ticket, and how many gates it has passed
@@ -149,6 +151,10 @@ pub fn main() -> u8 {
         match argv[0] {
             "mcp" => return serve(argv)
             "serve" => return serve_team(argv)
+            "service" => return service(argv)
+            "setup" => return setup(argv)
+            "realm" => { std.sys.Stdio.write_out("$REALM\n") ?? (); return 0 }
+            "version" | "--version" => { std.sys.Stdio.write_out("${garden.app.VERSION}\n") ?? (); return 0 }
             "status" | "show" | "tickets" | "ticket" => return look(argv)
             "sync" => return share(argv)
             "join" => return join(argv)
