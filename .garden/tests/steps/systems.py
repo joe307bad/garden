@@ -68,7 +68,7 @@ Library    OperatingSystem
 A card payment goes through on {system}
     [Tags]    case:shop/pay/card
     ${{till}}=    Get File    ${{CURDIR}}/../till.txt
-    Log    <img src="{picture}" width="600">    html=yes
+    Log    <img src="%{{TILL_PICTURE}}" width="600">    html=yes
     Should Contain    ${{till}}    card
 """
 
@@ -83,8 +83,10 @@ def join(address, work):
         f.write('cash, card')
     os.makedirs(os.path.join(m.shop, 'tests'), exist_ok=True)
     shot = servers.picture('The till of the shop, on ' + SYSTEM, [('Payments it takes', 'cash, card'), ('This machine', platform.platform())], 'till', m.home)
-    with open(os.path.join(m.shop, 'tests', SYSTEM + '.robot'), 'w', encoding='utf-8') as f:
-        f.write(TEST.format(system={'mac': 'a Mac', 'linux': 'Linux', 'windows': 'Windows'}[SYSTEM], picture=shot.replace('\\', '/')))
+    # The repository has a test for each system; each machine runs its own.
+    for x, called in (('mac', 'a Mac'), ('linux', 'Linux'), ('windows', 'Windows')):
+        with open(os.path.join(m.shop, 'tests', x + '.robot'), 'w', encoding='utf-8') as f:
+            f.write(TEST.format(system=called))
     git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
     subprocess.run(git + ['add', '-A'], cwd=m.shop, check=True)
     subprocess.run(git + ['commit', '-q', '-m', 'A till'], cwd=m.shop, check=True)
@@ -99,7 +101,7 @@ def join(address, work):
         if not listener:
             raise AssertionError('it isn\'t this machine\'s turn: ' + turn)
         r = subprocess.run([sys.executable, '-m', 'robot', '--listener', listener.group(1), '--outputdir', listener.group(2), os.path.join('tests', SYSTEM + '.robot')],
-                           cwd=m.shop, env=dict(m.env, **dict(re.findall(r"(GARDEN_[A-Z]+)='([^']*)'", turn))), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8')
+                           cwd=m.shop, env=dict(m.env, TILL_PICTURE=shot.replace('\\', '/'), **dict(re.findall(r"(GARDEN_[A-Z]+)='([^']*)'", turn))), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8')
         print(r.stdout)
         said = s.call('add_evidence', app='shop', output=os.path.join(listener.group(2), 'output.xml'))
         print(said)
@@ -131,6 +133,7 @@ class systems:
         with open(address) as f:
             a = json.load(f)
         self.address = a['server']
+        self.server = os.path.join(os.path.dirname(os.path.abspath(address)), 'server')
         self.viewer = servers.Machine(os.path.join(os.path.dirname(os.path.abspath(address)), 'viewer'), 'viewer')
         self.viewer.login(a['server'], 'ann', a['people']['ann'])
 
@@ -168,7 +171,7 @@ class systems:
 
     def _kept(self):
         """The pictures that are at the server."""
-        return {n.split('.png')[0] + '.png' for _, _, names in os.walk(os.path.join(os.path.dirname(self.viewer.home), 'server')) for n in names if '.png' in n}
+        return {n.split('.png')[0] + '.png' for _, _, names in os.walk(self.server) for n in names if '.png' in n}
 
     @keyword
     def linux_and_windows_handed_in_pictures(self):
