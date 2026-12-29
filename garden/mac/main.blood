@@ -15,9 +15,13 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
     try {
         let book = garden.records.Book.open(path)?
         defer book.close()
-        return garden.team.model(mut book, path)?
+        let m = garden.team.model(mut book, path)?
+        m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.mac.app_folder()}/records/release.txt") ?? "")
+        return m
     } catch { e => std.sys.Stdio.eprintln("can't read $path: ${e.why}") }
-    garden.app.Model.new(garden.core.Board {}, [])
+    let m = garden.app.Model.new(garden.core.Board {}, [])
+    m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.mac.app_folder()}/records/release.txt") ?? "")
+    m
 }
 
 const SECOND: u64 = 1_000_000_000

@@ -1,6 +1,6 @@
 # How fast and small Garden for Mac is against apps Apple ships, on a Mac with
 # macOS 26 or newer. `garden` and `plasma-window` must be on PATH, and target/Garden.app built
-# (see tools/mac-checks.sh). What must work is in checks.toml.
+# (sh .garden/tests/steps/apps.sh). What must work is in checks.toml.
 
 # From `open` to a window on screen, against apps Apple ships.
 [[benchmark]]

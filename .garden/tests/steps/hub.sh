@@ -2,7 +2,7 @@
 # Garden with a real hub: Sync and Postgres in containers of this test's own, and Gardens on
 # several "devices". usage: hub.sh NAME   (needs docker, `garden` on PATH and target/sync-service)
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd); hub="$root/garden/hub/hub.sh"
+root=$(cd "$(dirname "$0")/../../.." && pwd); hub="$root/garden/hub/hub.sh"
 work=$(mktemp -d); export HUB="garden-test-$$" GARDEN_HUB_DIR="$work/hub"
 port=$((10000 + $$ % 11000 * 2)); mkdir -p "$work/shop" "$work/away"; cd "$work/shop"
 trap 'docker rm -fv "$HUB-early" "$HUB-sync" "$HUB-db" >/dev/null 2>&1; docker volume rm "$HUB-db" >/dev/null 2>&1; docker network rm "$HUB" >/dev/null 2>&1; docker rmi "$HUB-sync" >/dev/null 2>&1; rm -rf "$work"' EXIT

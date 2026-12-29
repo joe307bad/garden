@@ -5,7 +5,7 @@
 # `garden` on PATH, and target/{bin/marrow,sync-service,marrow-init}, and for vm marrow-{net,machine})
 set -eu
 kind=${1:-container} tries=60; [ "$kind" != vm ] || [ -e /dev/kvm ] || tries=1200
-root=$(cd "$(dirname "$0")/../.." && pwd); 
+root=$(cd "$(dirname "$0")/../../.." && pwd); 
 work=$(mktemp -d); export MARROW_DIR="$work/state" GARDEN_INSTANCE=test
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
 M="garden-test-$$-marrow"; port=$((10000 + $$ % 2700 * 8)); url="http://127.0.0.1:$port"; mkdir -p "$work/away"; cd "$work/away"
