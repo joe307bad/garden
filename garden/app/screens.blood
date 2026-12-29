@@ -703,6 +703,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     let through: u64 = 0
     for t in m.board.tickets { if t.green != "" { through += 1 } }
     s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
+    s.title_in_bar = true
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
@@ -1355,7 +1356,7 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     assert first == ["Good", "Bad", "Pending", "Pending", "Pending", "3d", ""]
     let second: Vec<str> = []
     for c in lines[1].cells { second.push(colour(c)) }
-    assert second[4] == "Secondary" && second[6] == "1h" && draw(m).subtitle == "1 of 2 tickets all green"
+    assert second[4] == "Secondary" && second[6] == "1h" && draw(m).subtitle == "1 of 2 tickets all green" && draw(m).title_in_bar
     // The AC's dot opens the ticket; the scenario's its first use case that isn't passing.
     on(mut m, to(lines[0].cells[0]) ?? plasma.Msg { kind: 0 })
     assert m.path() == "track/go"
