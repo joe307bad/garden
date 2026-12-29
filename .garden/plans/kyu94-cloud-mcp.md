@@ -71,8 +71,9 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 
 ### 1. Give this repository its `.garden` folder
 
-- Write `.garden/garden.toml` with Garden's use cases and what a machine needs.
-- Write `.garden/tests/garden.robot`, starting from the checks in `garden/e2e/check.sh`. Robot tests also run on Windows, which that shell script can't.
+- Done: `.garden/garden.toml` has Garden's use cases and what a machine needs.
+- Done: every end-to-end test is a Robot test in `.garden/tests`.
+- Left: they run shell scripts in `.garden/tests/steps`, which Windows can't. Write those that Windows needs in Python or as Robot keywords.
 - Done: plans are files in `.garden/plans/`. Edit one there or in the app, and Garden changes the other.
 
 ### 2. Try the two risky parts first

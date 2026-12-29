@@ -31,6 +31,24 @@ pub struct Model {
     /// Which part of a use case is showing: one of `PARTS`, by number.
     pub part: u64 = 0
     pub tracked: Tracked = Tracked {}
+    /// Which page of Settings is showing: one of `SETTINGS_PAGES`, by number.
+    pub settings: u64 = TEAM_PAGE
+    /// What this build is, for About: see `Release.read`.
+    pub release: Release = Release {}
+}
+
+/// What the app's own file says of the build: its version, the release before it, the day it was
+/// made, and what changed since that release, as markdown.
+@derive(Eq, Show)
+pub struct Release { pub version: str = VERSION, pub before: str = "", pub day: str = "", pub notes: str = "" }
+
+/// Reads what garden/notes.sh wrote: a line each for the first three, then the notes.
+pub fn Release.read(text: str) -> Release {
+    let lines = text.split("\n")
+    if lines.len() < 3 || lines[0].trim() == "" { return Release {} }
+    let notes: str = ""
+    for i in 3..lines.len() { notes = "$notes${lines[i]}\n" }
+    Release { version: lines[0].trim().clone(), before: lines[1].trim().clone(), day: lines[2].trim().clone(), notes: notes.trim().clone() }
 }
 
 /// What Track shows on this device: every application, or only the `chosen` ones if any are,
@@ -49,7 +67,7 @@ pub const REFRESH: u32 = 2
 /// Turns to a section: Apps or Track.
 pub const VIEW: u32 = 3
 pub const TICKET: u32 = 4
-pub const TEAM: u32 = 7
+pub const SETTING: u32 = 7
 /// Agrees to join the team that a link offered, or not.
 pub const JOIN: u32 = 8
 pub const DECLINE: u32 = 9
@@ -82,8 +100,8 @@ const BY_PROGRESS: u64 = 2
 const APPS: u64 = 0
 const TRACK: u64 = 1
 const QUEUES: u64 = 2
-/// The team: its hub, who is signed in, and how syncing goes.
-const TEAM_VIEW: u64 = 3
+/// Settings: a sidebar with a page for the team, one for diagnostics and one about the app.
+const SETTINGS: u64 = 3
 pub const VIEWS: u64 = 4
 /// Sorts the sidebar's use cases: newest run first, or newest added first.
 pub const SORT: u32 = 16
@@ -107,6 +125,11 @@ pub const COPY_ID: u32 = 33
 pub const COPY_TITLE: u32 = 34
 /// Shows part `arg` of the use case that is showing.
 pub const PART: u32 = 24
+
+/// The pages of Settings, as titled in its sidebar, and their paths.
+const SETTINGS_PAGES: [(str, str); 3] = [("Team", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
+const TEAM_PAGE: u64 = 0
+const DIAGNOSTICS: u64 = 1
 
 /// The parts of a use case, as named in a path after `#`, and how they are titled.
 const PARTS: [str; 7] = ["details", "scenario", "tickets", "dependencies", "setup", "verification", "results"]
@@ -138,11 +161,11 @@ fn part_of(_m: Model, i: u64, part: u64) -> plasma.Msg { plasma.Msg { kind: PART
 fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW, arg: number(m, at) } }
 
 /// Whether the team's page is showing.
-pub fn Model.team_open(m: Model) -> bool { m.view == TEAM_VIEW }
+pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == TEAM_PAGE }
 
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
-    if m.team_open() { return "team" }
+    if m.view == SETTINGS { return SETTINGS_PAGES[m.settings].1.clone() }
     if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
@@ -156,7 +179,8 @@ pub fn Model.go(mut m: Model, path: str) {
         if path.len() > 6 { m.ticket = m.board.ticket(path[6..]) }
         return
     }
-    if path == "team" { turn(mut m, TEAM_VIEW); return }
+    if path == "settings" { turn(mut m, SETTINGS); return }
+    for i in 0..SETTINGS_PAGES.len() { if path == SETTINGS_PAGES[i].1 { turn(mut m, SETTINGS); m.settings = i; return } }
     if path == "apps" { turn(mut m, APPS); return }
     if path == "queues" { turn(mut m, QUEUES); return }
     // A use case's part, after `#`.
@@ -185,6 +209,7 @@ fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.all = fals
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
+    if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
     if m.view == APPS && !m.all && m.part != DETAILS && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { return part_of(m, m.showing, m.part) }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
 }
@@ -192,6 +217,7 @@ pub fn Model.here(m: Model) -> plasma.Msg {
 pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
+    for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     // One use case's every part: they are drawn alike for the others.
     for i in 0..m.spots.len() { if m.spots[i].case is .Some(_) { for x in 1..PARTS.len() { out.push(part_of(m, i, x)) }; break } }
@@ -397,6 +423,69 @@ fn app_page(m: Model, i: u64, mut s: plasma.Screen) {
     ] })
 }
 
+/// One thing an application needs, and how it stands on a machine.
+fn need_row(r: garden.core.Readiness) -> plasma.View {
+    let (symbol, color) = mark(if r.ok { State.Passing } else { State.Failing })
+    // What to do about it goes under the name, not beside the mark: there it has the page's width.
+    let items: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if r.ok { "ready" } else { "missing" } } }, plasma.text(if r.name == "" { r.id } else { r.name }, .Body)] }]
+    if !r.ok { items.push(plasma.note(r.why)); if r.help != "" { items.push(plasma.text(r.help, .Body)) } } else if r.installed { items.push(plasma.note("Garden installed it")) }
+    .Column { space: .Tight, items }
+}
+
+/// Every machine and every application at once: what is ready, and what is missing where. Each
+/// application leads to its own page, which lists all that it needs.
+fn diagnostics_page(m: Model, mut s: plasma.Screen) {
+    let (missing, machines): (u64, u64) = (0, 0)
+    let groups: Vec<plasma.View> = []
+    let seen: Vec<str> = []
+    for x in m.machines {
+        let items: Vec<plasma.View> = []
+        for i in 0..m.board.apps.len() {
+            let a = m.board.apps[i]
+            if !x.checked(a.id) { continue }
+            seen.push(a.id.clone())
+            let left = x.lacking(a.id)
+            missing += left.len()
+            let at: str = ""
+            for r in x.ready { if r.app == a.id { at = r.at.clone() } }
+            let (symbol, color) = mark(if left.is_empty() { State.Passing } else { State.Failing })
+            let stands = if left.is_empty() { "Ready to build and test" } else { "${left.len()} missing" }
+            items.push(.Link { title: app_name(m, a.id), note: if at == "" { stands } else { "$stands, checked ${moment(at)}" }, symbol, color, spoken: .Says { text: if left.is_empty() { "ready" } else { "not ready" } }, message: show(m, garden.core.Spot { app: i }) })
+            for r in left { items.push(need_row(r)) }
+        }
+        if items.is_empty() { continue }
+        machines += 1
+        groups.push(.Group { title: x.name, items })
+    }
+    let unchecked: u64 = 0
+    for a in m.board.apps { if !seen.contains(a.id) { unchecked += 1 } }
+    if machines == 0 {
+        s.body.push(plasma.text("No machine has been checked yet", .Title2))
+        s.body.push(plasma.note("An agent does it with `diagnose`, or when it starts a run. What each machine has and lacks shows here then."))
+    } else {
+        s.body.push(verdict(missing == 0, if missing > 0 { "${count(missing, "thing is", "things are")} missing" } else if unchecked > 0 { "Nothing is missing" } else { "Everything is ready" }, "${count(machines, "machine", "machines")} checked${if unchecked == 0 { "" } else { ", ${count(unchecked, "application", "applications")} not checked yet" }}"))
+        for g in groups { s.body.push(g.clone()) }
+    }
+    let never: Vec<plasma.View> = []
+    for i in 0..m.board.apps.len() {
+        let a = m.board.apps[i]
+        if seen.contains(a.id) { continue }
+        never.push(.Link { title: app_name(m, a.id), note: if a.needs.is_empty() { "Names nothing it needs" } else { "Needs ${count(a.needs.len(), "thing", "things")}" }, symbol: .Circle, color: .Secondary, spoken: .Says { text: "not checked yet" }, message: show(m, garden.core.Spot { app: i }) })
+    }
+    if never.len() > 0 { s.body.push(.Group { title: "Not Checked Yet", items: never }) }
+}
+
+/// The app itself: its version, and what changed in it.
+fn about_page(m: Model, mut s: plasma.Screen) {
+    let r = m.release
+    let by_hand = r.version == VERSION
+    s.body.push(plasma.text(NAME, .Title2))
+    s.body.push(fact("Version", if by_hand { "Built by hand${if r.before == "" { "" } else { ", after ${r.before}" }}" } else { r.version }))
+    if r.day != "" { s.body.push(fact(if by_hand { "Built" } else { "Released" }, r.day)) }
+    let title = if by_hand { if r.before == "" { "Release Notes" } else { "New Since ${r.before}" } } else { "New in ${r.version}" }
+    s.body.push(.Group { title, items: [if r.notes == "" { plasma.note("This build came without release notes.") } else { plasma.markdown(r.notes) }] })
+}
+
 /// What the application needs, and which of it each machine has, as its agents last found it.
 fn diagnostics(m: Model, a: garden.core.App, mut body: Vec<plasma.View>) {
     let any = false
@@ -409,10 +498,7 @@ fn diagnostics(m: Model, a: garden.core.App, mut body: Vec<plasma.View>) {
         for r in x.ready {
             if r.app != a.id { continue }
             at = r.at.clone()
-            let (symbol, color) = mark(if r.ok { State.Passing } else { State.Failing })
-            let words: Vec<plasma.View> = [plasma.text(r.name, .Body)]
-            if !r.ok { words.push(plasma.note(r.why)); if r.help != "" { words.push(plasma.text(r.help, .Body)) } } else if r.installed { words.push(plasma.note("Garden installed it")) }
-            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if r.ok { "ready" } else { "missing" } } }, .Column { space: .Tight, items: words }] })
+            items.push(need_row(r))
         }
         items.push(plasma.note("${if left == 0 { "Ready to build and test" } else { "Can't be built and tested here until ${if left == 1 { "this is" } else { "these are" }} fixed" }}. Checked ${moment(at)}"))
         body.push(.Group { title: "Diagnostics: ${x.name}", items })
@@ -940,8 +1026,8 @@ fn tabs() -> Vec<plasma.Tab> {
         plasma.Tab { title: "Apps", symbol: .Checklist, message: plasma.Msg { kind: VIEW, arg: APPS } }
         plasma.Tab { title: "Track", symbol: .Ticket, message: plasma.Msg { kind: VIEW, arg: TRACK } }
         plasma.Tab { title: "Queues", symbol: .Desktop, message: plasma.Msg { kind: VIEW, arg: QUEUES } }
-        // Only its people on a Mac, after the three sections.
-        plasma.Tab { title: "Team", symbol: .People, message: plasma.Msg { kind: VIEW, arg: TEAM_VIEW }, compact: true }
+        // Only its gear on a Mac, after the three sections.
+        plasma.Tab { title: "Settings", symbol: .Gear, message: plasma.Msg { kind: VIEW, arg: SETTINGS }, compact: true }
     ]
 }
 
@@ -956,6 +1042,13 @@ fn screen(m: Model, title: str) -> plasma.Screen {
     if m.past.len() > 0 { s.back = .Some(plasma.Msg { kind: BACK }) }
     if m.future.len() > 0 { s.forward = .Some(plasma.Msg { kind: FORWARD }) }
     s
+}
+
+fn settings_page(m: Model, mut s: plasma.Screen) {
+    let symbols = [plasma.Symbol.People, plasma.Symbol.Wrench, plasma.Symbol.Info]
+    for i in 0..SETTINGS_PAGES.len() { s.places.push(plasma.Place { title: SETTINGS_PAGES[i].0.clone(), symbol: symbols[i], message: plasma.Msg { kind: SETTING, arg: i } }) }
+    s.selected = m.settings
+    if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
 }
 
 fn team_page(m: Model, mut s: plasma.Screen) {
@@ -1029,7 +1122,7 @@ pub fn draw(m: Model) -> plasma.Screen {
 }
 
 fn draw_view(m: Model) -> plasma.Screen {
-    if m.team_open() { let s = screen(m, "Team"); team_page(m, mut s); return s }
+    if m.view == SETTINGS { let s = screen(m, SETTINGS_PAGES[m.settings].0); settings_page(m, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
@@ -1060,7 +1153,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
-        TEAM => turn(mut m, TEAM_VIEW)
+        SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg }
         REFRESH => m.syncing()
         HIDE => m.toast = .None
         COPY_ID | COPY_TITLE => if copied(m, msg) is .Some(_) { m.toast = .Some(.Done { text: if msg.kind == COPY_ID { "Copied the ID" } else { "Copied the ID and title" }, hide: plasma.Msg { kind: HIDE } }) }
@@ -1103,7 +1196,7 @@ pub fn Model.syncing(mut m: Model) {
 /// How a sync went, as a toast; the Mac and the iPhone both say it with this. `asked` is whether
 /// somebody pressed Refresh. A sync in the background, every few seconds, says nothing unless the
 /// hub stops or starts answering: `was_ok` is whether the one before reached it. A failure stays
-/// until it is dismissed; its whole reason is on the Team page.
+/// until it is dismissed; its whole reason is on the Team page of Settings.
 pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str, sent: u64, received: u64) {
     if !asked && (m.toast is .Some(.Working { .. }) || ok == was_ok) { return }
     let hide = plasma.Msg { kind: HIDE }
@@ -1118,11 +1211,11 @@ pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str,
 /// Why a sync failed, in a few words for a toast.
 fn reason(why: str) -> str {
     let w = why.lower()
-    if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again on the Team page" }
+    if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again in Settings" }
     if w.contains("403") { return "the hub refused this device's changes" }
     if w.contains("timed out") || w.contains("timeout") { return "the hub took too long" }
     if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the hub isn't answering" }
-    "see the Team page"
+    "see Team in Settings"
 }
 
 /// The files a screen shows, so an app can fetch them before it draws.
@@ -1348,7 +1441,7 @@ test "a refresh and a rename both lead back to the same place, and a bad choice 
     let next = Model.new(renamed, [])
     next.go("engine/start/later")
     assert next.path() == "motor/start/later"
-    for p in ["team", "track", "track/go", "queues", "apps"] { next.go(p); assert next.path() == p || p == "apps" }
+    for p in ["team", "track", "track/go", "queues", "settings/diagnostics", "settings/about", "apps"] { next.go(p); assert next.path() == p || p == "apps" }
 }
 
 test "Garden has nothing to press but Refresh, and keeps up while others work" {
@@ -1485,18 +1578,56 @@ test "a sync in the background speaks up only when the hub stops or starts answe
     assert m.toast is .Some(.Done { text: "Back in step with the team", .. })
 }
 
-test "the team is a main view of its own, after Apps, Track and Queues" {
-    let m = Model.new(garden.core.Board {}, [])
+test "Settings has the team, diagnostics and the app itself in its sidebar" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
     // Track is where Garden opens.
     assert m.path() == "track" && draw(m).tab == 1
     let s = draw(m)
-    assert s.tabs.len() == 4 && s.tabs[3].title == "Team" && s.tabs[3].compact && s.tools.is_empty()
+    assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)
     assert m.team_open() && m.path() == "team" && draw(m).tab == 3
+    assert rows(m) == ["Team", "Diagnostics", "About"]
+    for (i, path) in [(1u64, "settings/diagnostics"), (2, "settings/about"), (0, "team")] {
+        on(mut m, draw(m).places[i].message)
+        assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
+    }
+    // Its gear leads back to the page that was open.
+    m.go("settings/about")
     m.go("apps")
     assert !m.team_open()
-    m.go("team")
-    assert m.team_open()
+    on(mut m, plasma.Msg { kind: VIEW, arg: SETTINGS })
+    assert m.path() == "settings/about"
+}
+
+fn titles(m: Model) -> Vec<str> { let out: Vec<str> = []; for v in draw(m).body { if v is .Group { title, .. } { out.push(title.clone()) } }; out }
+test "diagnostics say what is missing on every machine, and which applications nobody looked at" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.go("settings/diagnostics")
+    let shown = "${draw(m).body}"
+    assert shown.contains("No machine has been checked yet") && titles(m) == ["Not Checked Yet"]
+    m.machines = [garden.core.Machine { name: "mac", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", why: "`fuel` failed" }, garden.core.Readiness { app: "engine", id: "oil", name: "Oil", ok: true }] }, garden.core.Machine { name: "box", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true }] }, garden.core.Machine { name: "new" }]
+    assert titles(m)[..2] == ["mac", "box"]
+    shown = "${draw(m).body}"
+    assert shown.contains("1 thing is missing") && shown.contains("2 machines checked") && shown.contains("`fuel` failed") && !shown.contains("Oil")
+    m.machines[0].ready[0].ok = true
+    shown = "${draw(m).body}"
+    assert !shown.contains("1 thing is missing") && shown.contains(if titles(m).contains("Not Checked Yet") { "Nothing is missing" } else { "Everything is ready" })
+}
+
+test "About says which version this is and what is new in it" {
+    let r = Release.read("0.0.7\n0.0.6\n2026-12-29\n- One thing\n- Another\n")
+    assert r == Release { version: "0.0.7", before: "0.0.6", day: "2026-12-29", notes: "- One thing\n- Another" }
+    assert Release.read("") == Release {} && Release.read("0.0.7") == Release {}
+    let m = Model.new(garden.core.Board {}, [])
+    m.release = r
+    m.go("settings/about")
+    let shown = "${draw(m).body}"
+    assert shown.contains("0.0.7") && shown.contains("New in 0.0.7") && shown.contains("Another")
+    m.release = Release.read("0.0.0\n0.0.6\n2026-12-29\n- One thing")
+    shown = "${draw(m).body}"
+    assert shown.contains("Built by hand, after 0.0.6") && shown.contains("New Since 0.0.6")
 }
 
 fn diagnosed(m: Model) -> Vec<str> { let out: Vec<str> = []; for v in draw(m).body { if v is .Group { title, .. } { if title.starts_with("Diagnostics") { out.push(title.clone()) } } }; out }

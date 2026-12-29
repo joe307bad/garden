@@ -2,7 +2,7 @@
 # Garden's own end-to-end tests. Each works in an empty git checkout with its own database, and talks
 # to the real program as an agent does. usage: check.sh NAME   (needs `garden` and git on PATH)
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd); work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
+root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
 export GARDEN_DB="$work/garden.db" GARDEN_MACHINE=test GARDEN_PLACES="$work/none.toml"
 fail() { echo "FAILED: $1"; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
@@ -121,7 +121,7 @@ case $1 in
 #import <Cocoa/Cocoa.h>
 int main(void) { @autoreleasepool { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-  w.contentView.wantsLayer = YES; w.contentView.layer.backgroundColor = NSColor.systemRedColor.CGColor; [w orderFrontRegardless]; [NSApp run]; } return 0; }
+  w.contentView.wantsLayer = YES; w.contentView.layer.backgroundColor = NSColor.systemRedColor.CGColor; [w orderBack:nil]; [NSApp run]; } return 0; }
 M
     clang -fobjc-arc -framework Cocoa w.m -o w || fail "the test's own window didn't compile"
     printf '*** Settings ***\nLibrary    Process\n*** Test Cases ***\nA window\n    Start Process    %s/w\n    Sleep    4s\n    [Teardown]    Terminate All Processes\n' "$PWD" > w.robot

@@ -19,7 +19,9 @@ fn load() -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sys.Env, pl
     try {
         let book = garden.records.Book.open(book_path())?
         defer book.close()
-        return garden.team.model(mut book, book_path())?
+        let m = garden.team.model(mut book, book_path())?
+        m.release = garden.app.Release.read(std.sys.Fs.read_text("${plasma.phone.app_folder()}/records/release.txt") ?? "")
+        return m
     } catch { _ => () }
     garden.app.Model.new(garden.core.Board {}, [])
 }
@@ -90,6 +92,8 @@ fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, 
     let m = load()
     m.go("team")
     plasma.phone.turn(this, m.view)
+    plasma.phone.home(this)
+    go(this, m.here(), false)
 }
 
 @c_fn("garden_linked") pub fn linked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, _scene: plasma.phone.Obj, contexts: plasma.phone.Obj) {
@@ -113,8 +117,8 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
             let m = load()
             m.go(path)
             plasma.phone.turn(this, m.view)
-            // `apps` is the list itself, not its first application.
-            if path != "apps" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
+            // `apps` and `settings` are the lists themselves, not the first thing on them.
+            if path != "apps" && path != "settings" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
         } else {
             // Where Garden opens: Track.
             plasma.phone.turn(this, load().view)
@@ -158,11 +162,11 @@ fn shown(m: plasma.Msg) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.
 
 fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } { plasma.phone.enter(this, m, screen(this, .Some(m)), animated) }
 
-/// The first screen lists applications only: the picks of the first choice.
+/// Apps begins with a list of applications, the picks of its first choice, and Settings with one of its pages.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
     provide { std.sys.Host, plasma.phone.Kit } {
         let row = plasma.phone.chosen_row(table, path)
-        if plasma.phone.row_message(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: 0 })), row) is .Some(m) { shown(m); go(this, m, true) }
+        if plasma.phone.row_message(screen(this, plasma.phone.list_view(table)), row) is .Some(m) { shown(m); go(this, m, true) }
     }
 }
 
@@ -197,7 +201,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK && !done.reached { plasma.phone.later(this, m, 60.0) }
                 let told = after.toast != plasma.phone.showing_toast(this)
                 // Drawing again would take away what somebody is typing.
-                if m.kind == garden.app.TICK && at == "team" && !busy && !told && plasma.phone.typed(this) != load().team.hub { return }
+                if m.kind == garden.app.TICK && at == "team" && plasma.phone.is_deep(this) && !busy && !told && plasma.phone.typed(this) != load().team.hub { return }
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
                 if m.kind == garden.app.TICK && !busy && !told && same(before, after, at) && !after.fell_silent(often(after) + 1) {
                     if done.changed { renew(this, after, at) }

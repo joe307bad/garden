@@ -54,7 +54,8 @@ copy="$root/target/rename-check"; rm -rf "$copy" "$copy.db"; mkdir -p "$copy"; c
 cd "$copy"; export COPY=1 GARDEN_DB="$copy.db"
 for pair in sync:relay vessel:hull marrow:spine garden:orchard; do rename "${pair%:*}" "${pair#*:}"; done
 # checks.toml still lists every application, under its new name, ...
-for n in relay hull spine orchard; do grep -q "^id = \"$n\"$" checks.toml || { echo "checks.toml has no $n"; exit 1; }; done
+for n in relay hull spine; do grep -q "^id = \"$n\"$" checks.toml || { echo "checks.toml has no $n"; exit 1; }; done
+grep -q '^id = "orchard"$' .garden/orchard.toml || { echo "Garden's own list has no orchard"; exit 1; }
 # ... nothing still points at the old folders, ...
 if grep -rnE '(^|[^[:alnum:]_./-])(sync|vessel|marrow|garden)/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream'; then echo "old folders are still named"; exit 1; fi
 # ... and all of it compiles.

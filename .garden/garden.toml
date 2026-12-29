@@ -1,0 +1,157 @@
+# What Garden must do, and what a machine needs to build and test it. Garden reads this file with its
+# `sync_app` tool, at one commit. The Robot tests in tests/ prove each use case; tests/steps/ is what
+# they run. Unit tests stay in the code: `blood test garden/core`, `blood test garden/app`.
+# Change this file in the same pull request as the code it is about.
+
+[app]
+id = "garden"
+name = "Garden"
+about = "Holds plans, gates and evidence. Agents do the work through MCP; Garden runs nothing."
+needs = ["plasma", "sync"]
+
+# What must be there first. `diagnose` checks each one, and runs `install` when it is missing. `help` is
+# for what only a person can do. Docker is needed too for the tests in team.robot, which skip without it.
+[[need]]
+id = "ffmpeg"
+name = "ffmpeg, to record windows"
+check = "command -v ffmpeg"
+help = "Run: brew install ffmpeg"
+
+[[scenario]]
+id = "agents"
+name = "Agents drive it"
+about = "Everything is done over MCP."
+
+[[scenario.case]]
+id = "plan"
+name = "An agent plans an application and a ticket, and people see it"
+
+[[scenario.case]]
+id = "files"
+name = "A plan edited as a file, or in Garden, is the same in both"
+
+[[scenario.case]]
+id = "refuse"
+name = "A bad call is explained, and changes nothing"
+
+[[scenario.case]]
+id = "together"
+name = "Several agents work at once without losing anything"
+
+[[scenario.case]]
+id = "busy"
+name = "Agents write while others read, and nobody is turned away"
+
+[[scenario.case]]
+id = "live"
+name = "While tests run, everybody sees which step they are at"
+
+[[scenario.case]]
+id = "update"
+name = "The Mac app replaces itself with a newer release, and with nothing else"
+
+[[scenario.case]]
+id = "locked"
+name = "A window is recorded while the screen is locked"
+
+[[scenario.case]]
+id = "needs"
+name = "What an application needs is installed, and what can't be is said before a run starts"
+
+[[scenario.case]]
+id = "wrong"
+name = "An agent in the wrong folder, or on an older branch, wipes no results"
+
+[[scenario.case]]
+id = "cloud"
+name = "A headless cloud agent joins its team from its environment"
+
+[[scenario]]
+id = "evidence"
+name = "It keeps what the tests saw"
+
+[[scenario.case]]
+id = "record"
+name = "A Robot run is recorded at its commit, with its pictures, and a failure says why"
+
+[[scenario.case]]
+id = "rename"
+name = "Anything can be renamed, and tests tagged with an old id still count"
+
+[[scenario.case]]
+id = "files"
+name = "Pictures and videos reach the team through the hub's store"
+
+[[scenario]]
+id = "gates"
+name = "Nothing is merged before its gates"
+
+[[scenario.case]]
+id = "newest"
+name = "Gates count only results from the pull request's newest commit"
+
+[[scenario.case]]
+id = "number"
+name = "A benchmark is a gate with a number and a limit"
+
+[[scenario]]
+id = "queue"
+name = "Machines take turns"
+
+[[scenario.case]]
+id = "turns"
+name = "One version of an application runs at a time, and a turn ends with its agent"
+
+[[scenario]]
+id = "team"
+name = "A team shares it"
+
+[[scenario.case]]
+id = "share"
+name = "A team's Gardens share what they know, and a stranger sees nothing"
+
+[[scenario.case]]
+id = "login"
+name = "People sign in, and each sees only their own team"
+
+[[scenario.case]]
+id = "offline"
+name = "Nothing is lost while the hub is away or restarts"
+
+[[scenario.case]]
+id = "marrow"
+name = "One file boots the hub on Marrow; it loses nothing, and devices follow it to a new address"
+
+[[scenario.case]]
+id = "early"
+name = "The hub comes back after its machine restarts"
+
+[[scenario.case]]
+id = "source"
+name = "A renamed application's code still builds"
+
+[[scenario]]
+id = "apps"
+name = "People can see it"
+
+[[scenario.case]]
+id = "screens"
+name = "Every screen follows the guidelines on an iPhone, at any text size"
+
+[[scenario.case]]
+id = "mac"
+name = "The Mac app shows Apps and Track, with each test's pictures and video"
+
+[[scenario.case]]
+id = "settings"
+name = "Settings has the team, diagnostics for the whole system, and what is new in this version"
+about = "A gear opens it. A Mac has the pages in a sidebar; an iPhone lists them first."
+verify = ["Each page opens on a Mac and an iPhone, and says what it should", "Choosing a row of the iPhone's list opens that page"]
+
+[[scenario.case]]
+id = "phone"
+name = "The iPhone app shows the team's newest results"
+
+[[scenario.case]]
+id = "phone-build"
+name = "It builds for a real iPhone"

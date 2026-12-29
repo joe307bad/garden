@@ -3,7 +3,7 @@
 # usage: login.sh [vm]   (needs docker, curl, `garden` on PATH, and target/{bin/marrow,sync-service,marrow-init})
 set -eu
 kind=${1:-container}
-root=$(cd "$(dirname "$0")/../.." && pwd); work=$(mktemp -d); export MARROW_DIR="$work/state"
+root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); export MARROW_DIR="$work/state"
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
 M="garden-login-$$"; port=$((10000 + $$ % 2700 * 8)); hub="127.0.0.1:$port"; kc="http://127.0.0.1:$((port + 2))"
 trap 'set +e; docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
@@ -25,7 +25,7 @@ on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_MACHI
 login() { # DEVICE USER PASSWORD
   mkdir -p "$work/$1/shop"; on "$1" garden login "$hub" > "$work/$1.log" 2>&1 & p=$!
   n=0; until grep -q user_code "$work/$1.log"; do n=$((n+1)); [ $n -lt 40 ] || fail "$1 got no page: $(cat "$work/$1.log")"; sleep 0.25; done
-  sh "$root/garden/e2e/browser.sh" "$(sed -n 's/^ *\(http.*\)/\1/p' "$work/$1.log")" "$2" "$3" || { kill $p; return 1; }
+  sh "$root/.garden/tests/steps/browser.sh" "$(sed -n 's/^ *\(http.*\)/\1/p' "$work/$1.log")" "$2" "$3" || { kill $p; return 1; }
   wait $p; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
 hasnt() { case "$1" in *"$2"*) fail "did not expect \"$2\" in: $1" ;; esac; }

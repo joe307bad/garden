@@ -133,7 +133,7 @@ pub fn Board.check(g: Board) fails { Invalid } {
     unique(ids, "applications")?
     for a in g.apps {
         if a.name == "" { fail bad(a.id, "needs a name") }
-        if a.id == "track" || a.id == "team" || a.id == "runs" || a.id == "queues" { fail bad(a.id, "is what one of Garden's own pages is called") }
+        if a.id == "track" || a.id == "team" || a.id == "settings" || a.id == "runs" || a.id == "queues" { fail bad(a.id, "is what one of Garden's own pages is called") }
         check_gates(a.gates, a.id)?
         check_where(a.project, "${a.id} project")?
         check_where(a.tests, "${a.id} tests")?

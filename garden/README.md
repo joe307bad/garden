@@ -75,7 +75,7 @@ path = ["~/.garden/tools/blood-0.0.23"] # folders it adds to PATH
 help = "Install it from https://..."    # for a person, when nothing here can
 ```
 
-`diagnose` checks each one and installs what is missing. `start_run` does the same first, and gives no turn while something is missing. The application's page shows every machine under Diagnostics. These commands run only from the checkout an agent works in; the copy a team shares is only shown.
+`diagnose` checks each one and installs what is missing. `start_run` does the same first, and gives no turn while something is missing. The application's page shows every machine under Diagnostics, and Settings > Diagnostics shows all applications at once. These commands run only from the checkout an agent works in; the copy a team shares is only shown.
 
 ### Tickets and gates
 
@@ -168,7 +168,9 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 ### CI
 
-Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's own CI runs its tests and benchmarks with `checks` ([`tools/checks`](../tools/checks)), from [`checks.toml`](../checks.toml) and each application's bench file, such as [`vessel/garden.toml`](../vessel/garden.toml).
+Garden's own use cases are in [`.garden/garden.toml`](../.garden/garden.toml), and every end-to-end test of it is a Robot test in [`.garden/tests`](../.garden/tests), which CI runs with `robot`. Unit tests are in the code. An agent runs both on a Mac through `garden mcp`, so people see them.
+
+Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's CI runs the other applications' tests and benchmarks with `checks` ([`tools/checks`](../tools/checks)), from [`checks.toml`](../checks.toml) and each application's bench file, such as [`vessel/garden.toml`](../vessel/garden.toml).
 
 ## Packages
 
@@ -193,7 +195,7 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. Before a merge that changes the apps, `sh tools/mac-checks.sh` tests them. After it, on the newest `main`:
+A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
 
 ```sh
 ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8

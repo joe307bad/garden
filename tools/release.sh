@@ -1,6 +1,6 @@
 #!/bin/sh
 # Releases Garden from your own Mac: the GitHub release with the Mac app, and both apps to TestFlight.
-# Nothing else releases it: GitHub's own Macs are too seldom free. Run tools/mac-checks.sh first. The
+# Nothing else releases it: GitHub's own Macs are too seldom free. Run Garden's Robot tests first: robot .garden/tests. The
 # version is the last release's plus one. If an upload failed, run it again for that one: it keeps the version.
 # usage: ASC_ISSUER_ID=... APPLE_TEAM_ID=... release.sh AuthKey_ID.p8 [phone] [mac]
 # Needs Apple silicon, macOS 26, Xcode 26 or newer with iOS, and `gh`, logged in.
@@ -24,7 +24,7 @@ gh auth status >/dev/null 2>&1 || stop "log in to GitHub first: brew install gh 
 git fetch -q --tags origin main; [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || stop "this isn't the newest main: git switch main && git pull"
 
 last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); number=${last#v0.0.}
-if [ -z "$last" ] || [ "$(git rev-parse "$last^{commit}")" != "$(git rev-parse HEAD)" ]; then number=$((${number:-0} + 1)); else last=$(git tag -l 'v0.0.*' --sort=-v:refname | sed -n 2p); fi
+if [ -z "$last" ] || [ "$(git rev-parse "$last^{commit}")" != "$(git rev-parse HEAD)" ]; then number=$((${number:-0} + 1)); fi
 export APP_VERSION="0.0.$number"; tag="v$APP_VERSION"; . garden/names.sh; echo "== $APP_NAME $APP_VERSION"
 
 # The pinned compiler, from where CI has it too.
@@ -40,13 +40,14 @@ echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood 
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
 blood build garden.mac.main -o "$out/garden-mac"
 blood build garden.cli.main -o "$out/garden"
+sh garden/notes.sh "$APP_VERSION" target/release.txt
 sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
 sh target/plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
 
 failed=
 if ! gh release view "$tag" >/dev/null 2>&1; then
   echo "== the release on GitHub"; notes="$out/notes.md" zip="$out/$APP_NAME-$APP_VERSION-mac.zip"
-  { echo "## What's new"; echo; git log --no-merges --format='- %s' "${last:+$last..}HEAD" | sed 's/ \[skip ci\]$//'; } > "$notes"
+  { echo "## What's new"; echo; sed 1,3d target/release.txt; } > "$notes"
   # TestFlight updates its own app; the one on GitHub updates itself.
   rm -rf "$out/download"; mkdir -p "$out/download"; ditto "$out/mac/$APP_NAME.app" "$out/download/$APP_NAME.app"; sh garden/mac/updater.sh "$out/download/$APP_NAME.app" "$out/garden"
   sh target/plasma/mac/release.sh "$out/download/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
