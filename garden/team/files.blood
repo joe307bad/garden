@@ -54,7 +54,28 @@ pub fn keep_file(mut b: garden.records.Book, db: str, path: str, about: str) -> 
     let here = "$folder/$name"
     if !(std.sys.Fs.exists(here) ?? false) { std.sys.Fs.write(here, bytes.clone()) catch { _ => fail garden.records.Error { why: "$here can't be written" } } }
     let why = try { send(mut b, name, bytes)?; "" } catch { garden.records.Error { why } => why }
+    // Noted beside it, so that it goes later: `send_waiting`.
+    if why != "" { std.sys.write_text("$here$WAITS", "") ?? () }
     (f, why)
+}
+
+/// What is behind the name of a file that the server doesn't have yet.
+const WAITS: str = ".waits"
+
+/// Sends the pictures and videos that didn't get to the server when they were handed in, and answers how many
+/// still didn't. After the first that fails, the others wait too: the server is away, or the way there is bad.
+pub fn send_waiting(mut b: garden.records.Book, db: str) -> u64 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
+    let folder = files_folder(db)
+    let left: u64 = 0
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if !e.name.ends_with(WAITS) { continue }
+        let name = e.name[..e.name.len() - WAITS.len()].clone()
+        if left > 0 && (std.sys.Fs.exists("$folder/$name") ?? false) { left += 1; continue }
+        // One that is gone from here can't be sent any more.
+        let there = try { let bytes = std.sys.Fs.read("$folder/$name")?; try { send(mut b, name, bytes)?; true } catch { _ => false } } catch { _ => true }
+        if there { std.sys.Fs.remove("$folder/${e.name}") ?? () } else { left += 1 }
+    }
+    left
 }
 
 fn send(mut b: garden.records.Book, name: str, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
@@ -93,6 +114,7 @@ pub fn fetch_file(mut b: garden.records.Book, db: str, f: garden.core.File) -> s
 pub fn drop_files(mut b: garden.records.Book, db: str, names: Vec<str>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     for n in names {
         std.sys.Fs.remove("${files_folder(db)}/$n") ?? ()
+        std.sys.Fs.remove("${files_folder(db)}/$n$WAITS") ?? ()
         let _ = try { ask(mut b, .Delete, n, [], 10000)? } catch { _ => [] }
     }
 }

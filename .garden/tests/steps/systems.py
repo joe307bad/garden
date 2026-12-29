@@ -105,7 +105,16 @@ def join(address, work):
         said = s.call('add_evidence', app='shop', output=os.path.join(listener.group(2), 'output.xml'))
         print(said)
         print(s.call('end_run', app='shop'))
-        if r.returncode or 'server has it' not in said:
+        if r.returncode:
+            raise AssertionError('the test failed')
+        # A free tunnel breaks off now and then. As Garden then says, what is left goes with `garden sync`.
+        for _ in range(8):
+            sent = m.garden('sync', ok=False)
+            print(sent)
+            if sent.startswith('sent') and 'aren\'t' not in sent:
+                break
+            time.sleep(10)
+        else:
             raise AssertionError('the result isn\'t at the server')
     finally:
         s.close()

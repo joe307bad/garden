@@ -92,7 +92,9 @@ fn tell(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         if !news.joined { return "Nobody is signed in on this machine, so this is only here." }
         if news.trouble != "" { return "Not at the server yet (${news.trouble}); it goes with the next change." }
         let left = book.waiting()?
-        if left > 0 { "$left changes haven't reached the server yet." } else { "The server has it." }
+        if left > 0 { return "$left changes haven't reached the server yet." }
+        let files = garden.team.send_waiting(mut book, book_path(argv))
+        if files > 0 { "The server has it, but not $files of its pictures and videos yet; they go with the next change, or with `garden sync`." } else { "The server has it." }
     } catch { e => "Not at the server yet: ${e.why}" }
 }
 

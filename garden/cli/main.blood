@@ -102,15 +102,18 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
     let watch = has(argv, "--watch")
     let said = ""
     loop {
+        let files: u64 = 0
         let news = try {
             let book = garden.records.Book.open(book_path(argv))?
             defer book.close()
-            garden.team.meet(mut book, 10000, if watch { 5000 } else { 0 })?
+            let n = garden.team.meet(mut book, 10000, if watch { 5000 } else { 0 })?
+            if n.joined && n.trouble == "" { files = garden.team.send_waiting(mut book, book_path(argv)) }
+            n
         } catch { e => garden.team.News { joined: true, trouble: e.why } }
         if !news.joined { return complain("this machine isn't signed in: garden login ADDRESS") }
-        let now = if news.trouble != "" { "not synced: ${news.trouble}" } else if news.sent + news.received > 0 || !watch { "sent ${news.sent}, received ${news.received}" } else { "" }
+        let now = if news.trouble != "" { "not synced: ${news.trouble}" } else if files > 0 { "sent ${news.sent}, received ${news.received}; $files pictures and videos aren't at the server yet" } else if news.sent + news.received > 0 || !watch { "sent ${news.sent}, received ${news.received}" } else { "" }
         if now != "" && now != said { std.sys.Stdio.write_out("$now\n") ?? () }
-        if !watch { return if news.trouble != "" { 1 } else { 0 } }
+        if !watch { return if news.trouble != "" || files > 0 { 1 } else { 0 } }
         if news.trouble != "" { std.sys.Clock.sleep(std.time.seconds(3)) }
         said = now
         continue

@@ -28,6 +28,34 @@ def docker(*args, ok=True, stdin=None, wait=600):
     return r.stdout
 
 
+def passed_on(host, port, to):
+    """Whoever connects to `host` at `port` talks to this computer's own port `to`."""
+    import socket
+    import socketserver
+
+    def copy(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+            b.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    class One(socketserver.BaseRequestHandler):
+        def handle(self):
+            with socket.create_connection(('127.0.0.1', to)) as there:
+                back = threading.Thread(target=copy, args=(there, self.request), daemon=True)
+                back.start()
+                copy(self.request, there)
+                back.join(60)
+
+    class Many(socketserver.ThreadingTCPServer):
+        daemon_threads = allow_reuse_address = True
+    s = Many((host, port), One)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
 def hide(text):
     """Passwords stay out of pictures and logs."""
     return re.sub(r'(with the password )\S+', r'\1…', text)
@@ -178,6 +206,10 @@ class clean_machine:
         team = BuiltIn().get_library_instance('teamwork')
         k, port = team._keycloak(), free_port()
         name = self._with_systemd(port)
+        if platform.system() == 'Linux':
+            # Docker on a Mac lets a container reach what only listens on this computer itself. On Linux it doesn't.
+            bridge = docker('network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}').strip()
+            passed_on(bridge, k.port, k.port)
         inside = k.issuer.replace('127.0.0.1', 'host.docker.internal')
         said = docker('exec', name, 'garden', 'service', 'install', '--login', k.issuer, '--login-inside', inside, '--port', str(port), '--plain')
         url = 'http://127.0.0.1:%d' % port

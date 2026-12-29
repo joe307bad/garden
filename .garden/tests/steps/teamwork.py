@@ -1,11 +1,13 @@
 """Robot keywords for a team's server and those who use it. One Keycloak runs for all of a suite's tests; each test has
 a server and machines of its own, with made-up people. What happened ends up as pictures in Robot's log."""
+import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -443,6 +445,14 @@ class teamwork:
                          ('save_ticket', {'id': 'go', 'name': 'It sells', 'app': 'till', 'criteria': ['People can pay'], 'cases': ['till/pay/card']}))
         took = time.time() - t
         says(away, 'Not at the server yet')
+        # A test's result too, with the picture it took.
+        shot = picture('A till, while the server is off', [('It takes', 'cards')], 'till', ann.home)
+        os.makedirs(os.path.join(ann.shop, 'tests'))
+        with open(os.path.join(ann.shop, 'tests', 'till.robot'), 'w') as f:
+            f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:till/pay/card\n    Log    <img src="%s">    html=yes\n' % shot)
+        subprocess.run([sys.executable, '-m', 'robot', '--outputdir', ann.home, 'tests'], cwd=ann.shop, env=ann.env, check=True, capture_output=True)
+        result = ann.agent(('save_app', {'id': 'till', 'name': 'Till', 'tests': {'folder': 'tests'}}), ('add_evidence', {'app': 'till', 'output': os.path.join(ann.home, 'output.xml')}))
+        says(result, '1 screenshots', "Pictures aren't at the server yet")
         here = ann.garden('status')
         says(here, 'Till')
         his = bob.agent(('save_app', {'id': 'shop', 'name': 'Shop'}))
@@ -453,8 +463,12 @@ class teamwork:
         there, back = bob.garden('ticket', 'go', ok=False), ann.garden('status')
         says(there, 'It sells', 'People can pay')
         says(back, 'Till', 'Shop')
+        with open(shot, 'rb') as f:
+            name = hashlib.sha256(f.read()).hexdigest() + '.png'
+        kept = [n for _, _, names in os.walk(s.folder) for n in names if n.startswith(name)]
+        assert kept, 'the picture never got to the server'
         picture('With the server down, work goes on and is sent later', [
-            ('The server is off. An agent on ann\'s machine saves three things in %.1f seconds' % took, away),
+            ('The server is off. An agent on ann\'s machine saves three things in %.1f seconds, and hands in a test\'s result' % took, away + '\n' + result),
             ('The server is back. ann: garden sync', sent), ('bob: garden ticket go', there), ('ann: garden status', back)], 'away')
 
     # --- Windows as the server's machine
