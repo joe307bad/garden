@@ -33,7 +33,7 @@ That is `add_evidence`. Garden keeps the commit it was measured at, compares the
 
 ## In this repository's CI
 
-This repository's own CI measures Vessel, Marrow and Sync with `checks`, a small program in `tools/checks`. It reads `checks.toml` and each application's bench file, such as `vessel/garden.toml`. Garden doesn't read either.
+This repository's own CI measures Vessel, Marrow and Sync with `checks`, a small program in `tools/checks`. It reads the benchmarks at the end of each product's `garden.toml`, such as `.garden/vessel/garden.toml`: `sh .garden/bench.sh vessel`. Garden reads the use cases in the same file, and leaves the benchmarks be.
 
 ```toml
 [[benchmark]]

@@ -45,4 +45,4 @@ Each thing keeps the ids it had before. That is how tests tagged with an old id 
 
 Garden used to read `catalog.toml` and run the commands in it. It doesn't any more. Applications and plans are saved over MCP, and tests are Robot files in the repository.
 
-This repository's own CI still runs its tests and benchmarks from a file: `checks.toml`, with `checks` in `tools/checks`. See [Benchmarks and limits](/docs/garden/limits/#in-this-repositorys-ci).
+This repository keeps each product's use cases, Robot tests and benchmarks in its `.garden` folder. `sync_app` reads another product's list with `file`, such as `.garden/vessel/garden.toml`; its tests are in the `tests` folder beside it. See [Benchmarks and limits](/docs/garden/limits/#in-this-repositorys-ci).

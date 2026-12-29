@@ -17,7 +17,7 @@ fn need_run(line: str, project: str, path: str, limit_ns: u64 = 120_000_000_000)
 /// Looks at everything the application needs and, with `fix`, installs what is missing and can be.
 /// One agent installs at a time; another that waited finds it done.
 fn prepare(argv: Vec<str>, a: garden.core.App, project: str, fix: bool) -> Prepared needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
-    let text = std.sys.Fs.read_text("$project/.garden/garden.toml") catch { _ => return Prepared {} }
+    let text = std.sys.Fs.read_text("$project/${list_of(a)}") catch { _ => return Prepared {} }
     let p = garden.core.Project.parse(text)?
     if p.id != a.id { return Prepared {} }
     let out = Prepared { path: garden.core.search_path(p.needs, std.os.env("HOME") ?? "") }
@@ -55,7 +55,7 @@ fn keep_ready(argv: Vec<str>, app: str, x: Prepared) needs { std.sys.Env, std.sy
 }
 
 fn prepared_text(a: garden.core.App, x: Prepared, machine: str) -> str {
-    if x.ready.is_empty() { return "${a.name} names nothing it needs: add [[need]] entries to .garden/garden.toml in its checkout, with a `check`, and an `install` or `help`." }
+    if x.ready.is_empty() { return "${a.name} names nothing it needs: add [[need]] entries to ${list_of(a)} in its checkout, with a `check`, and an `install` or `help`." }
     let missing: u64 = 0
     for r in x.ready { if !r.ok { missing += 1 } }
     let out: str = if missing == 0 { "$machine is ready to build and test ${a.name}.\n" } else { "${a.name} can't be built and tested on $machine yet: $missing of ${x.ready.len()} things it needs are missing.\n" }

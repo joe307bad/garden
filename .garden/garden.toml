@@ -187,5 +187,113 @@ id = "phone"
 name = "The iPhone app shows the team's newest results"
 
 [[scenario.case]]
+id = "levels"
+name = "A sidebar shows three levels"
+
+[[scenario.case]]
+id = "tabs"
+name = "The app has main views: tabs on an iPhone, a switch on a Mac"
+
+[[scenario.case]]
+id = "only-blood"
+name = "No Swift, Objective-C or C is involved"
+
+[[scenario.case]]
+id = "contrast"
+name = "Text has enough contrast in light, dark and increased contrast"
+
+[[scenario.case]]
+id = "voiceover"
+name = "VoiceOver reads a whole screen in order"
+
+[[scenario.case]]
+id = "keyboard"
+name = "Everything on a Mac can be reached from the keyboard"
+
+[[scenario.case]]
+id = "ipad"
+name = "It fills an iPad with a sidebar"
+
+[[scenario.case]]
+id = "testflight-phone"
+name = "A release puts the iPhone app on TestFlight"
+
+[[scenario.case]]
+id = "testflight-mac"
+name = "A release puts the Mac app on TestFlight"
+
+[[scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
+
+# How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
+# Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
+# `checks` (tools/checks) runs these; Garden leaves them be.
+
+# From `open` to a window on screen, against apps Apple ships.
+[[benchmark]]
+name = "launch to window"
+metric = "printed"
+before = "pkill -9 -x Garden; sleep 0.5"
+run = "plasma-window Garden open -n target/Garden.app"
+samples = 30
+warmup = 2
+
+[[benchmark.baseline]]
+name = "TextEdit"
+before = "pkill -9 -x TextEdit; sleep 0.5"
+run = "plasma-window TextEdit open -n -a TextEdit"
+
+[[benchmark.baseline]]
+name = "Calculator"
+before = "pkill -9 -x Calculator; sleep 0.5"
+run = "plasma-window Calculator open -n -a Calculator"
+
+[[benchmark.baseline]]
+name = "Activity Monitor"
+before = "pkill -9 -x 'Activity Monitor'; sleep 0.5"
+run = "plasma-window 'Activity Monitor' open -n -a 'Activity Monitor'"
+
+[[guardrail]]
+benchmark = "launch to window"
+of = "TextEdit"
+
+[[guardrail]]
+benchmark = "launch to window"
+of = "Calculator"
+
+[[guardrail]]
+benchmark = "launch to window"
+of = "Activity Monitor"
+
+[[benchmark]]
+name = "memory"
+metric = "printed"
+unit = "MB"
+before = "pkill -9 -x Garden; sleep 0.5"
+run = "sh target/plasma/bench/memory.sh Garden target/Garden.app"
+samples = 5
+warmup = 0
+
+[[benchmark.baseline]]
+name = "TextEdit"
+before = "pkill -9 -x TextEdit; sleep 0.5"
+run = "sh target/plasma/bench/memory.sh TextEdit TextEdit"
+
+[[benchmark.baseline]]
+name = "Calculator"
+before = "pkill -9 -x Calculator; sleep 0.5"
+run = "sh target/plasma/bench/memory.sh Calculator Calculator"
+
+[[benchmark.baseline]]
+name = "Activity Monitor"
+before = "pkill -9 -x 'Activity Monitor'; sleep 0.5"
+run = "sh target/plasma/bench/memory.sh 'Activity Monitor' 'Activity Monitor'"
+
+[[guardrail]]
+benchmark = "memory"
+of = "TextEdit"
+
+[[guardrail]]
+benchmark = "memory"
+of = "Calculator"

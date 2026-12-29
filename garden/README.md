@@ -37,7 +37,7 @@ Garden learns which tests exist by reading the files, so nothing is registered b
 
 ### A project's `.garden` folder
 
-A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. `.garden/plans/` has each ticket's plan as `TICKET.md`, which Garden keeps the same as the ticket's, whichever is edited. They change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
+A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. `.garden/plans/` has each ticket's plan as `TICKET.md`, which Garden keeps the same as the ticket's, whichever is edited. A repository with several products has a folder for each, such as `.garden/till/garden.toml` with `.garden/till/tests/`. They change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
 
 ```toml
 [app]
@@ -170,7 +170,7 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 Garden's own use cases are in [`.garden/garden.toml`](../.garden/garden.toml), and every end-to-end test of it is a Robot test in [`.garden/tests`](../.garden/tests), which CI runs with `robot`. Unit tests are in the code. An agent runs both on a Mac through `garden mcp`, so people see them.
 
-The workspace's CI runs the other applications' tests and benchmarks with `checks` ([`tools/checks`](../tools/checks)), from [`checks.toml`](../checks.toml) and each application's bench file, such as [`vessel/garden.toml`](../vessel/garden.toml).
+The other products of this workspace have a folder each in [`.garden`](../.garden), such as [`.garden/vessel`](../.garden/vessel/garden.toml): their use cases and benchmarks in `garden.toml`, and their Robot tests in `tests/`. `sync_app` reads one with `file`. `sh .garden/bench.sh PRODUCT` runs the benchmarks, with `checks` ([`tools/checks`](../tools/checks)).
 
 ## Packages
 

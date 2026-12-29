@@ -9,7 +9,7 @@
 ///     tests = "/work/shop-tests"     # and of the tests', if they have one of their own
 ///
 /// Without either, the checkout this agent works in is used if it is the project's repository, and
-/// its tests are in its `.garden/tests` folder if it has one.
+/// its tests are in the `tests` folder beside its `garden.toml`, if it has one.
 namespace garden.cli
 
 /// How one command went.
@@ -90,12 +90,16 @@ pub fn places(a: garden.core.App) -> Places needs { std.sys.Env, std.sys.Fs, std
         }
     }
     // Without a folder of their own, the tests are kept beside the project's garden.toml, if they are there.
-    let folder = if a.tests.folder == "" && (std.sys.Fs.exists("$tests/$KEPT") ?? false) { KEPT } else { a.tests.folder.clone() }
+    let kept = kept_in(list_of(a))
+    let folder = if a.tests.folder == "" && (std.sys.Fs.exists("$tests/$kept") ?? false) { kept } else { a.tests.folder.clone() }
     Places { project: within(project, a.project.folder), tests: within(tests, folder) }
 }
 
-/// Where a project keeps its Robot tests, beside its `.garden/garden.toml`.
-const KEPT: str = ".garden/tests"
+/// The application's `garden.toml` in its repository. One with several products has one for each, such as
+/// `.garden/till/garden.toml`; `sync_app` was told which.
+fn list_of(a: garden.core.App) -> str { if a.source is .Some(s) { if s.file != "" { return s.file.clone() } }; ".garden/garden.toml" }
+/// Where its Robot tests are kept: beside that file.
+fn kept_in(list: str) -> str { let dir = std.path.parent(list) ?? ""; if dir == "" || dir == "." { "tests" } else { "$dir/tests" } }
 
 /// Every .robot file under a folder, from the top of it.
 fn robot_files(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {
@@ -117,6 +121,12 @@ fn read_tests(a: garden.core.App, dir: str) -> Vec<garden.core.Test> needs { std
         for t in garden.core.tests_in(a.id.clone(), f.clone(), text.clone()) { out.push(t.clone()) }
     }
     out
+}
+
+test "each product's tests are beside its own garden.toml" {
+    assert kept_in(list_of(garden.core.App { id: "a", name: "A" })) == ".garden/tests"
+    let till = garden.core.App { id: "till", name: "Till", source: .Some(garden.core.Source { file: ".garden/till/garden.toml" }) }
+    assert kept_in(list_of(till)) == ".garden/till/tests" && kept_in("garden.toml") == "tests"
 }
 
 test "a repository is the same however its address is written" {
