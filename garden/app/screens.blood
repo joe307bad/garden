@@ -717,7 +717,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
     for n in 0..SORTS.len() {
         let on = m.tracked.sort == n
-        line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
+        line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, lead: if n == 0 { "Sort by" } else { "" }, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
     }
     s.body.push(.Links { label: "Tickets", items: line })
     let shown: u64 = 0
