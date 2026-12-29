@@ -1,14 +1,14 @@
 namespace garden.cli
 
 const USAGE: str = """
-usage: garden mcp                         serves Garden to an agent, over standard input
+usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standard input
+       garden serve --login KEYCLOAK      the server that a team shares; alone, it says more
        garden status                      every application, ticket and queue
        garden show PATH                   an application, a scenario or a use case
        garden tickets                     every ticket, and how many gates it has passed
        garden ticket ID                   one ticket: its plan, gates and evidence
-       garden login ADDRESS               signs in at a hub, on a page in the browser
-       garden logout                      leaves the team, and takes its data off this machine
-       garden join LINK                   shares with a team from now on; its hub gives the link
+       garden login ADDRESS               signs in at a server, on a page in the browser
+       garden logout                      signs out, and takes the team's data off this machine
        garden sync [--watch]              sends and fetches now, or until stopped
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden listener FILE               writes the Robot listener that records runs
@@ -17,8 +17,9 @@ usage: garden mcp                         serves Garden to an agent, over standa
 PATH is app, app/scenario or app/scenario/case.
 all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
 Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.
-A headless machine joins its team with $$GARDEN_HUB set to the hub's link, and is called
-$$GARDEN_MACHINE, or its host name. `ticket` exits 0 only if the ticket is through every gate.
+An agent's machine is given its server with $$GARDEN_SERVER or --server. Until somebody has signed in
+there, every tool answers with the link to do that. The machine is called $$GARDEN_MACHINE, or its
+host name. `ticket` exits 0 only if the ticket is through every gate.
 """
 
 fn option(argv: Vec<str>, name: str, usual: str) -> str {
@@ -30,25 +31,47 @@ fn complain(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("ga
 
 /// `login ADDRESS`: prints the page to open, and waits until somebody has signed in there.
 fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
-    if argv.len() < 2 { return complain("usage: garden login ADDRESS:PORT") }
+    if argv.len() < 2 { return complain("usage: garden login ADDRESS [--trust FINGERPRINT] [--delete-old]") }
     try {
         let book = open(argv)?
         defer book.close()
-        let page = garden.team.sign_in(mut book, argv[1])?
+        let seen = option(argv, "--trust", "")
+        if seen != "" {
+            // The certificate has to be fetched before it can be compared.
+            let _: Option<str> = try garden.team.sign_in(mut book, argv[1], true)
+            garden.team.trust(mut book, argv[1], seen)?
+        }
+        let page = garden.team.sign_in(mut book, argv[1], has(argv, "--delete-old")) catch {
+            garden.core.Invalid { at, why } => return complain("$at $why")
+            garden.records.Error { why } => return complain("$why${if why.contains("will be deleted") { " If that is what you want: garden login ${argv[1]} --delete-old" } else if why.contains("fingerprint") { " Then: garden login ${argv[1]} --trust FINGERPRINT" } else { "" }}")
+        }
         std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
+        let from = if book.team()? is .Some(j) { j.team.url.clone() } else { "" }
         // Keycloak wants five seconds between questions.
         loop { std.sys.Clock.sleep(std.time.millis(5000)); if garden.team.finish(mut book, 10000)? { break }; continue }
+        let h = book.team()? ?? return complain("it didn't sign in")
+        if from != "" && h.team.url != from { garden.team.wipe(book_path(argv)) }
         let news = garden.team.meet(mut book, 10000, 0)?
-        let h = (book.team()? ?? return complain("it didn't join")).team.holder()
-        std.sys.Stdio.write_out("signed in as ${h.preferred_username ?? "?"}, in ${if h.team is .Some(t) { "the team $t" } else { "a team of your own" }}: sent ${news.sent}, received ${news.received}\n") ?? ()
+        std.sys.Stdio.write_out("${signed_in(h.team)}: sent ${news.sent}, received ${news.received}\n") ?? ()
         if news.trouble != "" { return complain(news.trouble) }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
+fn signed_in(t: garden.core.Team) -> str {
+    let h = t.holder()
+    "signed in at ${t.host()} as ${h.preferred_username ?? "?"}, in ${if h.team is .Some(x) { "the team $x" } else { "a team of your own" }}"
+}
 
+/// Signs out, and takes everything that came from the server off this machine. Not while something
+/// hasn't been sent, unless told with --anyway.
 fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    if has(argv, "--anyway") {
+        try { let book = open(argv)?; defer book.close(); book.leave(true)?; garden.team.wipe(book_path(argv)) } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
+        std.sys.Stdio.write_out("signed out\n") ?? ()
+        return 0
+    }
     let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
-    if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain(done.why) }
+    if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
 }
 
 fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
@@ -58,7 +81,7 @@ fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
         defer book.close()
         let now: Option<garden.core.Team> = if book.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }
         let t = garden.core.Team.choose(argv[1], now)?
-        book.join(t)?
+        let _ = book.join(t)?
         let news = garden.team.meet(mut book, 10000, 0)?
         if news.trouble != "" { std.sys.Stdio.eprintln("garden: joined ${t.host()}, but ${news.trouble}"); return 1 }
         std.sys.Stdio.write_out("joined ${t.host()}: sent ${news.sent}, received ${news.received}\n") ?? ()
@@ -77,7 +100,7 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
             defer book.close()
             garden.team.meet(mut book, 10000, if watch { 5000 } else { 0 })?
         } catch { e => garden.team.News { joined: true, trouble: e.why } }
-        if !news.joined { return complain("this machine has no team yet: garden join LINK") }
+        if !news.joined { return complain("this machine isn't signed in: garden login ADDRESS") }
         let now = if news.trouble != "" { "not synced: ${news.trouble}" } else if news.sent + news.received > 0 || !watch { "sent ${news.sent}, received ${news.received}" } else { "" }
         if now != "" && now != said { std.sys.Stdio.write_out("$now\n") ?? () }
         if !watch { return if news.trouble != "" { 1 } else { 0 } }

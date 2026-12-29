@@ -1,0 +1,162 @@
+/// How Garden gets to a server: straight, or through the web proxy that `HTTPS_PROXY` names, as on
+/// cloud machines that let nothing else out. And which certificates count there: a server without a
+/// domain name makes its own, which a person has compared and trusted, and then only that one counts.
+namespace garden.team
+
+/// `proxy` is empty when the way is straight. `pem` is empty when the usual certificates count.
+@derive(Eq, Show)
+pub struct Way { pub host: str = "", pub port: u16 = 443, pub proxy: Vec<std.sys.SocketAddr> = [], pub login: str = "", pub pem: str = "" }
+
+/// The host and the port in an address, and whether it is https.
+fn parts_of(url: str) -> (str, u16, bool) {
+    let secure = !url.starts_with("http://")
+    let at = url.find("://") ?? url.len()
+    let rest = if at < url.len() { url[at + 3..].clone() } else { url.clone() }
+    for cut in ["/", "?", "#"] { rest = rest[..rest.find(cut) ?? rest.len()].clone() }
+    let user = rest.rfind("@") ?? rest.len()
+    if user < rest.len() { rest = rest[user + 1..].clone() }
+    let colon = rest.rfind(":") ?? rest.len()
+    let port: u16 = if colon < rest.len() { std.num.parse_u16(rest[colon + 1..]) ?? 0 } else if secure { 443 } else { 80 }
+    (rest[..colon].clone(), port, secure)
+}
+
+/// Whether `NO_PROXY` or the address itself says to go straight.
+fn goes_straight(host: str, without: str) -> bool {
+    if host == "localhost" || host.starts_with("127.") { return true }
+    for raw in without.split(",") {
+        let x = raw.trim().lower()
+        if x == "*" || x != "" && x == host.lower() { return true }
+        if x.starts_with(".") { x = x[1..].clone() } else if x.starts_with("*.") { x = x[2..].clone() }
+        if x != "" && (x == host.lower() || host.lower().ends_with(".$x")) { return true }
+    }
+    false
+}
+
+fn setting(name: str) -> str needs { std.sys.Env } { let v = std.os.env(name) ?? ""; if v != "" { v } else { std.os.env(name.lower()) ?? "" } }
+
+fn way(url: str, pem: str = "") -> Way needs { std.sys.Env, std.sys.Dns } fails { garden.records.Error } {
+    let (host, port, secure) = parts_of(url)
+    let out = Way { host: host.clone(), port, pem: pem.clone() }
+    let proxy = setting("HTTPS_PROXY")
+    if proxy == "" || !secure || goes_straight(host, setting("NO_PROXY")) { return out }
+    if proxy.starts_with("https://") || proxy.starts_with("socks") { fail garden.records.Error { why: "HTTPS_PROXY must be an http:// address" } }
+    let (name, at, _) = parts_of(if proxy.contains("://") { proxy.clone() } else { "http://$proxy" })
+    let after = proxy.find("://") ?? proxy.len()
+    let start = if after < proxy.len() { after + 3 } else { 0 }
+    let user = proxy.rfind("@") ?? 0
+    if user > start { out.login = decoded(proxy[start..user]) }
+    let found: Vec<str> = if http.parse_ip(name) is .Some(_) { [name.clone()] } else { std.sys.Dns.resolve(name) catch { _ => fail garden.records.Error { why: "the proxy $name can't be found" } } }
+    for x in found { if http.parse_ip(x) is .Some(.V4 { addr }) { out.proxy.push(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), at)) } }
+    if out.proxy.is_empty() { fail garden.records.Error { why: "the proxy $name has no IPv4 address" } }
+    out
+}
+
+/// A name or password in an address may hold `%40` and the like.
+fn decoded(text: str) -> str {
+    let raw: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len {
+        let one: [u8; 1] = [0]
+        if raw[i] == 37 && i + 2 < raw.len && (std.enc.hex_decode(text[i + 1..i + 3], mut one) ?? 0) == 1 { out.push_byte(one[0]); i += 3; continue }
+        out.push_byte(raw[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+const PROXY_TIME: u64 = 15_000_000_000
+
+/// Asks the proxy at the other end of `fd` for a way through to the server.
+fn ask_through(fd: std.os.Fd, w: Way) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let login = if w.login == "" { "" } else { "Proxy-Authorization: Basic ${std.enc.base64_str(std.bytes.of_str(w.login).view_of(), .Standard)}\r\n" }
+    std.sys.Net.send(fd, "CONNECT ${w.host}:${w.port} HTTP/1.1\r\nHost: ${w.host}:${w.port}\r\n$login\r\n")?
+    std.sys.Net.set_nonblocking(fd, true)?
+    let (rx, from) = (std.bytes.Bytes.new(), std.sys.Clock.now())
+    // The server says nothing before Garden does, so all of this is the proxy's.
+    while !std.text.from_utf8_lossy(rx.view_of()).contains("\r\n\r\n") {
+        if std.sys.Clock.now() - from > PROXY_TIME || rx.len() > 65536 { fail std.sys.io(.TimedOut, "the web proxy didn't answer") }
+        let n: i64 = try { std.sys.Net.recv_upto(fd, mut rx, 4096)?.to_i64() } catch { e => if e.kind is .WouldBlock { -1 } else { 0 } }
+        if n == 0 { fail std.sys.io(.BrokenPipe, "the web proxy hung up") }
+        if n < 0 { std.sys.Clock.sleep(std.time.millis(5)) }
+    }
+    std.sys.Net.set_nonblocking(fd, false)?
+    let text = std.text.from_utf8_lossy(rx.view_of())
+    let first: str = text[..text.find("\r\n") ?? text.len()].clone()
+    if !first.contains(" 200") { fail std.sys.io(.Denied, "the web proxy doesn't let Garden through to ${w.host}: $first") }
+}
+
+/// The network as it is, but a connection to the server goes through the proxy.
+layer Detour(w: Way): std.sys.Net needs { std.sys.Net, std.sys.Clock } {
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        if w.proxy.is_empty() { return std.sys.Net.connect(addr, timeout)? }
+        let fd = std.sys.Net.connect(w.proxy[0], timeout)?
+        ask_through(fd, w) catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+        fd
+    }
+    fn socket(family: std.sys.IpFamily, kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.socket(family, kind)? }
+    fn listen(addr: std.sys.SocketAddr, options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.listen(addr, options)? }
+    fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.accept(listener)? }
+    fn accept_nonblocking(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.accept_nonblocking(listener)? }
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { std.sys.Net.connect_start(addr)? }
+    fn connect_finish(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.connect_finish(fd)? }
+    fn set_nonblocking(fd: std.os.Fd, on: bool) fails { std.sys.IoError } { std.sys.Net.set_nonblocking(fd, on)? }
+    fn local_port(fd: std.os.Fd) -> u16 fails { std.sys.IoError } { std.sys.Net.local_port(fd)? }
+    fn send(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { std.sys.Net.send(fd, bytes)? }
+    fn send_from(fd: std.os.Fd, tx: std.bytes.Bytes, from: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.send_from(fd, tx, from)? }
+    fn send_vectored2(fd: std.os.Fd, a: [u8], b: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_vectored2(fd, a, b)? }
+    fn try_sendfile_os(fd: std.os.Fd, file: std.sys.NativeFileFd, offset: u64, len: u64) -> Option<u64> fails { std.sys.IoError } { std.sys.Net.try_sendfile_os(fd, file, offset, len)? }
+    fn native_fd(fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { std.sys.Net.native_fd(fd) }
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } { std.sys.Net.recv_upto(fd, mut into, max_bytes)? }
+    fn readable(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Net.readable(fd)? }
+    fn shutdown_write(fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.shutdown_write(fd)? }
+    fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } { std.sys.Net.bind(fd, addr)? }
+    fn send_to(fd: std.os.Fd, addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Net.send_to(fd, addr, bytes)? }
+    fn recv_from(fd: std.os.Fd, mut into: std.bytes.Bytes, max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } { std.sys.Net.recv_from(fd, mut into, max)? }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Net.close(move fd)? }
+}
+
+/// The proxy looks the server up itself, and this machine may not be able to. Then any address will
+/// do here: nobody connects to it.
+layer Lookup(w: Way): http.HostLookup needs { std.sys.Dns } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if !w.proxy.is_empty() { return ["1.1.1.1"] }
+        if http.parse_ip(host) is .Some(_) { return [host.clone()] }
+        std.sys.Dns.resolve(host) catch { _ => fail http.FetchError.NoAddress { host: host.clone() } }
+    }
+}
+
+layer Pinned(w: Way): std.sys.TlsRoots needs { std.sys.TlsRoots } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        if w.pem == "" { return std.sys.TlsRoots.system_roots()? }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_bytes(w.pem)
+        std.sys.RootSource.Pem { bytes }
+    }
+}
+
+/// The address of a server, as somebody typed it. Without `https://` that is what is meant.
+pub fn server_url(typed: str) -> str fails { garden.core.Invalid } {
+    let t = typed.trim()
+    while t.ends_with("/") && !t.ends_with("://") { t = t[..t.len() - 1].clone() }
+    let url = if t.contains("://") { t.clone() } else { "https://$t" }
+    let host = if url.starts_with("https://") { url[8..].clone() } else if url.starts_with("http://") { url[7..].clone() } else { "" }
+    if host == "" || !garden.core.is_plain(host, ":.-") { fail garden.core.Invalid { at: "this address", why: "isn't one of a server, such as garden.example.com" } }
+    url
+}
+
+test "which servers a proxy is not for" {
+    for x in ["localhost", "127.0.0.1", "git.example.com", "example.com", "10.0.0.5"] { assert goes_straight(x, ".example.com, 10.0.0.5") }
+    for x in ["example.org", "notexample.com", "10.0.0.55"] { assert !goes_straight(x, "example.com,10.0.0.5") }
+    assert goes_straight("anything", "*") && !goes_straight("anything", "")
+}
+
+test "an address comes apart" {
+    assert parts_of("https://a.example.com/x?y") == ("a.example.com", 443, true) && parts_of("http://me:p%40ss@proxy:3128") == ("proxy", 3128, false)
+    assert decoded("me:p%40ss") == "me:p@ss"
+}
+
+test "a server's address, as people type it" {
+    assert server_url("garden.example.com/")? == "https://garden.example.com" && server_url(" http://10.0.0.5:8437 ")? == "http://10.0.0.5:8437"
+    for bad in ["", "https://", "a b", "https://a/b", "ftp://a", "https://a@b", "a?x"] { assert (try server_url(bad)).is_err() }
+}

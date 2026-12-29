@@ -95,18 +95,44 @@ fn write_plan(path: str, text: str) needs { std.sys.Fs } fails { garden.core.Inv
     std.sys.Fs.write_atomic(path, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail garden.core.Invalid { at: path.clone(), why: "$e" } }
 }
 
+/// Beside `garden mcp`, until that ends: keeps the plans the same, and notices within seconds when
+/// somebody has signed in, so the link doesn't run out while the agent waits.
+fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let (said, turn): (str, u64) = ("", 0)
+    let of = std.num.parse_u64(option(argv, "--of", "0")) ?? 0
+    loop {
+        if at.top != "" {
+            let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
+            if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
+            said = now
+        }
+        turn += 1
+        if turn % 5 == 0 {
+            let _ = try {
+                let book = open(argv)?
+                defer book.close()
+                if book.signing_in()? is .Some(l) { if go_on(argv, mut book, l.url)? { let _ = garden.team.meet(mut book, 10000, 0)? } }
+            } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
+        }
+        let over = if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) }
+        if over { if at.top != "" { let _ = try plans_once(argv, at) }; return 0 }
+        continue
+    }
+}
+
 /// `plans`: once, with --watch until stopped, or with --beside until whoever started it ends,
 /// which closes its input.
 fn plans(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let at = here()
     let (watch, beside) = (has(argv, "--watch"), has(argv, "--beside"))
-    if at.top == "" { return if beside { 0 } else { complain("this folder isn't a git checkout") } }
+    if beside { return watch_beside(argv, at) }
+    if at.top == "" { return complain("this folder isn't a git checkout") }
     let said = ""
     loop {
         let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
         if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
         said = now
-        if beside { if ended(1_000_000_000) { let _ = try plans_once(argv, at); return 0 } } else if watch { std.sys.Clock.sleep(std.time.millis(1000)) } else { return if said == "" { 0 } else { 1 } }
+        if watch { std.sys.Clock.sleep(std.time.millis(1000)) } else { return if said == "" { 0 } else { 1 } }
     }
 }
 

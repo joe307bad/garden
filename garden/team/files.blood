@@ -18,14 +18,17 @@ fn ext(path: str) -> str {
 }
 
 /// The answer of the hub's store, or why there is none.
-fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>, patience: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>, patience: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let _ = b.team()? ?? fail garden.records.Error { why: "this machine has no team, so its files stay here" }
     renew(mut b, patience)?
     let t = b.team()? ?? fail garden.records.Error { why: "this machine has no team" }
     let req = http.ClientRequest.new(method, "${t.team.url}/files/$path").with_bearer(t.team.token) catch { _ => fail garden.records.Error { why: "the key can't be sent" } }
     if !body.is_empty() { req = req.with_bytes_body(body.clone()).with_header("Content-Type", "application/octet-stream") catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: patience * 4, idle_ms: patience })
-    provide { http.DnsLookup, http.tls.Live } {
+    let secret = b.device()?
+    if secret != "" { req = req.with_header("Garden-Device", secret) catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
+    let w = way(t.team.url, b.pin(t.team.url)?)?
+    provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } {
         let r = http.HttpStream.open(req, http.StreamConfig { allow_http: t.team.url.starts_with("http://"), allow_private_ips: true, read_chunk_bytes: 262144 }) catch { e => fail garden.records.Error { why: "${t.team.host()}: $e" } }
         let ok = r.is_ok()
         let status = r.status()
@@ -38,7 +41,7 @@ fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>
 
 /// Keeps a file here, and sends it to the hub's store if there is a team. Answers the file, and
 /// why it isn't at the hub yet, if it isn't.
-pub fn keep_file(mut b: garden.records.Book, db: str, path: str, about: str) -> (garden.core.File, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn keep_file(mut b: garden.records.Book, db: str, path: str, about: str) -> (garden.core.File, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let e = ext(path)
     if e == "" { fail garden.records.Error { why: "$path isn't a picture or a video Garden can show" } }
     let bytes = std.sys.Fs.read(path) catch { _ => fail garden.records.Error { why: "$path can't be read" } }
@@ -54,7 +57,7 @@ pub fn keep_file(mut b: garden.records.Book, db: str, path: str, about: str) -> 
     (f, why)
 }
 
-fn send(mut b: garden.records.Book, name: str, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+fn send(mut b: garden.records.Book, name: str, bytes: Vec<u8>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     // The hub says what it has, so nothing is sent twice.
     let have = try { std.text.from_utf8_lossy(ask(mut b, .Get, name, [], 10000)?.view_of()) } catch { _ => "" }
     if have.contains("\"size\":${bytes.len()}") { return }
@@ -66,7 +69,7 @@ fn send(mut b: garden.records.Book, name: str, bytes: Vec<u8>) needs { std.sys.N
 }
 
 /// The path of a file here, fetched from the hub's store first if it has to be.
-pub fn fetch_file(mut b: garden.records.Book, db: str, f: garden.core.File) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn fetch_file(mut b: garden.records.Book, db: str, f: garden.core.File) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if f.name == "" || f.name.contains("/") || f.name.contains("..") { fail garden.records.Error { why: "that isn't a file in the store" } }
     let folder = files_folder(db)
     let here = "$folder/${f.name}"
@@ -87,7 +90,7 @@ pub fn fetch_file(mut b: garden.records.Book, db: str, f: garden.core.File) -> s
 }
 
 /// Takes files nobody needs any more out of the hub's store, and off this device.
-pub fn drop_files(mut b: garden.records.Book, db: str, names: Vec<str>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+pub fn drop_files(mut b: garden.records.Book, db: str, names: Vec<str>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     for n in names {
         std.sys.Fs.remove("${files_folder(db)}/$n") ?? ()
         let _ = try { ask(mut b, .Delete, n, [], 10000)? } catch { _ => [] }

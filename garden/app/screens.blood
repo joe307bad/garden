@@ -60,7 +60,12 @@ pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub u
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
 @derive(Eq, Show)
-pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = "" }
+pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = ""
+    /// Of the server: its whole address, one that made its own certificate and waits to be trusted, and
+    /// the devices that are signed in. `me` is who is signed in here, and `device` is this one.
+    pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
+    /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
+    pub unsent: str = "", pub moving: str = "" }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -75,12 +80,17 @@ pub const DECLINE: u32 = 9
 pub const TICK: u32 = 10
 /// A link was opened.
 pub const LINK: u32 = 11
-/// Shares through the hub that was typed.
+/// Takes a link that was typed. Only older versions had a button for it.
 pub const HUB: u32 = 12
-/// Signs in at the hub that was typed, opens the page for it again, and signs out.
+/// Signs in at the server that was typed, opens the page for it again, and signs out.
 pub const SIGNIN: u32 = 13
 pub const PAGE: u32 = 14
 pub const SIGNOUT: u32 = 15
+/// Changes the server, once the person has read what that deletes; trusts a certificate that a server
+/// made itself; signs the device at `arg` in the list out; and asks about that first.
+pub const MOVE: u32 = 41
+pub const TRUST: u32 = 42
+pub const OUT: u32 = 43
 /// Syncs now, once the toast that says so shows: Refresh's work. The app does it itself.
 pub const SYNC: u32 = 25
 /// Takes the toast away.
@@ -127,7 +137,7 @@ pub const COPY_TITLE: u32 = 34
 pub const PART: u32 = 24
 
 /// The pages of Settings, as titled in its sidebar, and their paths.
-const SETTINGS_PAGES: [(str, str); 3] = [("Team", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
+const SETTINGS_PAGES: [(str, str); 3] = [("Server", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
 const TEAM_PAGE: u64 = 0
 const DIAGNOSTICS: u64 = 1
 
@@ -161,6 +171,8 @@ fn part_of(_m: Model, i: u64, part: u64) -> plasma.Msg { plasma.Msg { kind: PART
 fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW, arg: number(m, at) } }
 
 /// Whether the team's page is showing.
+/// The id of a signed-in device, by its place in the list.
+pub fn Model.device(m: Model, i: u64) -> str { if i < m.team.devices.len() { m.team.devices[i].id.clone() } else { "" } }
 pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == TEAM_PAGE }
 
 /// The path of what is showing, to find it again after a refresh or by name.
@@ -1051,50 +1063,110 @@ fn settings_page(m: Model, mut s: plasma.Screen) {
     if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
 }
 
+/// The server this device belongs to: whether it is reached, who is signed in and where, and what
+/// agents do. A question that waits for an answer comes first.
 fn team_page(m: Model, mut s: plasma.Screen) {
     let t = m.team
     if t.offer != "" {
         s.body.push(.Group { title: "Join This Team", items: [
             plasma.text(t.offer, .Headline)
-            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a hub you know.", .Body)
+            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
         ] })
+    }
+    if t.moving != "" {
+        s.body.push(.Group { title: "Change Server?", items: [
+            plasma.text(t.moving, .Headline)
+            plasma.text("Everything on this device that came from ${t.hub} will be deleted when you have signed in at the new server. ${t.hub} keeps it.", .Body)
+            if t.unsent == "" { plasma.note("Everything has been sent, so nothing is lost.") } else { plasma.View.Text { text: "Not sent yet, and lost for good: ${t.unsent}.", style: .Body, color: .Bad } }
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+        if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        return
+    }
+    if t.stranger != "" {
+        s.body.push(.Group { title: "Is This Your Server?", items: [
+            plasma.text(t.stranger, .Headline)
+            plasma.text("It made its own certificate, so nobody else vouches for it. Compare this fingerprint with the one the server printed when it started. If they differ, somebody else may be answering.", .Body)
+            plasma.text(t.fingerprint, .Headline)
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("They Are the Same", plasma.Msg { kind: TRUST }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+        return
     }
     if t.page != "" {
         let at = t.page.find("user_code=") ?? t.page.len()
         s.body.push(.Group { title: "Finish in the Browser", items: [
             plasma.text(if at < t.page.len() { t.page[at + 10..].clone() } else { "Waiting" }, .Title2)
-            plasma.text("Sign in on the page that opened, check that it shows this code, and allow Garden. This device joins your team by itself then.", .Body)
+            plasma.text("Sign in on the page that opened, check that it shows this code, and allow Garden. This device goes on by itself then.", .Body)
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Open the Page", plasma.Msg { kind: PAGE }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: DECLINE }) }] }
         ] })
         return
     }
     if t.hub == "" {
-        s.body.push(plasma.text("Not in a team", .Title2))
-        s.body.push(plasma.note("This device shows only what it has itself. To share, sign in at your team's hub, or paste a link that it made for this device."))
-        hub_setting(t, mut s)
+        s.body.push(plasma.text("Not signed in", .Title2))
+        s.body.push(plasma.note("This device shows only what it has itself. To follow your team's agents, type your server's address and sign in."))
+        server_setting(t, mut s)
         return
     }
     let good = t.trouble == ""
-    s.body.push(verdict(good, if good { "In step with the team" } else { "Can't reach the team now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    let ended = t.trouble.contains("sign in again")
+    s.body.push(verdict(good, if good { "Connected" } else if ended { "Signed out" } else { "Can't reach the server now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    let about: Vec<plasma.View> = [plasma.text(t.hub, .Headline), plasma.note(if t.waiting == 0 { "Everything here has been sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
+    if t.address.starts_with("http://") { about.push(plasma.note("Not encrypted: whoever started the server allowed that.")) }
+    if !good { about.push(plasma.note(titled(t.trouble))) }
+    if ended { about.push(.Press { button: plasma.Button.new("Sign In Again", plasma.Msg { kind: SIGNIN }) }) }
+    s.body.push(.Group { title: "Server", items: about })
     if t.team != "" {
         let who: Vec<plasma.View> = [plasma.text(t.team, .Headline), plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" })]
-        who.push(.Press { button: plasma.Button.new(if t.who == "" { "Leave Team" } else { "Sign Out" }, plasma.Msg { kind: SIGNOUT }) })
-        who.push(plasma.note("This takes the team's applications and tickets off this device. The team keeps them."))
+        who.push(.Press { button: plasma.Button.new("Sign Out", plasma.Msg { kind: SIGNOUT }) })
+        who.push(plasma.note("This takes the team's applications and tickets off this device. The server keeps them."))
         s.body.push(.Group { title: "Team", items: who })
     }
-    let items: Vec<plasma.View> = [plasma.text(t.hub, .Body), plasma.note(if t.waiting == 0 { "Nothing is waiting to be sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
-    if !good { items.push(plasma.note(titled(t.trouble))) }
-    s.body.push(.Group { title: "Hub", items })
-    hub_setting(t, mut s)
+    working(m, mut s)
+    if t.devices.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for i in 0..t.devices.len() {
+            let d = t.devices[i]
+            let here_ = d.id == t.device
+            items.push(plasma.text(d.name, .Headline))
+            items.push(plasma.note("${system_name(d.system)}${d.who} · ${if here_ { "this device" } else { "last seen ${moment(d.seen)}" }}"))
+            if !here_ && d.user == t.me { items.push(.Press { button: plasma.Button.new("Sign Out ${d.name}", plasma.Msg { kind: OUT, arg: i }) }) }
+        }
+        if t.refused != "" && t.typed == "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        s.body.push(.Group { title: "Signed-In Devices", items })
+    }
+    server_setting(t, mut s)
 }
 
-fn hub_setting(t: Team, mut s: plasma.Screen) {
-    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "Address and port, or a link" } else { "Address and port, or a new link" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "100.64.0.1:8437" }]
-    if t.refused != "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
-    items.push(.Press { button: if t.hub == "" { plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) } else { plasma.Button.new("Use This Hub", plasma.Msg { kind: HUB }) } })
-    if t.hub != "" && t.who == "" { items.push(.Press { button: plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) }) }
-    s.body.push(.Group { title: "Hub Address", items })
+fn system_name(system: str) -> str { match system { "mac" => "Mac · ", "linux" => "Linux · ", "windows" => "Windows · ", "iphone" => "iPhone · ", _ => "" } }
+
+/// The machines agents work on, and what each is doing.
+fn working(m: Model, mut s: plasma.Screen) {
+    if m.machines.is_empty() { return }
+    let items: Vec<plasma.View> = []
+    for x in m.machines {
+        items.push(plasma.text(x.name, .Headline))
+        let busy = false
+        for t in garden.core.queue_of(x.name, m.turns) {
+            if t.started == "" { continue }
+            busy = true
+            let step: str = if !runs(m, t) { "" } else { match t.live.test() { .Some(i) => {
+                let l = t.live.tests[i]
+                ", step ${std.num.min(l.step + 1, l.steps.len())} of ${l.steps.len()}${if l.step < l.steps.len() { ": ${l.steps[l.step]}" } else { "" }}"
+            }, .None => "" } }
+            items.push(plasma.note("${system_name(x.system)}${if t.agent == "" { "An agent" } else { t.agent.clone() }} tests ${app_name(m, t.app)}$step"))
+        }
+        if !busy { items.push(plasma.note("${system_name(x.system)}no agent is testing · last heard from ${moment(x.at)}")) }
+    }
+    s.body.push(.Group { title: "Agents' Machines", items })
+}
+
+fn server_setting(t: Team, mut s: plasma.Screen) {
+    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "The server's address" } else { "Another server's address" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "garden.example.com" }]
+    if t.refused != "" && (t.typed != "" || t.devices.is_empty()) { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+    items.push(.Press { button: plasma.Button.new(if t.hub == "" { "Sign In" } else { "Change Server" }, plasma.Msg { kind: SIGNIN }) })
+    if t.hub != "" { items.push(plasma.note("A device belongs to one server. Garden asks before it deletes anything.")) }
+    s.body.push(.Group { title: if t.hub == "" { "Server" } else { "Change Server" }, items })
 }
 
 /// Whether the person is where `to` leads already: at any part of that use case, or in that view.
@@ -1212,9 +1284,9 @@ pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str,
 fn reason(why: str) -> str {
     let w = why.lower()
     if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again in Settings" }
-    if w.contains("403") { return "the hub refused this device's changes" }
-    if w.contains("timed out") || w.contains("timeout") { return "the hub took too long" }
-    if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the hub isn't answering" }
+    if w.contains("403") { return "the server refused this device's changes" }
+    if w.contains("timed out") || w.contains("timeout") { return "the server took too long" }
+    if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the server isn't answering" }
     "see Team in Settings"
 }
 
@@ -1259,7 +1331,7 @@ test "every screen Garden can show passes Plasma's audit" {
     for m in mut all {
         for here in [false, true] {
             if here {
-                m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
+                m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", moving: "", devices: [garden.core.Device { id: "a", name: "box", system: "linux", who: "dev", user: "u", seen: "2026-12-26T14:05:06Z" }], me: "u", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits", tags: ["case:engine/start/later"] }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
@@ -1559,7 +1631,7 @@ test "Refresh says it is syncing, then how it went, and a failure waits to be di
     assert draw(m).toast == .None
     on(mut m, plasma.Msg { kind: REFRESH })
     m.synced(true, true, false, "connect: 100.64.0.1:8447: Connection refused", 0, 0)
-    assert draw(m).toast == .Some(.Failed { text: "Couldn't sync: the hub isn't answering", dismiss: plasma.Msg { kind: HIDE } })
+    assert draw(m).toast == .Some(.Failed { text: "Couldn't sync: the server isn't answering", dismiss: plasma.Msg { kind: HIDE } })
     assert plasma.audit(draw(m)) == []
 }
 
@@ -1569,7 +1641,7 @@ test "a sync in the background speaks up only when the hub stops or starts answe
     m.synced(false, true, true, "", 0, 4)
     assert m.toast == .None
     m.synced(false, true, false, "403 writing to `apps` isn't allowed", 0, 0)
-    assert m.toast is .Some(.Failed { text: "Lost touch with the team: the hub refused this device's changes", .. })
+    assert m.toast is .Some(.Failed { text: "Lost touch with the team: the server refused this device's changes", .. })
     // Still failing: the same toast, not another.
     on(mut m, plasma.Msg { kind: HIDE })
     m.synced(false, false, false, "403", 0, 0)

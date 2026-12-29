@@ -9,8 +9,8 @@ pub linear struct Book { pub db: bsqlite.Database }
 
 /// What a team shares. Each row holds one thing as JSON, and the time it last changed. The hub's
 /// Postgres has the same tables, with a `team` column besides.
-const OURS: [str; 6] = ["apps", "tickets", "tests", "recordings", "turns", "machines"]
-const COLUMN: [str; 6] = ["app", "ticket", "test", "recording", "turn", "report"]
+const OURS: [str; 7] = ["apps", "tickets", "tests", "recordings", "turns", "machines", "logins"]
+const COLUMN: [str; 7] = ["app", "ticket", "test", "recording", "turn", "report", "login"]
 
 pub fn synced() -> Vec<sync.local.Table> {
     let out: Vec<sync.local.Table> = []
@@ -18,7 +18,10 @@ pub fn synced() -> Vec<sync.local.Table> {
     out
 }
 
-const LOCAL: [str; 2] = [
+const LOCAL: [str; 5] = [
+    "CREATE TABLE IF NOT EXISTS moving (id INTEGER PRIMARY KEY, url TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS device (id INTEGER PRIMARY KEY, secret TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS trusted (url TEXT PRIMARY KEY, pem TEXT NOT NULL, ok INTEGER NOT NULL)"
     "CREATE TABLE IF NOT EXISTS team (id INTEGER PRIMARY KEY, url TEXT NOT NULL, token TEXT NOT NULL, synced TEXT NOT NULL, trouble TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS login (id INTEGER PRIMARY KEY, url TEXT NOT NULL, issuer TEXT NOT NULL, client TEXT NOT NULL, secret TEXT NOT NULL, page TEXT NOT NULL, until INTEGER NOT NULL)"
 ]
@@ -85,6 +88,13 @@ fn Book.texts(mut b: Book, table: str, order: str) -> Vec<str> needs { std.sys.F
     let rows = loop { break b.db.query("SELECT ${COLUMN[index(table)]} FROM $table ORDER BY $order") catch { e => { wait(from, from_db(e))?; continue } } }
     let out: Vec<str> = []
     for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(std.text.from_utf8_lossy(t)) } }
+    out
+}
+
+/// The devices that are signed in to the team, as the server tells it.
+pub fn Book.devices(mut b: Book) -> Vec<garden.core.Device> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Device> = []
+    for t in b.texts("logins", "at DESC")? { try { out.push(std.json.decode<garden.core.Device>(t)?) } catch { std.json.Bad { .. } => {} } }
     out
 }
 

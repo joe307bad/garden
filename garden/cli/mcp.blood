@@ -89,11 +89,11 @@ fn tell(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         let book = garden.records.Book.open(book_path(argv))?
         defer book.close()
         let news = garden.team.meet(mut book, 10000, 0)?
-        if !news.joined { return "This machine has no team, so this is only here." }
-        if news.trouble != "" { return "Not at the hub yet (${news.trouble}); it goes with the next change." }
+        if !news.joined { return "Nobody is signed in on this machine, so this is only here." }
+        if news.trouble != "" { return "Not at the server yet (${news.trouble}); it goes with the next change." }
         let left = book.waiting()?
-        if left > 0 { "$left changes haven't reached the hub yet." } else { "The hub has it." }
-    } catch { e => "Not at the hub yet: ${e.why}" }
+        if left > 0 { "$left changes haven't reached the server yet." } else { "The server has it." }
+    } catch { e => "Not at the server yet: ${e.why}" }
 }
 
 /// Changes what the team keeps, one agent at a time; each starts from what the last one left.
@@ -234,6 +234,8 @@ fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
 fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+    let ask_for = gate(argv, 20)
+    if ask_for != "" { return ask_for }
     // What somebody has just written in a plan's file counts before anything else is done.
     if call.name == "show_ticket" || call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
     if read(argv, call)? is .Some(said) { return said }
@@ -582,7 +584,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     prune(mut book, argv) catch { e => fail sorry(e) }
     let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
     if videos < good + bad { out.push(" A test without a video says why on its page.") }
-    if trouble != "" { out.push(" Pictures aren't at the hub yet: $trouble.") }
+    if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if skipped.len() > 0 { out.push("\n${skipped.len()} didn't run, and nothing is recorded of them:"); for x in skipped { out.push(x) } }
     out
 }
@@ -693,6 +695,58 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     "${describe_ticket(after, tests, i)}${note}"
 }
 
+// Signing in. A cloud machine has no screen, so the agent passes the link on.
+
+/// The server this agent was told to use, or "".
+fn wanted(argv: Vec<str>) -> str needs { std.sys.Env } { option(argv, "--server", std.os.env("GARDEN_SERVER") ?? "") }
+
+/// Goes on with signing in, one process at a time: a login can be fetched only once. Answers whether
+/// this machine is signed in at `url` now.
+fn go_on(argv: Vec<str>, mut book: garden.records.Book, url: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.records.Error } {
+    let held = std.sys.Fs.lock_path_within("${book_path(argv)}.login.lock", std.time.seconds(40)) catch { e => fail garden.records.Error { why: "$e" } }
+    defer held.release()
+    if book.signing_in()? is .Some(_) { return garden.team.finish(mut book, 8000)? }
+    if book.team()? is .Some(j) { j.team.url == url && !garden.team.needs_login(j.trouble) } else { false }
+}
+
+/// What an agent must tell a person before Garden can go on, or "" when it can. `wait` is for how
+/// many seconds it waits for somebody who has the link already.
+fn gate(argv: Vec<str>, wait: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let typed = wanted(argv)
+    try {
+        let book = open(argv)?
+        defer book.close()
+        let now_t = book.team()?
+        // One that no server was named for goes on with what it has.
+        let ended = if now_t is .Some(j) { garden.team.needs_login(j.trouble) } else { false }
+        if typed == "" && !ended { return "" }
+        let url = if typed != "" { garden.team.server_url(typed)? } else if now_t is .Some(j) { j.team.url.clone() } else { "" }
+        if now_t is .Some(j) {
+            if j.team.url == url && !ended { return "" }
+            if j.team.url != url { return "This machine is signed in at ${j.team.host()}, not at $url. Going on would delete everything Garden has here from there. If the person wants that, they run `garden logout` on this machine first." }
+        }
+        let seen = option(argv, "--trust", std.os.env("GARDEN_TRUST") ?? "")
+        if book.signing_in()? is .Some(l) { if l.url == url {
+            let until = std.sys.Clock.now() + wait * 1_000_000_000
+            loop {
+                let there = go_on(argv, mut book, url) catch { _ => false }
+                if there { let _ = garden.team.meet(mut book, 10000, 0)?; return "" }
+                if book.signing_in()? is .None { break }
+                if std.sys.Clock.now() >= until { return asking(url, l.page) }
+                std.sys.Clock.sleep(std.time.seconds(5))
+            }
+        } }
+        if seen != "" { let _: Option<str> = try garden.team.sign_in(mut book, url); garden.team.trust(mut book, url, seen)? }
+        asking(url, garden.team.sign_in(mut book, url)?)
+    } catch {
+        garden.core.Invalid { at, why } => "Garden can't go on: $at $why"
+        garden.records.Error { why } => "Garden can't go on, because nobody is signed in on this machine and ${if why.contains("fingerprint") { "$why. Show this to the person. If they are the same, they start this agent again with GARDEN_TRUST set to that fingerprint." } else { "its server can't be asked for a link: $why" }}"
+    }
+}
+fn asking(url: str, page: str) -> str {
+    "This machine isn't signed in to Garden at $url yet. Show the person this link, and ask them to open it in any browser, sign in and allow Garden:\n\n  $page\n\nIt works once, for ten minutes. Then call this tool again: it goes on by itself, and nothing has to be started again."
+}
+
 /// A headless machine joins its team from GARDEN_HUB, a link with the team's key, kept as a secret.
 fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let link = std.os.env("GARDEN_HUB") ?? ""
@@ -703,7 +757,7 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
         defer book.close()
         let now_t = book.team()?
         let same = if now_t is .Some(j) { j.team.url == t.url && j.team.token == t.token } else { false }
-        if !same { book.join(t)? }
+        if !same { let _ = book.join(t)? }
     } catch {
         garden.core.Invalid { at, why } => std.sys.Stdio.eprintln("garden: GARDEN_HUB: $at $why")
         garden.records.Error { why } => std.sys.Stdio.eprintln("garden: GARDEN_HUB: $why")
@@ -712,10 +766,13 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
 
 fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     join_from_env(argv)
+    // People at a terminal see the link here; an agent gets it as the answer of its first tool.
+    let ask_for = gate(argv, 0)
+    if ask_for != "" { std.sys.Stdio.eprintln("garden: $ask_for") }
     // Keeps the plans' files and the tickets the same, until this ends. Garden works without it too.
     let watcher: Option<std.sys.PipeChild> = try {
         let cmd = std.sys.command(std.sys.Process.self_path()?)
-        for a in ["plans", "--beside", "--db", book_path(argv)] { cmd.args.push(a.clone()) }
+        for a in ["plans", "--beside", "--db", book_path(argv), "--server", wanted(argv), "--of", "${std.sys.Process.pid()}"] { cmd.args.push(a.clone()) }
         .Some(std.sys.spawn_stdin(cmd)?)
     } catch { _ => .None }
     let code = try {
@@ -739,6 +796,10 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
         mcp.stdio.Error { message, .. } => complain(message)
     }
     leave_queue(argv)
-    if move watcher is .Some(w) { let _ = try w.close_exit() }
+    match move watcher {
+        // Windows doesn't tell it that its input was closed.
+        .Some(w) => if on_windows() { w.abort() } else { let _ = try w.close_exit() }
+        .None => ()
+    }
     code
 }

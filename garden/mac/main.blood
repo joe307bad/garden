@@ -38,12 +38,12 @@ pub fn main() {
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         let _ = garden.team.fetch_shown(path, first.files_shown())
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
-            let ours = match msg.kind { garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => true, _ => false }
-            // The pictures and videos a page shows come from the hub the first time it opens.
+            let ours = match msg.kind { garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => true, _ => false }
+            // The pictures and videos a page shows come from the server the first time it opens.
             if !ours { if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }; garden.app.on(mut m, msg); if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }; let _ = garden.team.fetch_shown(path, m.files_shown()); return }
             let now = std.sys.Clock.now()
             // While agents are testing, the queues are worth asking about often; otherwise news can
-            // wait, and a hub that didn't answer gets a minute's peace.
+            // wait, and a server that didn't answer gets a minute's peace.
             if msg.kind == garden.app.TICK && now < m.rest_until { return }
             // Drawing again would take away what somebody is writing.
             if msg.kind == garden.app.TICK && m.editing { return }
@@ -54,13 +54,13 @@ pub fn main() {
             // Refresh's toast is showing; this is its work.
             let kind = if msg.kind == garden.app.SYNC { garden.app.REFRESH } else { msg.kind }
             let was_ok = m.team.trouble == ""
-            let done = garden.team.act(path, kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else if saves { saving } else { m.path() })
+            let done = garden.team.act(path, kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else if saves { saving } else if msg.kind == garden.app.OUT { m.device(msg.arg) } else { m.path() })
             if done.page != "" { plasma.mac.browse(done.page) }
             if msg.kind == garden.app.PAGE { return }
-            if (types || msg.kind == garden.app.SIGNOUT) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
+            if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
             let rest = now + (if !done.reached { 60 } else if m.turns.len() > 0 { 2 } else if m.team.page != "" || done.page != "" { 5 } else { 10 }) * SECOND
-            // Agents on this Mac write to the same database, without a hub to say so.
+            // Agents on this Mac write to the same database, without a server to say so.
             let local = msg.kind == garden.app.TICK
             // Drawing again would take away what somebody is typing.
             if msg.kind == garden.app.TICK && m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }

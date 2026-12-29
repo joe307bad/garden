@@ -44,42 +44,69 @@ fn login_values(id: i64, l: Login) -> Vec<bsqlite.OwnedVal> {
 pub fn Book.begin_login(mut b: Book, l: Option<Login>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let _ = match l { .Some(x) => b.change("INSERT OR REPLACE INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(2, x), "", "", false)?, .None => b.change("DELETE FROM login WHERE id = 2", [], "", "", false)? }
 }
+/// The server somebody wants to change to, until they agreed to what that deletes; "" for none.
+pub fn Book.moving(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT url FROM moving WHERE id = 1", [])? }
+pub fn Book.move_to(mut b: Book, url: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let _ = if url == "" { b.change("DELETE FROM moving", [], "", "", false)? } else { b.change("INSERT OR REPLACE INTO moving VALUES (1, ?)", [bsqlite.OwnedVal.text(url)], "", "", false)? }
+}
+
+/// What this device proves itself with at a server that keeps a list of them, or "".
+pub fn Book.device(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT secret FROM device WHERE id = 1", [])? }
+
+/// The certificate of a server that made its own: one a person has trusted, or, with `ok` false, one
+/// that nobody has looked at yet.
+pub fn Book.pin(mut b: Book, url: str, ok: bool = true) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT pem FROM trusted WHERE url = ? AND ok = ?", [bsqlite.OwnedVal.text(url), bsqlite.OwnedVal.Int(if ok { 1 } else { 0 })])? }
+pub fn Book.found_pin(mut b: Book, url: str, pem: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.no_pins()?
+    let _ = b.change("INSERT OR REPLACE INTO trusted VALUES (?, ?, 0)", [bsqlite.OwnedVal.text(url), bsqlite.OwnedVal.text(pem)], "", "", false)?
+}
+/// Nobody answered whether to trust the last one that was found.
+pub fn Book.no_pins(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("DELETE FROM trusted WHERE ok = 0", [], "", "", false)? }
+/// The server whose certificate somebody has yet to look at: its address and that certificate.
+pub fn Book.unpinned(mut b: Book) -> (str, str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { (b.text_of("SELECT url FROM trusted WHERE ok = 0", [])?, b.text_of("SELECT pem FROM trusted WHERE ok = 0", [])?) }
+pub fn Book.trust(mut b: Book, url: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("UPDATE trusted SET ok = 1 WHERE url = ?", [bsqlite.OwnedVal.text(url)], "", "", false)? }
+
 /// A new token for the same login. Another process may have renewed it too; either will do.
 pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let _ = b.change("UPDATE login SET secret = ?, until = ? WHERE id = 1", [bsqlite.OwnedVal.text(l.secret), bsqlite.OwnedVal.Int(l.until)], "", "", false)?
     let _ = b.change("UPDATE team SET token = ? WHERE id = 1", [bsqlite.OwnedVal.text(token)], "", "", false)?
 }
 
-/// Joins a team. A new key for the same team and hub changes nothing else; another hub starts from
-/// the beginning, and gets everything this device has. But what belongs to one team never goes to
-/// another: then this device forgets it first, and refuses while the old team hasn't got all of it.
-pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+/// Joins a team. A new key for the same team and server changes nothing else. A device belongs to one
+/// server and one team: with another, it forgets everything it has. Whoever changes the server agreed
+/// to that before; for another team on the same server it refuses while something hasn't been sent.
+/// Answers whether it forgot everything.
+pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None, device: str = "") -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let old = b.team()?
-    let (same_hub, other_team) = match old {
+    let (same_server, other_team) = match old {
         .Some(o) => { let (was, now) = (o.team.holder().team_id(), t.holder().team_id()); (o.team.url == t.url, was != "" && now != "" && was != now) }
         .None => (false, false)
     }
-    if other_team { b.all_sent()? }
-    b.replace_team(.Some(t.clone()), login.clone(), !same_hub, other_team)?
+    let moves = old is .Some(_) && !same_server
+    if other_team && !moves { b.all_sent()? }
+    b.replace_team(.Some(t.clone()), login.clone(), device, !same_server, other_team || moves)?
+    other_team || moves
 }
 /// Leaves the team, and takes what it shared off this device.
-pub fn Book.leave(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    b.all_sent()?
-    b.replace_team(.None, .None, true, true)?
+pub fn Book.leave(mut b: Book, anyway: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if !anyway { b.all_sent()? }
+    b.replace_team(.None, .None, "", true, true)?
 }
 fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let n = b.waiting()?
     if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
 }
-fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, restart: bool, forget: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, device: str, restart: bool, forget: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     b.begin()?
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
     if forget { for x in OURS { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
     if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
-    for x in ["team", "login"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
+    for x in ["team", "login", "device"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }
     if login is .Some(l) { let _ = b.db.exec_params("INSERT INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(1, l)) catch { e => fail from_db(e) } }
+    if device != "" { let _ = b.db.exec_params("INSERT INTO device VALUES (1, ?)", [bsqlite.OwnedVal.text(device)]) catch { e => fail from_db(e) } }
+    if t is .Some(x) { let _ = b.db.exec_params("DELETE FROM trusted WHERE url <> ?", [bsqlite.OwnedVal.text(x.url)]) catch { e => fail from_db(e) } }
     let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
     done = true
 }
@@ -91,6 +118,23 @@ pub fn Book.heard(mut b: Book, trouble: str) needs { std.sys.Fs, std.sys.Clock }
 pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
     loop { break sync.local.waiting(mut b.db) catch { e => { wait(from, from_sync(e))?; continue } } }
+}
+
+/// What waits to be sent: what kind of thing, and its name if people know it by one.
+pub fn Book.waiting_rows(mut b: Book) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let r = b.db.query("SELECT DISTINCT kind, row FROM ps_crud") catch { e => fail from_db(e) }
+    let out: Vec<(str, str)> = []
+    for i in 0..r.len() {
+        let (kind, row) = (if r.cell(i, 0) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }, if r.cell(i, 1) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" })
+        match kind {
+            "apps" => out.push(("application", row))
+            "tickets" => out.push(("ticket", row))
+            "tests" | "recordings" => out.push(("test results", ""))
+            "turns" | "machines" => out.push(("this machine's queue", ""))
+            _ => ()
+        }
+    }
+    out
 }
 
 /// One change in a transaction. With a `table`, the row is queued for the team too.
