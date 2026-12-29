@@ -15,10 +15,14 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
     let w = way(t.team.url, b.pin(t.team.url)?)?
     let s = sync.client.Service { url: w.asked(t.team.url), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()? }
     let from = std.sys.Clock.now()
+    let again = false
     let news = loop { let n = try {
         let r = provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
         News { joined: true, sent: r.sent, received: r.shown }
     } catch { sync.local.Error { why } => News { joined: true, trouble: if why.contains("sign in again") { "this device was signed out; sign in again" } else { why.replace(s.url, t.team.url) } } }
+        // A server that was restored from a backup knows less than this device, which has just forgotten what
+        // didn't fit and fetches it again. Once is enough.
+        if n.trouble.contains("didn't add up") && !again { again = true; continue }
         // Another Garden on this machine is writing: that is over soon, and nothing is lost by asking again.
         if n.trouble != "Error.Busy" || std.sys.Clock.now() - from > 5_000_000_000 { break n }
         std.sys.Clock.sleep(std.time.millis(50))

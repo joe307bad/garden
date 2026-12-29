@@ -226,7 +226,7 @@ class clean_machine:
         self._image()
         name, _ = self._with_docker()
         net = 'garden-private-%s' % os.urandom(4).hex()
-        docker('network', 'create', '--internal', net)
+        docker('network', 'create', '--internal', '--subnet', '10.213.%d.0/24' % os.urandom(1)[0], net)
         try:
             docker('network', 'connect', net, name)
             ip = docker('inspect', '-f', '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % net, name).strip()
