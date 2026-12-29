@@ -599,7 +599,7 @@ fn queues(m: Model, mut s: plasma.Screen) {
         lines.push(plasma.Line { title: "${if t.agent == "" { "An agent" } else { t.agent.clone() }}, ${app_name(m, t.app)}", note: "${if t.ticket == "" { "" } else { "${t.ticket} · " }}${if t.branch == "" { "" } else { "${t.branch} · " }}${t.machine}", cells: [plasma.Cell.Words { text: at }, plasma.Cell.Words { text: step }, plasma.Cell.Words { text: ago(m.now, if holds { t.started } else { t.asked }) }], message: run_at(m, t) })
     } }
     if lines.is_empty() { s.body.push(plasma.note("No agent is testing.")); return }
-    s.subtitle = "${count(testing, "agent", "agents")} testing${if waiting == 0 { "" } else { ", $waiting waiting for the same application" }}"
+    s.subtitle = "${count(testing, "agent", "agents")} testing${if waiting == 0 { "" } else { ", $waiting waiting" }}"
     s.body.push(.Table { first: "Agent", columns: [plasma.Column { title: "Test" }, plasma.Column { title: "Step" }, plasma.Column { title: "For", about: "How long it has tested or waited" }], lines })
 }
 
@@ -703,7 +703,6 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     let through: u64 = 0
     for t in m.board.tickets { if t.green != "" { through += 1 } }
     s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
-    s.title_in_bar = true
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
@@ -917,6 +916,7 @@ fn screen(m: Model, title: str) -> plasma.Screen {
     s.toast = m.toast.clone()
     s.tabs = tabs()
     s.tab = m.view
+    s.title_in_bar = true
     if m.past.len() > 0 { s.back = .Some(plasma.Msg { kind: BACK }) }
     if m.future.len() > 0 { s.forward = .Some(plasma.Msg { kind: FORWARD }) }
     s
@@ -1262,7 +1262,7 @@ test "the queues are one thin table of agents" {
         garden.core.Turn { id: "b", machine: "mac", app: "engine", agent: "Other", asked: "2026-12-27T13:03:00Z" }
     ]
     let s = draw(m)
-    assert s.body.len() == 1 && s.subtitle == "1 agent testing, 1 waiting for the same application" && plasma.audit(s) == []
+    assert s.body.len() == 1 && s.subtitle == "1 agent testing, 1 waiting" && plasma.audit(s) == []
     let out: Vec<str> = []
     if s.body[0] is .Table { lines, .. } { for l in lines { let line = l.title.clone(); for c in l.cells { if c is .Words { text } { line.push(" | $text") } }; out.push(line) } }
     assert out == ["Claude, Engine | 1 of 1 | 2 of 2 | 5m", "Other, Engine | – | Waiting | 2m"]
