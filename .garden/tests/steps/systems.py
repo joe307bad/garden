@@ -1,7 +1,7 @@
 """One server on the internet, and machines of three systems that work with it: .github/workflows/systems.yml.
 
   systems.py host FOLDER              Keycloak and `garden serve` on this machine, reached over the internet through
-                                      a tunnel of localhost.run's; FOLDER/address.json says where. Runs until killed.
+                                      a tunnel of pinggy.io's; FOLDER/address.json says where. Runs until killed.
   systems.py join ADDRESS.json WORK   this machine signs in there, runs a small test, and hands in its result.
 
 The people and the data are made up, and the server is gone some minutes later."""
@@ -28,15 +28,14 @@ SYSTEM = {'Darwin': 'mac', 'Linux': 'linux', 'Windows': 'windows'}[platform.syst
 
 
 def tunnel(port, folder, name):
-    """An https address for a port of this machine, over ssh by localhost.run, which needs no account."""
+    """An https address for a port of this machine, over ssh by pinggy.io, which needs no account and lasts an hour."""
     key, log = os.path.join(folder, 'tunnel-key'), os.path.join(folder, name + '-tunnel.log')
     if not os.path.exists(key):
         subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True)
-    subprocess.Popen(['ssh', '-i', key, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + os.path.join(folder, 'known_hosts'), '-o', 'ServerAliveInterval=20',
-                      '-o', 'ExitOnForwardFailure=yes', '-R', '80:127.0.0.1:%d' % port, 'nokey@localhost.run', '--', '--output', 'json'],
+    subprocess.Popen(['ssh', '-T', '-p', '443', '-i', key, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + os.path.join(folder, 'known_hosts'), '-o', 'ServerAliveInterval=20',
+                      '-o', 'ExitOnForwardFailure=yes', '-R', '0:127.0.0.1:%d' % port, 'free.pinggy.io'],
                      stdin=subprocess.DEVNULL, stdout=open(log, 'w'), stderr=subprocess.STDOUT)
-    found = servers.until('a tunnel', lambda: re.search(r'"type":"run.localhost.tunnel.registered".*?"subject":"([a-z0-9.-]+)"', open(log).read()), 60, 0.5)
-    return 'https://' + found.group(1)
+    return servers.until('a tunnel', lambda: re.search(r'https://[a-z0-9-]+\.(run\.pinggy-free\.link|free\.pinggy\.net)', open(log).read()), 60, 0.5).group(0)
 
 
 def host(folder):
@@ -143,8 +142,7 @@ class systems:
             there = self._kept()
             return (all(last.get(x) and {n['file']['name'] for n in last[x]['shots']} & there for x in ('a Mac', 'Linux', 'Windows'))
                     and 'running: shop' not in self.viewer.garden('status'))
-        # A free tunnel slows down whoever asks a lot.
-        servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 20)
+        servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 10)
 
     def _machines(self):
         import sqlite3
