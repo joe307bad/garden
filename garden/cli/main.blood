@@ -3,7 +3,7 @@ namespace garden.cli
 const USAGE: str = """
 usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standard input
        garden serve --login KEYCLOAK      the server that a team shares; alone, it says more
-       garden service install|status|logs|remove   the same server, in the background
+       garden service install|restart|status|logs|remove   the same server, in the background
        garden realm                       the settings of Keycloak's realm, for a Keycloak of your own
        garden status                      every application, ticket and queue
        garden show PATH                   an application, a scenario or a use case
@@ -15,7 +15,7 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden listener FILE               writes the Robot listener that records runs
        garden progress TURN FILE          for that listener: how far the run in FILE has come
-       garden update                      the Mac app's: installs the newest release, if there is one
+       garden update                      installs the newest release, if there is one
 PATH is app, app/scenario or app/scenario/case.
 all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
 Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.

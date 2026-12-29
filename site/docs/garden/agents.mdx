@@ -52,7 +52,7 @@ Two versions of one application tested at once on one machine would collide over
 - One version of an application runs at a time; the next waits.
 - Different applications run side by side.
 - A turn ends with `end_run`, or by itself when the Garden MCP holding it stops.
-- Machines never wait for each other. The queue works without a hub, and the apps show every machine's.
+- Machines never wait for each other. The queue works without a server, and the apps show every machine's.
 
 ## The tools
 
@@ -144,9 +144,9 @@ Without either, Garden uses the checkout the agent works in, if it is the projec
 
 ## In a headless cloud agent
 
-It is the same `garden mcp`, with no app or browser. Set `GARDEN_HUB` to the team's [link](/docs/garden/team/#add-a-device-with-a-link), kept as a secret, and `GARDEN_MACHINE` to what the queues should call it. Each change is sent to the hub before the tool answers, and the answer says whether it got there.
+It is the same `garden mcp`, with no app or browser. Set `GARDEN_SERVER` to your [server's](/docs/garden/host/) address, and `GARDEN_MACHINE` to what the queues should call it. The first tool answers with a link: open it in a browser on any device, sign in and allow the machine, and the agent goes on. Each change is sent to the server before the tool answers, and the answer says whether it got there.
 
-The hub must be reachable from the cloud, for example over Tailscale. Web tests run there on Linux; tests of the Mac and iPhone apps need a Mac.
+The server must be reachable from the cloud: allow its address where the cloud limits that. Web tests run there on Linux; tests of the Mac and iPhone apps need a Mac.
 
 ## What an agent can rely on
 

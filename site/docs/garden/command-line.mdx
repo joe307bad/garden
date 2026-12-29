@@ -5,21 +5,26 @@ description: "Every command and option of garden."
 ---
 
 ```text
-garden mcp                         serves Garden to an agent, over standard input
+garden mcp [--server ADDRESS]      serves Garden to an agent, over standard input
+garden serve --login KEYCLOAK      the server that a team shares; alone, it says more
+garden service install|restart|status|logs|remove   the same server, in the background
+garden realm                       the settings of Keycloak's realm, for a Keycloak of your own
 garden status                      every application, ticket and queue
 garden show PATH                   an application, a scenario or a use case
 garden tickets                     every ticket, and how many gates it has passed
 garden ticket ID                   one ticket: its plan, gates and evidence
-garden login ADDRESS               signs in at a hub, on a page in the browser
-garden logout                      leaves the team, and takes its data off this machine
-garden join LINK                   shares with a team from now on; its hub gives the link
+garden login ADDRESS               signs in at a server, on a page in the browser
+garden logout                      signs out, and takes the team's data off this machine
 garden sync [--watch]              sends and fetches now, or until stopped
+garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
 garden listener FILE               writes the Robot listener that records runs
+garden progress TURN FILE          for that listener: how far the run in FILE has come
+garden update                      installs the newest release, if there is one
 ```
 
 `PATH` is `app`, `app/scenario` or `app/scenario/case`.
 
-Garden runs nothing. An agent runs the tests and hands in the evidence, through `garden mcp`. The commands here only look, and share with a [team](/docs/garden/team/).
+Garden runs nothing. An agent runs the tests and hands in the evidence, through `garden mcp`. To share with others, see [Host Garden yourself](/docs/garden/host/).
 
 `garden ticket` exits with `0` only if the ticket is through every gate.
 
@@ -34,7 +39,10 @@ Garden runs nothing. An agent runs the tests and hands in the evidence, through 
 | Variable | Is |
 |---|---|
 | `GARDEN_DB` | The database file |
-| `GARDEN_HUB` | A team's link. A headless machine joins with it when `garden mcp` starts |
+| `GARDEN_SERVER` | The server's address, for a machine with nobody at it. Until somebody has signed in there, every tool answers with the link to do that |
+| `GARDEN_TRUST` | The fingerprint of a server that made its own certificate |
+| `HTTPS_PROXY`, `NO_PROXY` | A web proxy to go through, and what to reach without it |
+| `GARDEN_HUB` | The link to an [older hub](/docs/garden/team/). It goes away once nothing uses one |
 | `GARDEN_MACHINE` | What queues and results call this machine. Its host name, unless given |
 | `GARDEN_PROJECT_APP`, `GARDEN_TESTS_APP` | Where an application's project and tests are on this machine. `APP` is its id in capitals, `-` as `_` |
 | `GARDEN_PLACES` | A file of those places, instead of `~/.garden/places.toml` |

@@ -153,7 +153,9 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 ### With a team
 
-`marrow up` with [`hub/hub.toml`](hub/hub.toml) runs a hub: [Sync](../sync/README.md), Postgres, Keycloak for signing in, and a store for pictures and videos. [`hub/hub.sh`](hub/hub.sh) starts a smaller one in Docker, without Marrow. `hub/link.sh NAME` prints a link that lets one more device in. Then every device has the same applications, tickets, results and queues, and offline ones catch up. A headless machine, such as a cloud agent, sets `GARDEN_HUB` to its link and `GARDEN_MACHINE` to its name, and runs `garden mcp` as usual. `e2e/hub.sh` tests this against a hub of its own.
+`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/docs/garden/host.mdx) has it all. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. `server.robot` tests this, and `systems.robot` tests three systems at once.
+
+The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
 
 ### Changing names
 
@@ -195,7 +197,7 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
+A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. GitHub then adds `garden` for Linux and Windows, the server's image and the install scripts to it: `.github/workflows/release.yml`. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
 
 ```sh
 ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8

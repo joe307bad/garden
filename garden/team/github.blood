@@ -102,3 +102,28 @@ test "GitHub is only asked about plain repositories, commits and files" {
     assert pull_of("https://github.com/joe307bad/blood/pull/2#issuecomment-1") == .Some(("joe307bad/blood", "2"))
     assert pull_of("https://example.org/a/b/pull/2") is .None && pull_of("https://github.com/a/b/pull/") is .None
 }
+
+/// The bytes at an https address, following where it sends one on: GitHub keeps releases elsewhere.
+/// `here` also allows this machine's own http addresses.
+pub fn download(address: str, most: u64, here: bool) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let at = address.clone()
+    for _ in 0..5 {
+        let plain = here && at.starts_with("http://127.0.0.1:")
+        if !at.starts_with("https://") && !plain { fail garden.records.Error { why: "$at isn't an https address" } }
+        let req = http.ClientRequest.get(at).with_header("User-Agent", "garden") catch { _ => fail garden.records.Error { why: "$at isn't an address" } }
+        req = req.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 20000, total_ms: 600000, idle_ms: 30000 })
+        let w = way(at)?
+        let (status, next, body): (u64, str, Vec<u8>) = provide { Detour(w), Lookup(w), http.tls.Live } {
+            let r = http.HttpStream.open(req, http.StreamConfig { allow_http: plain, allow_private_ips: plain, read_chunk_bytes: 65536, max_body_bytes: .Some(most) }) catch { e => fail garden.records.Error { why: "$at: $e" } }
+            let status = r.status().to_u64()
+            let next = r.header("location") ?? ""
+            let body: Vec<u8> = if status == 200 { r.read_all_bytes() catch { e => { r.close(); fail garden.records.Error { why: "$at: $e" } } } } else { [] }
+            r.close()
+            (status, next, body)
+        }
+        if status == 200 { return body }
+        if status < 300 || status > 399 || next == "" { fail garden.records.Error { why: "$at answered $status" } }
+        at = next
+    }
+    fail garden.records.Error { why: "$address sends one on without end" }
+}

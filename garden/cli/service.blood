@@ -4,7 +4,7 @@ namespace garden.cli
 
 const SERVICE_USAGE: str = """
 usage: garden service install --login KEYCLOAK [what `garden serve` takes]
-       garden service status | logs | remove
+       garden service restart | status | logs | remove
 Install it as root, or as an administrator on Windows, and it starts with the machine. Without that,
 Linux and a Mac start it when you log in. `remove` keeps the data and says where it is.
 """
@@ -76,6 +76,7 @@ fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
                     if !root { let _ = start("loginctl", ["enable-linger"]) }
                     said_installed(data)
                 }
+                "restart" => said_started(ctl(root, ["restart", "garden.service"]))
                 "status" => { let r = ctl(root, ["is-active", "garden.service"]); said_status(last_line(r.output) == "active", file) }
                 "logs" => { let r = start("journalctl", [if root { "--unit" } else { "--user-unit" }, "garden.service", "-n", "100", "--no-pager", "-o", "cat"]); std.sys.Stdio.write_out(r.output) ?? (); 0 }
                 "remove" => { let _ = ctl(root, ["disable", "--now", "garden.service"]); std.sys.Fs.remove(file) ?? (); let _ = ctl(root, ["daemon-reload"]); said_removed(data) }
@@ -98,6 +99,7 @@ fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
                     if r.code != 0 { return complain("launchd didn't take it: ${last_line(r.error)}") }
                     said_installed(data)
                 }
+                "restart" => said_started(start("launchctl", ["kickstart", "-k", "$place/garden.server"]))
                 "status" => { let r = start("launchctl", ["print", "$place/garden.server"]); said_status(r.output.contains("state = running"), file) }
                 "logs" => said_log(log)
                 "remove" => { let _ = start("launchctl", ["bootout", "$place/garden.server"]); std.sys.Fs.remove(file) ?? (); said_removed(data) }
@@ -117,6 +119,7 @@ fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
                     let _ = start("schtasks", ["/Run", "/TN", "Garden"])
                     said_installed(data)
                 }
+                "restart" => { let _ = start("schtasks", ["/End", "/TN", "Garden"]); said_started(start("schtasks", ["/Run", "/TN", "Garden"])) }
                 "status" => { let r = start("schtasks", ["/Query", "/TN", "Garden", "/FO", "CSV", "/NH"]); said_status(r.code == 0 && r.output.contains("Running"), file) }
                 "logs" => said_log(log)
                 "remove" => {
@@ -141,6 +144,7 @@ fn ctl(root: bool, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Clock
 
 fn put_file(path: str, text: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?; std.sys.write_text(path, text)?; true } catch { _ => false } }
 fn said_installed(data: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.write_out("Garden's server runs in the background now, and the system starts it again by itself.\nIts data is in $data. See `garden service status` and `garden service logs`.\n") ?? (); 0 }
+fn said_started(r: Ran) -> u8 needs { std.sys.Stdio } { if r.code != 0 { return complain("it isn't restarted: ${last_line("${r.output}${r.error}")}") }; std.sys.Stdio.write_out("Garden's server was restarted.\n") ?? (); 0 }
 fn said_removed(data: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.write_out("Garden's server is stopped and won't start again. Its data is still in $data, or wherever --data said.\n") ?? (); 0 }
 fn said_status(up: bool, file: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
     let there = std.sys.Fs.exists(file) ?? false

@@ -51,7 +51,9 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
   # TestFlight updates its own app; the one on GitHub updates itself.
   rm -rf "$out/download"; mkdir -p "$out/download"; ditto "$out/mac/$APP_NAME.app" "$out/download/$APP_NAME.app"; sh garden/mac/updater.sh "$out/download/$APP_NAME.app" "$out/garden"
   sh target/plasma/mac/release.sh "$out/download/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
-  gh release create "$tag" "$zip" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
+  # `garden` alone for a Mac, which says its version. GitHub adds Linux, Windows, the image and the scripts: release.yml.
+  sh garden/version.sh "$tag"; blood build garden.cli.main -o "$out/garden-macos-arm64"; git checkout -q garden/app/name.blood
+  gh release create "$tag" "$zip" "$out/garden-macos-arm64" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
 fi
 for kind in $kinds; do echo "== TestFlight: $kind"; sh target/plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
 [ -z "$failed" ] || stop "failed:$failed"

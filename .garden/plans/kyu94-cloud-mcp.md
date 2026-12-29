@@ -66,7 +66,6 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - iOS doesn't tell an app which certificate authorities it trusts.
 - The MCP runs its commands through `/bin/sh`, and uses `kill`, `ps`, `uname` and `readlink`. Windows has none of these.
 - Garden has a list of private addresses, Tailscale's among them, where it allows plain HTTP.
-- Links with keys are still how a cloud agent joins.
 - Releases have only the Mac app.
 - Blood calls its own Windows support experimental.
 
@@ -127,7 +126,7 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 ### 8. Run in the background
 
 - `garden service install`, `status`, `logs` and `remove`.
-- Use systemd on Linux, a Windows service on Windows, and launchd on a Mac.
+- Use systemd on Linux, a task that starts with the machine on Windows, and launchd on a Mac. A real Windows service must answer Windows' own calls, which a Blood program can't do yet.
 - `garden serve` alone runs in the foreground, for containers and other systems.
 - `garden update` works on all three, and checks the download before using it.
 
@@ -166,6 +165,7 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 
 ### 13. Move our own hub
 
+- This waits until the pull request is merged and released. Links with keys, `garden join` and `GARDEN_HUB` go away right after it, because our own devices still use them.
 - Copy the tickets, results and pictures from jbhs into `garden serve`, and check that nothing is missing. Its Keycloak stays, with the same people.
 - Move the Mac and iPhone over, keep the old hub stopped for a month, then remove it.
 
