@@ -20,8 +20,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from robot.api import logger
-from robot.libraries.BuiltIn import BuiltIn
+try:
+    from robot.api import logger
+    from robot.libraries.BuiltIn import BuiltIn
+except ImportError:  # a machine that only takes part in a test has no Robot
+    logger = BuiltIn = None
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 KEYCLOAK = '26.7.5'
@@ -217,9 +220,9 @@ class Keycloak:
         return fetch(self.near + '/admin/realms/garden' + path, json.dumps(body).encode() if body is not None else None,
                      {'Authorization': 'Bearer ' + t, 'Content-Type': 'application/json'}, method)
 
-    def person(self, name, team=None):
+    def person(self, name, team=None, password=None):
         self.admin('POST', '/users', {'username': name, 'enabled': True, 'email': name + '@example.com', 'firstName': name, 'lastName': name,
-                                      'attributes': {'team': [team]} if team else {}, 'credentials': [{'type': 'password', 'value': name, 'temporary': False}]})
+                                      'attributes': {'team': [team]} if team else {}, 'credentials': [{'type': 'password', 'value': password or name, 'temporary': False}]})
 
     def stop(self):
         if self.p.poll() is None:
@@ -267,9 +270,9 @@ CHROMES = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'goog
            r'C:\Program Files\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe']
 
 
-def picture(title, parts, name):
+def picture(title, parts, name, folder=None):
     """Draws what programs said as a picture, for people who look at a test's result: each part is (heading, text)."""
-    out = BuiltIn().get_variable_value('${OUTPUT DIR}') or os.getcwd()
+    out = folder or BuiltIn().get_variable_value('${OUTPUT DIR}')
     path = os.path.join(out, name + '.png')
     body = ''.join('<h2>%s</h2><pre>%s</pre>' % (html.escape(h), html.escape(t.strip()[:3500])) for h, t in parts)
     page = ('<!doctype html><meta charset=utf-8><style>body{margin:0;padding:28px 32px;font:16px system-ui,sans-serif;background:#fbfbf9;color:#1d1d1b}'
@@ -289,5 +292,6 @@ def picture(title, parts, name):
                         'file:///' + source.replace('\\', '/').lstrip('/')], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     if not os.path.exists(path):
         raise AssertionError('Chrome drew no picture')
-    logger.info('<img src="%s" width="700">' % path, html=True)
+    if not folder:
+        logger.info('<img src="%s" width="700">' % path, html=True)
     return path

@@ -116,6 +116,17 @@ The server starts again by itself, with nothing lost
     Needs A Clean Machine
     It Starts Again By Itself
 
+The same setup works over a private network
+    [Tags]    case:garden/server/networks
+    Needs A Clean Machine
+    The Same Setup On A Private Network
+
+One downloaded file runs the server on Windows, which starts it again by itself
+    [Tags]    case:garden/server/file    case:garden/server/restart    windows
+    ${system}=    Evaluate    platform.system()    modules=platform
+    Skip If    $system != 'Windows'    needs Windows; GitHub's checks run it there
+    One File Is A Server On Windows
+
 *** Keywords ***
 Needs A Clean Machine
     [Documentation]    Built once: the file that a Linux machine would download.

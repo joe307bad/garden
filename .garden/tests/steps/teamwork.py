@@ -371,3 +371,56 @@ class teamwork:
         picture('With the server down, work goes on and is sent later', [
             ('The server is off. An agent on ann\'s machine saves three things in %.1f seconds' % took, away),
             ('The server is back. ann: garden sync', sent), ('bob: garden ticket go', there), ('ann: garden status', back)], 'away')
+
+    # --- Windows as the server's machine
+
+    @keyword
+    def one_file_is_a_server_on_windows(self):
+        """`garden.exe` alone in a folder, started by Windows itself; the test must run as an administrator."""
+        w = self._place()
+        only = os.path.join(w, 'only')
+        os.makedirs(only)
+        exe = shutil.copy(shutil.which('garden'), os.path.join(only, 'garden.exe'))
+        port = servers.free_port()
+        url = 'https://127.0.0.1:%d' % port
+        data = os.path.join(w, 'data')
+
+        def service(*a):
+            # Nothing of what developers have is on the PATH.
+            env = {'SystemRoot': os.environ['SystemRoot'], 'PROGRAMDATA': os.environ['PROGRAMDATA'], 'USERPROFILE': os.environ['USERPROFILE'], 'PATH': os.environ['SystemRoot'] + '\\System32'}
+            r = subprocess.run([exe, 'service', *a], cwd=only, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', timeout=60)
+            return r.stdout
+
+        ann = Machine(w, 'ann')
+        up = lambda: servers.socket.create_connection(('127.0.0.1', port), 1).close() is None
+        try:
+            said = service('install', '--login', self._keycloak().issuer, '--data', data, '--port', str(port), '--name', '127.0.0.1')
+            until('the server answering', up, 40)
+            seen = ann.garden('login', url, ok=False)
+            print_ = re.search(r'(?:[0-9A-F]{2}:){7,}[0-9A-F]{2}', seen)
+            assert print_, seen
+            assert print_.group(0) in service('logs'), 'the server printed another fingerprint: ' + service('logs')
+            signed = ann.login(url, 'ann', None, '--trust', print_.group(0))
+            saved = ann.agent(('save_app', {'id': 'till', 'name': 'Till'}))
+            says(saved, 'server has it')
+            picture('One downloaded file runs the server on a Windows machine', [
+                ('The folder, and garden service install --login KEYCLOAK', '\n'.join(os.listdir(only)) + '\n\n' + said + service('status')),
+                ('Another machine is asked whether it trusts the certificate', seen), ('It signs in', signed), ('An agent on it saves something', saved)], 'file-windows')
+            # Its process ends without a word; Windows starts it again.
+            find = ['powershell', '-NoProfile', '-Command', '(Get-NetTCPConnection -State Listen -LocalPort %d).OwningProcess' % port]
+            pid = subprocess.run(find, capture_output=True, text=True).stdout.strip()
+            subprocess.run(['taskkill', '/F', '/PID', pid], check=True, capture_output=True)
+            again = until('it running again', lambda: (lambda x: x if x and x != pid else None)(subprocess.run(find, capture_output=True, text=True).stdout.strip()), 40, 1)
+            later = ann.agent(('save_app', {'id': 'later', 'name': 'After the Restart'}))
+            says(later, 'server has it')
+            new = Machine(w, 'new')
+            new.garden('login', url, ok=False)
+            new.login(url, 'ann', None, '--trust', print_.group(0))
+            there = new.garden('status')
+            says(there, 'Till', 'After the Restart')
+            picture('On Windows the server starts again by itself, with nothing lost', [
+                ('Its process %s was ended; Windows started %s' % (pid, again), service('status')), ('The machine that was signed in goes on', later),
+                ('A new machine finds everything: garden status', there)], 'restart-windows')
+        finally:
+            logger.info(service('logs'))
+            service('remove')

@@ -216,3 +216,42 @@ class clean_machine:
             assert w in there, there
         shown.append(('A new machine finds everything: garden status', there))
         picture('The server starts again by itself, with nothing lost', shown, 'restart-linux')
+
+    # --- a private network
+
+    @keyword
+    def the_same_setup_on_a_private_network(self):
+        """Two machines on a network of their own: one is set up by the script, at its IP address; an agent on the other
+        signs in there, and does it all from inside."""
+        self._image()
+        name, _ = self._with_docker()
+        net = 'garden-private-%s' % os.urandom(4).hex()
+        docker('network', 'create', '--internal', net)
+        try:
+            docker('network', 'connect', net, name)
+            ip = docker('inspect', '-f', '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % net, name).strip()
+            said = self._sh(name, 'curl -fsSL -o install.sh %sinstall.sh; sh install.sh --address %s --person ann' % (LATEST, ip))
+            password = re.search(r'with the password (\S+)', said).group(1)
+            url = 'http://%s:8437' % ip
+            arch = {'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine(), 'x86_64')
+            docker('build', '-q', '-t', 'garden-test-agent', '-', stdin='FROM python:3.13-alpine\nRUN apk add -q git\n')
+            agent = name + '-agent'
+            docker('run', '-d', '--name', agent, '--network', net, '-v', os.path.join(ROOT, 'target', 'linux', 'garden-' + arch) + ':/usr/local/bin/garden:ro',
+                   '-v', os.path.dirname(os.path.abspath(__file__)) + ':/steps:ro', 'garden-test-agent', 'sleep', '3600')
+            self.names.append(agent)
+            outside = docker('exec', agent, 'sh', '-c', 'wget -q -T 5 -O /dev/null https://github.com 2>&1 && echo "reaches the internet" || echo "no way to the internet"')
+            assert 'no way' in outside, outside
+            work = docker('exec', '-e', 'PYTHONDONTWRITEBYTECODE=1', agent, 'python3', '-c',
+                          "import sys; sys.path.insert(0, '/steps'); import servers\n"
+                          "m = servers.Machine('/w', 'agent')\n"
+                          "print(m.login(%r, 'ann', %r))\n"
+                          "print(m.agent(('save_app', {'id': 'till', 'name': 'Till'})))\n"
+                          "print(m.garden('sync')); print(m.garden('status'))" % (url, password))
+            assert 'server has it' in work and 'Till' in work, work
+            picture('The same setup works over a private network', [
+                ('The network has two machines, and no way out', docker('network', 'inspect', net, '-f', '{{range .Containers}}{{.IPv4Address}}  {{end}}internal: {{.Internal}}') + outside),
+                ('sh install.sh --address ' + ip, hide(said)), ('An agent on the other machine signs in and works', work)], 'networks-private')
+        finally:
+            for n in self.names:
+                docker('network', 'disconnect', '-f', net, n, ok=False)
+            docker('network', 'rm', net, ok=False)
