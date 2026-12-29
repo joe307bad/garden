@@ -127,9 +127,13 @@ class systems:
         self.viewer.login(a['server'], 'ann', a['people']['ann'])
 
         def all_there():
+            """Each has handed in a result and its picture, and nobody is still at it: this server ends with the test."""
             self.viewer.garden('sync')
             self.shown = self.viewer.garden('show', 'shop/pay/card')
-            return all('on ' + x in self.shown for x in ('a Mac', 'Linux', 'Windows'))
+            last = {t['name'].split(' on ')[-1]: t.get('last') for t in self._tests()}
+            there = self._kept()
+            return (all(last.get(x) and {n['file']['name'] for n in last[x]['shots']} & there for x in ('a Mac', 'Linux', 'Windows'))
+                    and 'running: shop' not in self.viewer.garden('status'))
         # A free tunnel slows down whoever asks a lot.
         servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 20)
 
@@ -148,13 +152,20 @@ class systems:
         servers.picture('Agents on Linux, Windows and a Mac work with the same server', [
             ('Signed in at ' + self.address, '\n'.join('%-18s %-9s as %s' % x for x in found)), ('garden status, on a fourth machine', self.viewer.garden('status'))], 'systems')
 
-    @keyword
-    def linux_and_windows_handed_in_pictures(self):
+    def _tests(self):
         import sqlite3
         c = sqlite3.connect(self.viewer.db)
         tests = [json.loads(r[0]) for r in c.execute('select test from tests')]
         c.close()
-        kept = {n.split('.png')[0] + '.png' for _, _, names in os.walk(os.path.join(os.path.dirname(self.viewer.home), 'server')) for n in names}
+        return tests
+
+    def _kept(self):
+        """The pictures that are at the server."""
+        return {n.split('.png')[0] + '.png' for _, _, names in os.walk(os.path.join(os.path.dirname(self.viewer.home), 'server')) for n in names if '.png' in n}
+
+    @keyword
+    def linux_and_windows_handed_in_pictures(self):
+        tests, kept = self._tests(), self._kept()
         for x in ('Linux', 'Windows'):
             last = [t['last'] for t in tests if t['name'].endswith('on ' + x)][0]
             shots = [n['file']['name'] for n in last['shots']]

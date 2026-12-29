@@ -38,6 +38,10 @@ case $1 in
     curl -s --cacert stranger.pem "$url/" >/dev/null && fail "curl took a stranger's certificate"
     # Somebody who doesn't encrypt only hears that they must.
     [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://localhost:$port/login")" = 400 ] || fail "it serves without encryption"
+    # On one processor core, a request often comes while the server still sends its part of the greeting. It once got lost then.
+    one=; if command -v taskset >/dev/null; then taskset -cp 0 $service >/dev/null; one="taskset -c 0"; fi
+    answers=$($one python3 "$root/.garden/tests/steps/greeting.py" "$port" 600 "$work/ca.pem") || fail "requests get lost: $answers"; echo "$answers"
+    [ -z "$one" ] || taskset -cp "0-$(($(nproc --all) - 1))" $service >/dev/null
     # Somebody who connects and says nothing keeps nobody waiting.
     ( sleep 20 | nc 127.0.0.1 $port >/dev/null 2>&1 ) & quiet=$!
     export SSL_CERT_FILE="$work/ca.pem"; on desk garden join "$url/#$(key desk)" >/dev/null || fail "Garden can't join"

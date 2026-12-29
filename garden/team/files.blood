@@ -34,7 +34,7 @@ fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>
         let status = r.status()
         let got = r.read_all_bytes() catch { _ => [] }
         r.close()
-        if !ok { fail garden.records.Error { why: "the server answered $status: ${std.text.from_utf8_lossy(got.view_of())}" } }
+        if !ok { fail garden.records.Error { why: "the server answered $status${sync.core.said(std.text.from_utf8_lossy(got.view_of()))}" } }
         got
     }
 }
