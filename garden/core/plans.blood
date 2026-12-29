@@ -18,7 +18,7 @@ pub fn plan_hash(text: str) -> str {
     sum.update(text.trim())
     std.enc.hex_32(sum.finish())
 }
-fn PlanBook.last(b: PlanBook, place: str, ticket: str) -> Option<str> { for a in b.agreed { if a.place == place && a.ticket == ticket { return .Some(a.hash.clone()) } }; .None }
+pub fn PlanBook.last(b: PlanBook, place: str, ticket: str) -> Option<str> { for a in b.agreed { if a.place == place && a.ticket == ticket { return .Some(a.hash.clone()) } }; .None }
 pub fn PlanBook.met(b: PlanBook, ticket: str) -> bool { for s in b.seen { if s.ticket == ticket { return true } }; false }
 fn PlanBook.knows(b: PlanBook, ticket: str, hash: str) -> bool { for s in b.seen { if s.ticket == ticket && s.hash == hash { return true } }; false }
 pub fn PlanBook.saw(mut b: PlanBook, ticket: str, text: str) {

@@ -50,7 +50,13 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         if git != "" && !same_repo(at.origin, git) { continue }
         let path = "$PLANS/$name"
         if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text); continue }
-        let what = known.decide(at.top, t.id, text, t.plan.text, is_committed(at.top, path))
+        let committed = is_committed(at.top, path)
+        // A new checkout begins with what git has, so an edit there is measured against that.
+        if !committed && known.last(at.top, t.id) is .None {
+            let had = run("git show ${quote("HEAD:$path")}", at.top)
+            if had.code == 0 { known.agree(at.top, t.id, had.output) }
+        }
+        let what = known.decide(at.top, t.id, text, t.plan.text, committed)
         if what == .Leave { continue }
         todo = true
         if !act { continue }

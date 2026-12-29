@@ -18,10 +18,12 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - **Many teams on one server,** on your own and on the production one. A team sees only its own things.
 - **People sign in with Keycloak. There are no keys or links with keys in them.**
 - **Everybody gets a team of their own** the first time they sign in. Managing teams, and organizations above them, is a separate ticket.
+- **One script sets up a server.** It starts Garden together with Keycloak in Docker. The site has the instructions.
+- **An agent's machine signs in with a link.** Run `garden mcp` there, open the link it gives in any browser, and sign in through Keycloak. A new cloud machine needs this once, also when each session gets a new one.
 
 ## Rules
 
-- **The program is one file with no dependencies.** No Docker, Postgres, Java or package manager is needed to run `garden`. Keycloak is the only other part.
+- **The program is one file with no dependencies.** `garden` itself needs no Docker, Postgres, Java or package manager. Keycloak is the only other part, and the install script brings it.
 - **Garden doesn't care about the network.** A server is an address. It can be on the internet, a home network, Tailscale or another VPN, and no code, setting or doc step depends on which.
 - **The same everywhere.** The server and the MCP do the same on Linux, Windows and Mac.
 - **A login is never sent unencrypted,** unless the person who starts the server asks for that.
@@ -29,10 +31,22 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 
 ## How people will use it
 
-- On the server: download `garden`, then run `garden service install --login KEYCLOAK-ADDRESS`. It starts now and after every restart.
-- In the app: type the server's address and press Sign In. A page opens in the browser.
-- For an agent: `garden login ADDRESS` prints a page. Open it on any device, sign in and allow it. From then on `garden mcp` on that machine is signed in.
-- `garden mcp --server ADDRESS`, or `GARDEN_SERVER`, says which server it is. If nobody has signed in there yet, its tools answer with the page to open.
+### Set up a server
+
+- Run one line from the site on a machine with Docker. It asks for the server's address and starts Garden and Keycloak.
+- At the end it prints the address for the apps, and where to add people.
+- Without Docker, or with a Keycloak you already have: download `garden` and run `garden service install --login KEYCLOAK-ADDRESS`.
+
+### Connect the apps
+
+- Type the server's address and press Sign In. A page opens in the browser.
+
+### Connect a cloud agent
+
+- Start `garden mcp --server ADDRESS`, or set `GARDEN_SERVER` for the agent.
+- If the machine isn't signed in, Garden gives a link. The agent shows it to you, because its first tool call answers with it. In a terminal, `garden mcp` prints it too.
+- Paste the link into a browser on any device, sign in through Keycloak, and allow the machine.
+- The agent goes on by itself. That machine stays signed in for as long as it exists.
 
 ## What we have today
 
@@ -84,15 +98,17 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 ### 5. Sign in with Keycloak only
 
 - `garden serve` takes the address of a Keycloak realm, and checks each login against it.
-- Ship the realm's settings as a file, so setting up Keycloak is one import. It has no ready-made `dev` user.
+- Ship the realm's settings as a file, which the install script imports. It has no ready-made `dev` user.
 - Give each person a team of their own at their first sign-in. Build it so that a person can later be in several teams, and a team in an organization.
-- Let the MCP offer the sign-in page in its answers, so an agent can ask a person to open it.
+- When nobody has signed in, every tool of the MCP answers with the link and what to do with it. The next call works as soon as somebody has allowed it, without starting the MCP again.
+- A link works once and for ten minutes. After that the MCP gives a new one.
 - Show the signed-in machines in the app, and let a person sign one out.
 - Take away keys, links with keys, `GARDEN_HUB`, `garden join` and `garden/hub/link.sh`, once our own devices no longer use them.
 
 ### 6. Encryption
 
-- `garden serve` serves HTTPS with a certificate you give it, or lets a cloud host or reverse proxy do it.
+- With the install script, the web server in front does this, so the script doesn't wait for the rest of this step.
+- Without the script, `garden serve` serves HTTPS with a certificate you give it, or lets a cloud host or reverse proxy do it.
 - Without a domain name it makes its own certificate. The app shows its fingerprint once, and the person confirms it.
 - Remove the list of private addresses. Plain HTTP works only when the server was started with a flag for it, and the app says so.
 
@@ -115,20 +131,41 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Show which machines and agents are working, each machine's system, what it is running, and which step it is on.
 - Say "server" everywhere, not "hub".
 
-### 10. Release it
+### 10. One script that sets up a server
+
+- `install.sh` for Linux and Mac, and `install.ps1` for Windows. Each needs only Docker, and says how to get it if it is missing.
+- It asks for the address, makes every password itself, and keeps them in one folder that only its owner can read.
+- It starts Garden, Keycloak, Keycloak's database and a small web server in front. With a domain name, that web server gets a normal certificate by itself and renews it.
+- Garden and Keycloak share one address, so there is one name to set up and one port to open.
+- It imports Garden's realm, makes the first person's account, and prints how they sign in.
+- Without a domain name it still works on a private network. It says plainly what isn't encrypted then.
+- Running it again updates everything and keeps the data. It can also show the status, make a backup, restore one and remove everything, and it asks before it deletes data.
+
+### 11. Release it
 
 - Every GitHub release has `garden` for Linux x86_64 and arm64, Windows x86_64 and Mac, with checksums.
+- Each release also has a Docker image for Linux x86_64 and arm64, which the script uses.
 - Linux builds in a container on this Mac. Windows needs a Windows machine for the last step, so GitHub's Windows runner builds it.
-- Docs: put it on a server, set up Keycloak, connect an agent, and set up a Claude cloud environment.
 
-### 11. Move our own hub
+### 12. Instructions on the site
+
+- **Host Garden yourself:** the one line to run, what the script does, what the machine needs, and adding people.
+- **Look after it:** updates, backups, restoring, moving to another machine, and removing it.
+- **Without the script:** the `garden` file as a service, with your own Keycloak.
+- **Connect the apps,** and what changing the server deletes.
+- **Connect a cloud agent:** `garden mcp`, the link and the browser, with a Claude cloud environment as the example.
+- Replace the pages about hubs, links and keys.
+- Check the instructions by following them word for word on a clean machine.
+
+### 13. Move our own hub
 
 - Copy the tickets, results and pictures from jbhs into `garden serve`, and check that nothing is missing. Its Keycloak stays, with the same people.
 - Move the Mac and iPhone over, keep the old hub stopped for a month, then remove it.
 
 ## How we prove it
 
-- Start the server on a clean Linux machine and a clean Windows machine, with nothing installed but `garden`, and a Keycloak elsewhere.
+- Run the install script on a clean Linux machine with Docker, and sign in from the iPhone within ten minutes of starting.
+- Start the server without the script on a clean Linux machine and a clean Windows machine, with nothing installed but `garden`, and a Keycloak elsewhere.
 - Run an agent on Linux and one on Windows at the same time, and follow both on the iPhone and the Mac.
 - Sign in as two people on one server, and see that neither finds anything of the other's.
 - Do it once over the internet and once over a private network, with the same steps.
@@ -136,10 +173,13 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 
 ## Proposed acceptance criteria
 
-- One downloaded file runs the server on clean Linux and Windows machines, with only a Keycloak address to give it.
+- One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in.
+- Running the script again updates the server and keeps its data.
+- The site explains how to host Garden, and a person who follows it needs nothing else.
+- Without the script, one downloaded file runs the server on clean Linux and Windows machines, with only a Keycloak address to give it.
 - The server starts again by itself after a restart, with nothing lost.
 - The Mac and iPhone apps connect with the server's address and a sign-in, and no key.
-- An agent's machine signs in with a page that is opened on another device.
+- On a new cloud machine, `garden mcp` gives a link. Once somebody opens it in a browser and signs in through Keycloak, the agent goes on without a restart.
 - A person's first sign-in gives them a team of their own, and other teams can't see into it.
 - Changing the server asks first, then leaves nothing of the old one on the device.
 - `garden mcp` works on Linux, Windows and Mac against the same server.
@@ -155,8 +195,3 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Start agents. People start them, and Garden shows what they do.
 - Manage teams and organizations. That is its own ticket.
 - Set up the production server.
-
-## Decisions for Joe
-
-- Keycloak is a Java program with a database of its own, so it can't be inside the `garden` file. This plan has people who host Garden run Keycloak themselves, and give Garden its address. Is that fine?
-- A Claude cloud session can start on a new machine each time. Without keys, somebody has to open the sign-in page for each new machine. Is that fine to start with?
