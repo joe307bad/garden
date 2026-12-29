@@ -31,11 +31,11 @@ pub struct Model {
     pub tracked: Tracked = Tracked {}
 }
 
-/// What Track shows on this device: every application but the `hidden` ones, so a new one shows,
+/// What Track shows on this device: every application, or only the `chosen` ones if any are,
 /// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub hidden: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
+pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -66,7 +66,7 @@ pub const SYNC: u32 = 25
 /// Takes the toast away.
 pub const HIDE: u32 = 26
 /// What Track shows, and how it is sorted. For `TRACK_APP` and `TRACK_FOLD`, `arg` is twice the
-/// application's place on Track, and one more to show or open it. `TRACK_SORT` with the sort in use
+/// application's place on Track, and one more to choose or open it. `TRACK_SORT` with the sort in use
 /// turns it round. All are kept on this device: see `Tracked`.
 pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
@@ -706,7 +706,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
-        let on = !garden.core.among(m.tracked.hidden, apps[i])
+        let on = garden.core.among(m.tracked.chosen, apps[i])
         line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 0 } else { 1 }) } })
     } }
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
@@ -747,9 +747,17 @@ fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
     (n, mine.len())
 }
 
+/// Whether Track shows an application: all of them until some are chosen. One that was chosen and has
+/// no tickets any more doesn't count, for nobody could turn it off.
+fn lets_through(m: Model, app: str) -> bool {
+    if garden.core.among(m.tracked.chosen, app) { return true }
+    for x in track_apps(m) { if garden.core.among(m.tracked.chosen, x) { return false } }
+    true
+}
+
 /// One application's tickets that the filters let through, by number, in the order chosen.
 fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
-    if garden.core.among(m.tracked.hidden, app) { return [] }
+    if !lets_through(m, app) { return [] }
     // Each with what it is sorted by: a time or a share done, or a name.
     let rows: Vec<(u64, u64, str)> = []
     for i in 0..m.board.tickets.len() {
@@ -1036,11 +1044,12 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
             let apps = track_apps(m)
             let i = msg.arg / 2
             if i < apps.len() {
-                let was = if msg.kind == TRACK_APP { m.tracked.hidden.clone() } else { m.tracked.folded.clone() }
+                let was = if msg.kind == TRACK_APP { m.tracked.chosen.clone() } else { m.tracked.folded.clone() }
                 let left: Vec<str> = []
                 for x in was { if x != apps[i] { left.push(x.clone()) } }
-                if msg.arg % 2 == 0 { left.push(apps[i].clone()) }
-                if msg.kind == TRACK_APP { m.tracked.hidden = left } else { m.tracked.folded = left }
+                // What is kept is which are chosen, but which are closed.
+                if (msg.arg % 2 == 1) == (msg.kind == TRACK_APP) { left.push(apps[i].clone()) }
+                if msg.kind == TRACK_APP { m.tracked.chosen = left } else { m.tracked.folded = left }
             }
         }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
@@ -1462,7 +1471,7 @@ fn tracked(m: Model) -> Vec<str> {
     out
 }
 
-test "Track groups tickets by application, and any of them can be hidden, folded, narrowed and sorted" {
+test "Track groups tickets by application, and any of them can be chosen, folded, narrowed and sorted" {
     let passed = garden.core.Standing { gate: "g", name: "G", passed: true, why: "" }
     let gate = garden.core.Gate { id: "g", name: "G", needs: "criteria" }
     let other = garden.core.Gate { id: "h", name: "H", needs: "cases" }
@@ -1495,12 +1504,21 @@ test "Track groups tickets by application, and any of them can be hidden, folded
     on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 0 })
     assert tracked(m)[0] == "Shop, 0 of 3 all green: closed" && plasma.audit(draw(m)) == []
     on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 1 })
-    // Any number of applications can be turned off, and on again.
-    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 0 })
-    assert tracked(m) == ["Blog, 1 of 1 all green: Write"] && m.tracked.hidden == ["shop"]
-    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 2 })
+    // Nothing is chosen at first, and everything shows. Any number of applications can be chosen.
+    assert m.tracked.chosen.is_empty() && tracked(m).len() == 2
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 3 })
+    assert tracked(m) == ["Blog, 1 of 1 all green: Write"] && m.tracked.chosen == ["blog"]
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 1 })
     assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket fits") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 0 })
     on(mut m, plasma.Msg { kind: TRACK_APP, arg: 1 })
-    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 18 })
-    assert tracked(m).len() == 1 && m.tracked.hidden == ["blog"] && m.path() == "track" && plasma.audit(draw(m)) == []
+    assert tracked(m).len() == 2 && m.tracked.chosen.len() == 2
+    // Once none is chosen any more, everything shows again.
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 0 })
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 2 })
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 19 })
+    assert tracked(m).len() == 2 && m.tracked.chosen.is_empty() && m.path() == "track" && plasma.audit(draw(m)) == []
+    // One that is gone doesn't hide the others.
+    m.tracked.chosen = ["gone"]
+    assert tracked(m).len() == 2
 }
