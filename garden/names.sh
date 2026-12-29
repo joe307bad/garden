@@ -4,4 +4,4 @@ APP_NAME=$(sed -n 's/^pub const NAME: str = "\(.*\)"$/\1/p' garden/app/name.bloo
 # Uploads are 0.0.N, where N is also the build number; only `main` counts it.
 APP_VERSION=${APP_VERSION:-$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' garden/app/name.blood)}
 APP_ID=${APP_ID:-com.joebad.garden}
-APP_FILES="catalog.toml $(ls docs/records/*.json | tr '\n' ' ')"
+APP_FILES="$(ls docs/records/*.json | tr '\n' ' ')"
