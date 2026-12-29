@@ -36,7 +36,11 @@ Stay Behind
     [Documentation]    Mac windows open behind all others, and never take the keyboard: somebody may be working here.
     Set Environment Variable    PLASMA_BEHIND    1
 
-Needs Docker
+Needs Linux
+    [Documentation]    The hub is a Linux server on its machine's own network. A Mac's Docker, or an emulated
+    ...                processor, can't stand in for that. GitHub's checks run these tests on every push.
+    ${system}=    Run Process    uname    -sm
+    Skip If    $system.stdout.strip() != 'Linux x86_64'    needs Linux on x86-64; GitHub's checks run it on every push
     ${r}=    Run Process    docker    info    stderr=STDOUT    timeout=20s
     Skip If    ${r.rc} != 0    needs Docker, which isn't running here
 

@@ -1,6 +1,6 @@
 *** Settings ***
-Documentation     Garden in a team, with a real hub. All but the last two need Docker and target/{bin/marrow,sync-service,marrow-init}
-...               built for Linux; without Docker they are skipped.
+Documentation     Garden in a team, with a real hub. All but the last two need Linux with Docker, and target/{bin/marrow,sync-service,marrow-init};
+...               elsewhere they are skipped.
 Resource          steps/garden.resource
 Suite Setup       Build Garden
 
@@ -11,27 +11,27 @@ ${HUB}            container
 *** Test Cases ***
 A team's Gardens share what they know, and a stranger sees nothing
     [Tags]    case:garden/team/share
-    Needs Docker
+    Needs Linux
     Check    hub.sh    share
 
 People sign in, and each sees only their own team
     [Tags]    case:garden/team/login
-    Needs Docker
+    Needs Linux
     Check    login.sh    ${HUB}
 
 Nothing is lost while the hub is away or restarts
     [Tags]    case:garden/team/offline
-    Needs Docker
+    Needs Linux
     Check    hub.sh    offline
 
 One file boots the hub on Marrow, and it loses nothing
     [Tags]    case:garden/team/marrow
-    Needs Docker
+    Needs Linux
     Check    marrow.sh    ${HUB}
 
 The hub comes back after its machine restarts
     [Tags]    case:garden/team/early
-    Needs Docker
+    Needs Linux
     Check    hub.sh    early
 
 A renamed application's code still builds
