@@ -19,7 +19,7 @@ fn plan_files(top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
 }
 
 /// Whether a file is just as git's newest commit here has it.
-fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Clock } { run("git ls-files --error-unmatch -- ${quote(path)} >/dev/null 2>&1 && git diff --quiet HEAD -- ${quote(path)}", top).code == 0 }
+fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Clock } { git(["ls-files", "--error-unmatch", "--", path.clone()], top).code == 0 && git(["diff", "--quiet", "HEAD", "--", path.clone()], top).code == 0 }
 
 /// Looks once, and answers whether a ticket changed. Only when there is something to do does it
 /// take the lock, and then it looks again.
@@ -46,14 +46,14 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         if garden.core.among(filed, t.id) { continue }
         filed.push(t.id.clone())
         let a = g.app(t.app) ?? continue
-        let git = g.apps[a].project.git.clone()
-        if git != "" && !same_repo(at.origin, git) { continue }
+        let address = g.apps[a].project.git.clone()
+        if address != "" && !same_repo(at.origin, address) { continue }
         let path = "$PLANS/$name"
         if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text); continue }
         let committed = is_committed(at.top, path)
         // A new checkout begins with what git has, so an edit there is measured against that.
         if !committed && known.last(at.top, t.id) is .None {
-            let had = run("git show ${quote("HEAD:$path")}", at.top)
+            let had = git(["show", "HEAD:$path"], at.top)
             if had.code == 0 { known.agree(at.top, t.id, had.output) }
         }
         let what = known.decide(at.top, t.id, text, t.plan.text, committed)
@@ -78,7 +78,7 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         todo = true
         if !act { continue }
         let path = "$PLANS/${t.id}.md"
-        if run("git log --all --format=%H -1 -- ${quote(path)}", at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
+        if git(["log", "--all", "--format=%H", "-1", "--", path.clone()], at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
         known.agree(at.top, t.id, t.plan.text)
     }
     if known != was {

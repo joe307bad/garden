@@ -17,30 +17,55 @@ struct Ran { code: i64, output: str, error: str }
 
 fn words(line: str) -> Vec<str> { let out: Vec<str> = []; for w in line.split(" ") { if w != "" { out.push(w.clone()) } }; out }
 
-/// Runs a line in a shell, in `dir` or here.
-fn run(line: str, dir: str = "", limit_ns: u64 = 120_000_000_000) -> Ran needs { std.sys.Process, std.sys.Clock } {
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args.push("-c")
-    cmd.args.push(line.clone())
+/// Starts a program directly, in `dir` or here, with exactly these arguments.
+fn start(program: str, args: Vec<str>, dir: str = "", limit_ns: u64 = 120_000_000_000) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
     cmd.timeout_ns = limit_ns
     cmd.cwd = dir.clone()
     let done = std.sys.Process.run_status(cmd) catch { e => return Ran { code: -1, output: "", error: "$e" } }
     let code: i64 = match done.status { .Code { code } => code.to_i64(), .Signal { number } => 128 + number.to_i64(), .Unknown => -1 }
     Ran { code, output: done.stdout, error: done.stderr }
 }
+fn git(args: Vec<str>, dir: str = "") -> Ran needs { std.sys.Process, std.sys.Clock } { start("git", args, dir) }
+
+/// A shell for the lines in `garden.toml`. Windows has none of its own, but Git for Windows brings one.
+fn shell() -> str needs { std.sys.Process, std.sys.Clock } {
+    if !on_windows() { return "/bin/sh" }
+    let at = forward(last_line(git(["--exec-path"]).output))
+    for tail in ["/mingw64/libexec/git-core", "/clangarm64/libexec/git-core", "/libexec/git-core"] { if at.ends_with(tail) { return "${at[..at.len() - tail.len()]}/bin/sh.exe" } }
+    "sh"
+}
+/// Runs a line in a shell, in `dir` or here.
+fn run(line: str, dir: str = "", limit_ns: u64 = 120_000_000_000) -> Ran needs { std.sys.Process, std.sys.Clock } { start(shell(), ["-c", line.clone()], dir, limit_ns) }
 fn last_line(text: str) -> str { garden.core.last_line(text) }
+
+fn on_windows() -> bool { std.os.target() is .Windows }
+/// Windows takes `/` too, and git, Robot and Garden then agree on what a file is called.
+fn forward(path: str) -> str { if path.contains("\\") && (path.len() > 1 && path.byte(1) == 58 || !path.contains("/")) { path.replace("\\", "/") } else { path.clone() } }
+fn is_whole(path: str) -> bool { path.starts_with("/") || path.len() > 2 && path.byte(1) == 58 && (path.byte(2) == 47 || path.byte(2) == 92) }
+/// Where a person's own files are.
+fn home() -> str needs { std.sys.Env } {
+    let set = std.os.env("HOME") ?? ""
+    if set == "" { set = std.os.env("USERPROFILE") ?? "" }
+    if set == "" { "." } else { forward(set) }
+}
+/// `C:/Users/me` as the shell on Windows writes it, where `:` keeps the folders of PATH apart.
+fn for_shell(path: str) -> str { if path.len() > 2 && path.byte(1) == 58 { "/${path[..1].lower()}${path[2..]}" } else { path.clone() } }
 
 /// Quoted for a shell, whatever it holds.
 fn quote(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
 
-/// What this machine is called in queues and results.
-fn machine_name() -> str needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let given = std.os.env("GARDEN_MACHINE") ?? ""
-    if given != "" { return given }
-    let host = last_line(run("uname -n").output)
+fn host_name() -> str needs { std.sys.Env } {
+    let host = std.sys.Env.hostname() catch { _ => "" }
     if host.ends_with(".local") { host[..host.len() - 6].clone() } else if host == "" { "unnamed" } else { host }
 }
-fn system() -> str needs { std.sys.Process, std.sys.Clock } { if last_line(run("uname -s").output) == "Darwin" { "mac" } else { "linux" } }
+/// What this machine is called in queues and results.
+fn machine_name() -> str needs { std.sys.Env } {
+    let given = std.os.env("GARDEN_MACHINE") ?? ""
+    if given != "" { given } else { host_name() }
+}
+fn system() -> str { match std.os.target() { .MacOs => "mac", .Windows => "windows", _ => "linux" } }
 
 /// The same repository, however its address is written.
 fn same_repo(a: str, b: str) -> bool { a != "" && b != "" && repo(a) == repo(b) }
@@ -60,15 +85,15 @@ fn env_name(app: str, what: str) -> str { "GARDEN_${what}_${app.upper().replace(
 fn overridden(app: str, what: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let given = std.os.env(env_name(app, what.upper())) ?? ""
     if given != "" { return given }
-    let file = std.os.env("GARDEN_PLACES") ?? "${std.os.env("HOME") ?? "."}/.garden/places.toml"
+    let file = std.os.env("GARDEN_PLACES") ?? "${home()}/.garden/places.toml"
     let text = std.sys.Fs.read_text(file) catch { _ => return "" }
     let doc = toml.parse(text) catch { _ => return "" }
     let t = doc.get(app) ?? return ""
     t.get_str(what) ?? ""
 }
 
-fn top_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { let r = run("git rev-parse --show-toplevel", dir); if r.code == 0 { last_line(r.output) } else { "" } }
-fn origin_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { last_line(run("git remote get-url origin", dir).output) }
+fn top_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { let r = git(["rev-parse", "--show-toplevel"], dir); if r.code == 0 { last_line(r.output) } else { "" } }
+fn origin_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { last_line(git(["remote", "get-url", "origin"], dir).output) }
 
 fn within(top: str, folder: str) -> str { if folder == "" { top.clone() } else { "$top/$folder" } }
 
@@ -121,6 +146,12 @@ fn read_tests(a: garden.core.App, dir: str) -> Vec<garden.core.Test> needs { std
         for t in garden.core.tests_in(a.id.clone(), f.clone(), text.clone()) { out.push(t.clone()) }
     }
     out
+}
+
+test "paths from Windows" {
+    assert forward("D:\\a\\b.robot") == "D:/a/b.robot" && forward("a\\b.png") == "a/b.png" && forward("/tmp/odd\\name") == "/tmp/odd\\name"
+    assert is_whole("/a") && is_whole("C:\\a") && is_whole("C:/a") && !is_whole("a/b") && !is_whole("")
+    assert for_shell("C:/Users/me") == "/c/Users/me" && for_shell("/Users/me") == "/Users/me"
 }
 
 test "each product's tests are beside its own garden.toml" {

@@ -125,6 +125,7 @@ pub fn main() -> u8 {
         if argv.is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
         match argv[0] {
             "mcp" => return serve(argv)
+            "serve" => return serve_team(argv)
             "status" | "show" | "tickets" | "ticket" => return look(argv)
             "sync" => return share(argv)
             "join" => return join(argv)

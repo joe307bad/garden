@@ -73,7 +73,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
 
 fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
     let given = option(argv, "--db", std.os.env("GARDEN_DB") ?? "")
-    if given != "" { given } else { "${std.os.env("HOME") ?? "."}/.garden/garden.db" }
+    if given != "" { given } else { "${home()}/.garden/garden.db" }
 }
 fn open(argv: Vec<str>) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let path = book_path(argv)
@@ -369,7 +369,7 @@ fn message_of(a: garden.core.App, commit: str, project: str) -> str needs { std.
         let found = try garden.team.commit_of(s.repo, commit, token())
         match found { .Ok(c) => return c.message.clone(), .Err(_) => {} }
     }
-    let r = run("git log -1 --format=%B ${quote(commit)}", project)
+    let r = git(["log", "-1", "--format=%B", commit.clone()], project)
     if r.code == 0 { r.output.trim().clone() } else { "" }
 }
 
@@ -377,7 +377,11 @@ fn one_of(path: str, ticket: str) fails { garden.core.Invalid } { if (path == ""
 
 // The queue.
 
-fn alive(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } { pid == 0 || run("kill -0 $pid").code == 0 }
+fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    if pid == 0 { return true }
+    // Asked nothing: only whether it is there. Somebody else's says no, but it is there.
+    try { std.sys.Process.kill(pid, 0)?; true } catch { e => e.code != std.os.ESRCH }
+}
 
 /// Turns on this machine whose Garden MCP has gone end by themselves.
 fn tidy(mut book: garden.records.Book, machine: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { garden.records.Error } {
@@ -390,13 +394,9 @@ fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.
     .None
 }
 
-fn whole(path: str) -> str needs { std.sys.Process, std.sys.Clock } { if path.starts_with("/") { path.clone() } else { "${last_line(run("pwd").output)}/$path" } }
+fn whole(path: str) -> str needs { std.sys.Fs } { if is_whole(path) { path.clone() } else { "${forward(std.sys.Fs.resolve(".") ?? ".")}/$path" } }
 /// This very program, for the listener to say how a run goes, or `garden` when that can't be told.
-fn own_path() -> str needs { std.sys.Process, std.sys.Clock } {
-    let pid = std.sys.Process.pid()
-    let found = last_line(run("if [ -e /proc/$pid/exe ]; then readlink /proc/$pid/exe; else p=$$(ps -o comm= -p $pid); case $$p in /*) echo \"$$p\" ;; */*) echo \"$$PWD/$$p\" ;; *) command -v \"$$p\" ;; esac; fi").output)
-    if found == "" { "garden" } else { found }
-}
+fn own_path() -> str needs { std.sys.Process } { forward(std.sys.Process.self_path() ?? "garden") }
 
 fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { garden.core.Invalid } {
     let path = "${std.path.parent(book_path(argv)) ?? "."}/robot/$LISTENER_NAME"
@@ -422,8 +422,8 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let p = places(a)?
     let found = read_tests(a, p.tests)
     let _ = book.found_tests(a.id, found) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
-    let branch = if x.branch != "" { x.branch.clone() } else { last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output) }
-    let commit = if x.commit != "" { x.commit.clone() } else { last_line(run("git rev-parse HEAD", p.project).output) }
+    let branch = if x.branch != "" { x.branch.clone() } else { last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output) }
+    let commit = if x.commit != "" { x.commit.clone() } else { last_line(git(["rev-parse", "HEAD"], p.project).output) }
     book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
     tidy(mut book, machine) catch { e => fail sorry(e) }
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
@@ -446,7 +446,18 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let tests_dir = p.tests.clone()
     let lines = "It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}GARDEN_TURN=${t.id} GARDEN_DB=${quote(whole(book_path(argv)))} GARDEN_BIN=${quote(own_path())} robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
+    let env = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}"
+    if on_windows() {
+        // For PowerShell; Garden's own quoting is right for it as long as nothing holds a quote.
+        lines.push("  cd ${quote(p.project)}; ")
+        if had.path != "" { lines.push("$$env:PATH = ${quote("${had.path};")} + $$env:PATH; ") }
+        for (k, v) in env { lines.push("$$env:$k = ${quote(v)}; ") }
+    } else {
+        lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}")
+        for (k, v) in env { lines.push("$k=${quote(v)} ") }
+    }
+    lines.push("robot $robot\n")
     lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn while you fix and rerun; call end_run when you are done.")
     lines
 }
@@ -506,7 +517,7 @@ fn keep_picture(mut book: garden.records.Book, argv: Vec<str>, path: str, step: 
     shots.push(garden.core.Shot { file: f, step: step.clone(), at_ms })
 }
 
-fn beside(dir: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { "$dir/$path" } }
+fn beside(dir: str, path: str) -> str { if is_whole(path) { path.clone() } else { "$dir/${forward(path)}" } }
 
 fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let given: u64 = 0
@@ -532,16 +543,17 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let (commit, branch, ticket) = match turn {
         .Some(t) => (t.commit.clone(), t.branch.clone(), if x.ticket != "" { x.ticket.clone() } else { t.ticket.clone() })
-        .None => (last_line(run("git rev-parse HEAD", p.project).output), last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output), x.ticket.clone())
+        .None => (last_line(git(["rev-parse", "HEAD"], p.project).output), last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output), x.ticket.clone())
     }
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
+    let here_ = read_tests(a, p.tests)
     let message = message_of(a, commit, p.project)
     let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let skipped: Vec<str> = []
     for f in found {
-        let rel = if f.source.starts_with("${p.tests}/") { f.source[p.tests.len() + 1..].clone() } else { std.path.file_name(f.source) ?? f.source.clone() }
+        let rel = file_of(forward(f.source), p.tests, here_)
         // One that was skipped didn't run, so it says nothing: what was known of it stays. Before 0.0.7
         // Garden took it for a failure, with the same reason; that is taken back.
         if f.skipped {
@@ -573,6 +585,22 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     if trouble != "" { out.push(" Pictures aren't at the hub yet: $trouble.") }
     if skipped.len() > 0 { out.push("\n${skipped.len()} didn't run, and nothing is recorded of them:"); for x in skipped { out.push(x) } }
     out
+}
+
+/// A test's file as the application names it: from the top of the tests' folder. Results may come from
+/// another machine, where that folder is somewhere else.
+fn file_of(source: str, folder: str, known: Vec<garden.core.Test>) -> str {
+    if source.starts_with("$folder/") { return source[folder.len() + 1..].clone() }
+    let best = ""
+    for t in known { if t.file.len() > best.len() && source.ends_with("/${t.file}") { best = t.file.clone() } }
+    if best != "" { best } else { std.path.file_name(source) ?? source.clone() }
+}
+
+test "a test is the same one, whichever machine it ran on" {
+    let known: Vec<garden.core.Test> = [garden.core.Test { id: "1", app: "a", name: "x", file: "server.robot" }, garden.core.Test { id: "2", app: "a", name: "x", file: "deep/server.robot" }]
+    assert file_of("/r/tests/deep/server.robot", "/r/tests", known) == "deep/server.robot"
+    assert file_of(forward("D:\\a\\r\\.garden\\tests\\server.robot"), "/r/tests", known) == "server.robot"
+    assert file_of(forward("D:\\a\\tests\\deep\\server.robot"), "/r/tests", known) == "deep/server.robot"
 }
 
 /// Keeps the newest run of each test and every run a ticket relies on, and lets the rest go,
@@ -610,7 +638,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
-    let commit = try { last_line(run("git rev-parse HEAD", places(a)?.project).output) } catch { _ => "" }
+    let commit = try { last_line(git(["rev-parse", "HEAD"], places(a)?.project).output) } catch { _ => "" }
     let e = garden.core.Evidence { gate: x.gate.clone(), commit, at: now(), machine: machine_name() }
     if x.number is .Some(v) { e.value = v }
     if x.picture != "" { let (f, _) = garden.team.keep_file(mut book, book_path(argv), x.picture, x.gate) catch { err => fail garden.core.Invalid { at: x.picture.clone(), why: err.why.clone() } }; e.file = .Some(f) }
@@ -645,7 +673,8 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
             .Err(e) => note.push(" GitHub didn't say the pull request's newest commit (${e.why}), so the last one known counts.")
         }
     } else if t.branch != "" {
-        let r = run("git rev-parse ${quote("origin/${t.branch}")} 2>/dev/null || git rev-parse ${quote(t.branch)}", where_.project)
+        let r = git(["rev-parse", "--verify", "-q", "origin/${t.branch}"], where_.project)
+        if r.code != 0 { r = git(["rev-parse", "--verify", "-q", t.branch.clone()], where_.project) }
         if r.code == 0 { head = last_line(r.output) }
     }
     let tests = book.tests() catch { e => fail sorry(e) }
