@@ -53,7 +53,7 @@ def until(what, look, seconds=30, every=0.25):
 
 def fetch(url, data=None, headers=None, method=None, opener=None):
     r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with (opener.open if opener else urllib.request.urlopen)(r, timeout=20) as a:
+    with (opener.open if opener else urllib.request.urlopen)(r, timeout=60) as a:
         return a.read().decode('utf-8', 'replace')
 
 
@@ -171,7 +171,7 @@ class Machine:
                 except Exception:
                     p.kill()
                     raise
-        p.wait(60)
+        p.wait(120)
         text = ''.join(out)
         if p.returncode:
             raise AssertionError('garden login: ' + text)

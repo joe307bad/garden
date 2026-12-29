@@ -144,11 +144,14 @@ fn device_system() -> str { match std.os.target() { .MacOs => "mac", .Windows =>
 /// once: an answer that is given up on is lost, and the person has to start again.
 const ANSWER: u64 = 20000
 
-/// Whether somebody has signed in on the page by now. If so, this device is in their team.
+/// Whether somebody has signed in on the page by now. If so, this device is in their team. When this fails
+/// but `signing_in` still has the page, the server only didn't answer: ask again.
 pub fn finish(mut b: garden.records.Book, patience: u64, about: Named = Named {}) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let l = b.signing_in()? ?? return false
     if wall() > l.until { b.begin_login(.None)?; fail garden.records.Error { why: "nobody signed in for ten minutes; sign in again" } }
     let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("device_code", l.secret.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")], patience, ANSWER, pin_for(mut b, l.url, l.issuer)?)?
+    // What stands in front of a server says this while the server is away. It is no answer to the login.
+    if status >= 500 { fail garden.records.Error { why: "the server can't check logins right now (it answered $status)" } }
     if status != 200 {
         let r = std.json.decode<Refused>(text) catch { _ => Refused {} }
         if r.error == "authorization_pending" || r.error == "slow_down" { return false }

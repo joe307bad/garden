@@ -61,6 +61,11 @@ A new cloud machine gives a link, and goes on once somebody has signed in with i
     Needs Java
     A Cloud Machine Gives A Link
 
+A sign-in goes on when the server answers badly for a moment
+    [Tags]    case:garden/server/link
+    Needs Java
+    A Sign In Survives Answers That Fail
+
 A first sign-in gives a person a team of their own, which others can't see into
     [Tags]    case:garden/server/first
     Needs Java

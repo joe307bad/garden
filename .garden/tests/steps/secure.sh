@@ -64,7 +64,7 @@ case $1 in
     # With the list it brings, which doesn't have this test's authority, it refuses the server.
     start "" team; n=0; until [ -n "$(sqlite3 -cmd '.timeout 3000' "$book" 'select trouble from team')" ]; do n=$((n+1)); [ $n -lt 30 ] || fail "the app doesn't say that it refuses"; sleep 1; done
     [ "$(got)" = 0 ] || fail "the app took a stranger's certificate"
-    start "$work/ca.pem" team; n=0; until [ "$(got)" = 1 ]; do n=$((n+1)); [ $n -lt 30 ] || fail "nothing came over HTTPS: $(sqlite3 "$book" 'select trouble from team')"; sleep 1; done
+    start "$work/ca.pem" team; n=0; until [ "$(got)" = 1 ]; do n=$((n+1)); [ $n -lt 90 ] || fail "nothing came over HTTPS: $(sqlite3 "$book" 'select trouble from team')"; sleep 1; done
     sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-https.png" 2>/dev/null; start "$work/ca.pem" apps; sleep 3; xcrun simctl io "$phone" screenshot "$out/garden-phone-https-apps.png" 2>/dev/null ;;
   *) fail "there is no test $1" ;;
 esac

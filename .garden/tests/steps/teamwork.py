@@ -119,7 +119,7 @@ class teamwork:
     def end_the_test(self):
         """Stops what one test started."""
         for x in reversed(self.running):
-            x.quit() if isinstance(x, MacApp) else x.close() if isinstance(x, servers.Session) else x.stop(True)
+            x.quit() if isinstance(x, MacApp) else x.close() if isinstance(x, servers.Session) else x.stop(True) if isinstance(x, Server) else x.stop()
         self.running = []
 
     @keyword
@@ -202,6 +202,65 @@ class teamwork:
             ('The agent\'s first call on the cloud machine: status', first),
             ('Somebody signs in on that page. The same session, %.0f seconds later: status' % took, then),
             ('What it then saved, seen on the desk: garden show till', there)], 'link')
+
+    @keyword
+    def a_sign_in_survives_answers_that_fail(self):
+        """Two of the questions whether somebody has signed in get no good answer: a proxy's 502, then a line that breaks."""
+        import http.server
+        import threading
+        import urllib.error
+        import urllib.request
+        w = self._place()
+        asked = []
+
+        class Straight(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a):
+                return None
+
+        class Proxy(http.server.BaseHTTPRequestHandler):
+            def answer(self):
+                data = self.rfile.read(int(self.headers.get('Content-Length') or 0)) or None
+                if self.path.endswith('/token') and data and b'device_code' in data:
+                    asked.append(1)
+                    if len(asked) == 1:
+                        return self.send_error(502)
+                    if len(asked) == 2:
+                        return self.connection.close()
+                r = urllib.request.Request(k.near + self.path, data=data, method=self.command, headers={a: b for a, b in self.headers.items() if a.lower() not in ('connection', 'accept-encoding')})
+                try:
+                    a = urllib.request.build_opener(Straight).open(r, timeout=30)
+                except urllib.error.HTTPError as e:
+                    a = e
+                body = a.read()
+                self.send_response(a.status)
+                for name, value in a.headers.items():
+                    if name.lower() not in ('transfer-encoding', 'content-length', 'connection'):
+                        self.send_header(name, value)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            do_GET = do_POST = answer
+
+            def log_message(self, *a):
+                pass
+
+        front = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Proxy)
+        os.makedirs(os.path.join(w, 'login'))
+        k = Keycloak(os.path.join(w, 'login'), address='http://127.0.0.1:%d' % front.server_port)
+        self.running.append(k)
+        threading.Thread(target=front.serve_forever, daemon=True).start()
+        try:
+            k.ready()
+            k.person('ann', 'home')
+            s = Server(os.path.join(w, 'server'), k.issuer, None, '--listen', '127.0.0.1', '--plain', '--login-inside', k.near + '/realms/garden').start()
+            self.running.append(s)
+            said = Machine(w, 'desk').login(s.url, 'ann')
+        finally:
+            front.shutdown()
+        says(said, 'signed in at', 'as ann')
+        assert len(asked) >= 3, 'the two answers that fail were never given: %s' % asked
+        picture('A sign-in survives a server that answers badly for a moment', [
+            ('garden login, while the first two questions got "502 Bad Gateway" and a broken line', said)], 'patient')
 
     @keyword
     def a_first_sign_in_is_a_team_of_ones_own(self):

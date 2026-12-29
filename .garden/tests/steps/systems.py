@@ -46,7 +46,7 @@ def host(folder):
     # Garden and Keycloak share one address, behind a web server, as the install script sets them up.
     front = servers.free_port()
     with open(os.path.join(folder, 'Caddyfile'), 'w') as f:
-        f.write(':%d {\n\t@people path /realms/* /resources/* /js/*\n\treverse_proxy @people 127.0.0.1:%d\n\treverse_proxy 127.0.0.1:%d {\n\t\tflush_interval -1\n\t}\n}\n' % (front, login, port))
+        f.write(':%d {\n\t@people path /realms/* /resources/* /js/*\n\treverse_proxy @people 127.0.0.1:%d {\n\t\theader_up X-Forwarded-Proto https\n\t}\n\treverse_proxy 127.0.0.1:%d {\n\t\tflush_interval -1\n\t}\n}\n' % (front, login, port))
     subprocess.run(['docker', 'run', '-d', '--network', 'host', '-v', os.path.join(folder, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2.10-alpine'], check=True)
     at = garden = tunnel(front, folder, 'garden')
     k = servers.Keycloak(folder, login, address=at)
@@ -130,7 +130,8 @@ class systems:
             self.viewer.garden('sync')
             self.shown = self.viewer.garden('show', 'shop/pay/card')
             return all('on ' + x in self.shown for x in ('a Mac', 'Linux', 'Windows'))
-        servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 5)
+        # A free tunnel slows down whoever asks a lot.
+        servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 20)
 
     def _machines(self):
         import sqlite3

@@ -50,7 +50,12 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
         let from = if book.team()? is .Some(j) { j.team.url.clone() } else { "" }
         // Keycloak wants five seconds between questions.
-        loop { std.sys.Clock.sleep(std.time.millis(5000)); if garden.team.finish(mut book, 10000)? { break }; continue }
+        loop {
+            std.sys.Clock.sleep(std.time.millis(5000))
+            // One slow or broken answer doesn't end it while the page can still be used.
+            let done = garden.team.finish(mut book, 10000) catch { garden.records.Error { why } => { if book.signing_in()? is .None { fail garden.records.Error { why } }; false } }
+            if done { break }
+        }
         let h = book.team()? ?? return complain("it didn't sign in")
         if from != "" && h.team.url != from { garden.team.wipe(book_path(argv)) }
         let news = garden.team.meet(mut book, 10000, 0)?
