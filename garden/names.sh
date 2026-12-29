@@ -5,4 +5,4 @@ APP_NAME=$(sed -n 's/^pub const NAME: str = "\(.*\)"$/\1/p' garden/app/name.bloo
 APP_VERSION=${APP_VERSION:-$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' garden/app/name.blood)}
 APP_ID=${APP_ID:-com.joebad.garden}
 # target/release.txt is made by garden/notes.sh.
-APP_FILES="target/release.txt catalog.toml $(ls docs/records/*.json | tr '\n' ' ')"
+APP_FILES="target/release.txt $(ls docs/records/*.json | tr '\n' ' ')"

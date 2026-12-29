@@ -1,17 +1,19 @@
 #!/bin/sh
-# Plasma lives in its own repository, github.com/joe307bad/plasma, and Garden depends on it through
-# package.lock like any other package. Its scripts (bundle.sh, photograph.sh, testflight.sh,
-# memory.sh, refusals/check.sh) and its window timer aren't packages, so this fetches the same
-# commit the lock pins into target/plasma and builds target/bin/plasma-window from it.
-# usage: sh garden/plasma.sh   (prints the folder; does nothing if it is already at that commit)
+# Garden is built with a release of Plasma, github.com/joe307bad/plasma/releases, which package.lock
+# pins like any other package. Its scripts (bundle.sh, photograph.sh, testflight.sh, memory.sh) and
+# its window timer aren't packages, so this fetches the same release into target/plasma and builds
+# target/bin/plasma-window from it. A tag that no longer leads to the pinned commit is refused.
+# usage: sh garden/plasma.sh   (prints the folder; does nothing if it already has that release)
 set -eu
 repo=https://github.com/joe307bad/plasma.git
-commit=$(awk -v url="url: \"$repo\"" 'index($0, url) { f = 1 } f && /commit:/ { gsub(/[",]/, "", $2); print $2; exit }' package.lock)
-[ -n "$commit" ] || { echo "plasma.sh: package.lock pins no commit of $repo" >&2; exit 1; }
+pinned() { awk -v url="url: \"$repo\"" -v key="$1:" 'index($0, url) { f = 1 } f && $1 == key { gsub(/"/, "", $2); print $2; exit } f && /}/ { exit }' package.lock; }
+tag=$(pinned ref) commit=$(pinned commit)
+case $tag in refs/tags/v*) ;; *) echo "plasma.sh: package.lock pins no release of $repo" >&2; exit 1 ;; esac
 dir=target/plasma
 if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
   rm -rf "$dir"; mkdir -p target; git init -q "$dir"
-  git -C "$dir" fetch -q --depth 1 "$repo" "$commit"
+  git -C "$dir" fetch -q --depth 1 "$repo" "$tag"
+  [ "$(git -C "$dir" rev-parse 'FETCH_HEAD^{commit}')" = "$commit" ] || { echo "plasma.sh: ${tag#refs/tags/} isn't the commit package.lock pins, $commit" >&2; exit 1; }
   git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
 fi
 if [ "$(uname)" = Darwin ] && [ ! -x target/bin/plasma-window -o "$dir/.git/HEAD" -nt target/bin/plasma-window ]; then

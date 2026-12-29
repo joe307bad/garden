@@ -170,7 +170,7 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 Garden's own use cases are in [`.garden/garden.toml`](../.garden/garden.toml), and every end-to-end test of it is a Robot test in [`.garden/tests`](../.garden/tests), which CI runs with `robot`. Unit tests are in the code. An agent runs both on a Mac through `garden mcp`, so people see them.
 
-Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's CI runs the other applications' tests and benchmarks with `checks` ([`tools/checks`](../tools/checks)), from [`checks.toml`](../checks.toml) and each application's bench file, such as [`vessel/garden.toml`](../vessel/garden.toml).
+The workspace's CI runs the other applications' tests and benchmarks with `checks` ([`tools/checks`](../tools/checks)), from [`checks.toml`](../checks.toml) and each application's bench file, such as [`vessel/garden.toml`](../vessel/garden.toml).
 
 ## Packages
 
@@ -185,7 +185,7 @@ Garden doesn't read [`catalog.toml`](../catalog.toml) any more. The workspace's 
 
 ## TestFlight
 
-Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched at a release tag and pinned by `package.lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) checks out the commit the lock pins into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
+Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched at one of its [releases](https://github.com/joe307bad/plasma/releases) and pinned by `package.lock`. To move to a newer one, change the `tag` in the `package.blood` of `app`, `mac` and `phone`, and run `blood pkg lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) puts the same release into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
 
 The Mac app from a release keeps itself up to date: each time it opens, it looks at GitHub, and a newer release takes its place and opens again within seconds. Its `garden` is inside it, so agents get the same version; put that on the PATH once:
 

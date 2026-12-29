@@ -26,7 +26,7 @@ rename() {
       my $code = $ARGV =~ /\.(blood|sh|toml|ya?ml|json|lock)$|Dockerfile|\.gitignore$/;
       my @out;
       for (split /(?<=\n)/, $_) {
-        if ($ARGV =~ /(catalog|checks)\.toml$/ && /^was = /) { push @out, $_; next }
+        if ($ARGV =~ /checks\.toml$/ && /^was = /) { push @out, $_; next }
         s/(?<![\w.])$o(?=\.(?!db\b)\w)/$n/g;                  # packages, and files such as NAME.json
         s/(?<![\w.])$o(?=\/(?!stream))/$n/g;                   # folders
         s/(?<![\w.])$o(?=[-_][a-z])/$n/g;                       # programs and symbols: NAME-load, NAME_main
