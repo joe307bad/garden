@@ -18,7 +18,8 @@ Agents reach the server over HTTPS, and refuse one that nobody vouches for
     [Documentation]    With a real Postgres, and curl to agree that it is HTTPS.
     [Tags]    case:garden/server/https
     Build The Server
-    Check    secure.sh    agents
+    ${said}=    Check    secure.sh    agents
+    Picture Of    Agents reach the server over HTTPS, and refuse one that nobody vouches for    https    What each of them was told    ${said}
 
 The iPhone app reaches the server over HTTPS
     [Tags]    case:garden/server/phone
@@ -48,6 +49,10 @@ An agent on Windows plans work with garden mcp
     ${r}=    Run Process    garden    status    stderr=STDOUT    timeout=30s
     Log    ${r.stdout}
     Should Contain    ${r.stdout}    Shop (shop): 1 use cases
+    ${found}=    Run Process    garden    ticket    go    stderr=STDOUT    timeout=30s
+    ${system}=    Evaluate    platform.platform()    modules=platform
+    Picture Of    An agent on Windows plans work with garden mcp    windows    The machine    ${system}
+    ...    garden status, after an agent saved an application, a use case and a ticket    ${r.stdout}    garden ticket go    ${found.stdout}
 
 The apps connect with an address and a sign-in, and no key
     [Documentation]    The Mac app is asked to trust a certificate that the server made itself.

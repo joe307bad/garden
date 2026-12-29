@@ -471,6 +471,11 @@ class teamwork:
             ('The server is off. An agent on ann\'s machine saves three things in %.1f seconds, and hands in a test\'s result' % took, away + '\n' + result),
             ('The server is back. ann: garden sync', sent), ('bob: garden ticket go', there), ('ann: garden status', back)], 'away')
 
+    @keyword
+    def picture_of(self, title, name, *parts):
+        """A picture of what programs said: a heading, its text, the next heading and so on."""
+        picture(title, list(zip(parts[::2], parts[1::2])), name)
+
     # --- Windows as the server's machine
 
     @keyword

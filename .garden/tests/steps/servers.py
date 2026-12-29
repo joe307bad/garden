@@ -279,7 +279,8 @@ def picture(title, parts, name, folder=None):
             'h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:20px 0 6px;color:#3b6b3b}p{margin:0;color:#666}'
             'pre{margin:0;padding:12px 14px;background:#fff;border:1px solid #ddd;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.45 ui-monospace,Consolas,monospace}</style>'
             '<h1>%s</h1><p>%s, %s</p>%s') % (html.escape(title), platform.system().replace('Darwin', 'macOS'), time.strftime('%Y-%m-%d %H:%M'), body)
-    lines = sum(2.6 + sum(1 + len(x) // 118 for x in t.strip()[:3500].split('\n')) for _, t in parts)
+    # A little too high rather than cut off: fonts differ from system to system.
+    lines = sum(4 + len(h) // 95 + sum(1 + len(x) // 100 for x in t.strip()[:3500].split('\n')) for h, t in parts)
     chrome = next((c for c in CHROMES if os.path.exists(c) or shutil.which(c)), None)
     if chrome is None:
         raise AssertionError('no Chrome here to draw a picture with')
@@ -288,10 +289,11 @@ def picture(title, parts, name, folder=None):
         with open(source, 'w', encoding='utf-8') as f:
             f.write(page)
         subprocess.run([shutil.which(chrome) or chrome, '--headless', '--disable-gpu', '--no-sandbox', '--no-first-run', '--hide-scrollbars', '--user-data-dir=' + d,
-                        '--force-device-scale-factor=2', '--window-size=1000,%d' % min(2400, 110 + int(lines * 20)), '--screenshot=' + path,
+                        '--force-device-scale-factor=2', '--window-size=1000,%d' % min(4000, 120 + int(lines * 20)), '--screenshot=' + path,
                         'file:///' + source.replace('\\', '/').lstrip('/')], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     if not os.path.exists(path):
         raise AssertionError('Chrome drew no picture')
     if not folder:
-        logger.info('<img src="%s" width="700">' % path, html=True)
+        # Beside Robot's log, which may be read on another computer than the one that ran the test.
+        logger.info('<img src="%s" width="700">' % os.path.basename(path), html=True)
     return path

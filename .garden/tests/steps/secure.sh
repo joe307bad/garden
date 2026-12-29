@@ -35,12 +35,15 @@ case $1 in
     # curl, which shares no code with the server, agrees that this is HTTPS.
     [ "$(curl -sS --cacert ca.pem -o /dev/null -w '%{http_code}' -X POST "$url/sync/stream" -d '{}')" = 401 ] || fail "curl isn't answered"
     [ "$(curl -sS --cacert ca.pem -o /dev/null -w '%{http_code}' -X POST "https://127.0.0.1:$port/sync/stream" -d '{}')" = 401 ] || fail "curl isn't answered at the address"
+    echo "curl, which trusts the authority behind the certificate: answered over HTTPS"
     curl -s --cacert stranger.pem "$url/" >/dev/null && fail "curl took a stranger's certificate"
+    echo "curl, which trusts only another authority: refused the server"
     # Somebody who doesn't encrypt only hears that they must.
     [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://localhost:$port/login")" = 400 ] || fail "it serves without encryption"
+    echo "somebody who doesn't encrypt: $(curl -s -m 5 "http://localhost:$port/login")"
     # On one processor core, a request often comes while the server still sends its part of the greeting. It once got lost then.
     one=; if command -v taskset >/dev/null; then taskset -cp 0 $service >/dev/null; one="taskset -c 0"; fi
-    answers=$($one python3 "$root/.garden/tests/steps/greeting.py" "$port" 600 "$work/ca.pem") || fail "requests get lost: $answers"; echo "$answers"
+    answers=$($one python3 "$root/.garden/tests/steps/greeting.py" "$port" 600 "$work/ca.pem") || fail "requests get lost: $answers"; echo "requests that come with the end of the greeting: $answers"
     [ -z "$one" ] || taskset -cp "0-$(($(nproc --all) - 1))" $service >/dev/null
     # Somebody who connects and says nothing keeps nobody waiting.
     ( sleep 20 | nc 127.0.0.1 $port >/dev/null 2>&1 ) & quiet=$!
@@ -48,9 +51,10 @@ case $1 in
     # More than one encrypted record holds, and more than a socket takes at once.
     long=$(head -c 300000 /dev/zero | tr '\0' 'x')
     on desk agent 'save_app {"id":"shop","name":"Shop"}' "save_ticket {\"id\":\"go\",\"name\":\"Go\",\"app\":\"shop\",\"plan\":\"# Long $long the end\"}" >/dev/null
-    has "$(on away garden join "$url/#$(key away)")" "received"; has "$(on away garden status)" "Shop (shop)"
+    joined=$(on away garden join "$url/#$(key away)"); has "$joined" "received"; echo "garden, on another machine: $joined"; has "$(on away garden status)" "Shop (shop)"
     has "$(on away garden ticket go || true)" "xxx the end"
     out=$(SSL_CERT_FILE="$work/stranger.pem" on lost garden join "$url/#$(key lost)" 2>&1) || true; case "$out" in *"received"*) fail "Garden took a stranger's certificate: $out" ;; esac
+    echo "garden, which trusts only another authority: $out"
     kill $quiet 2>/dev/null || true ;;
   phone)
     [ "$(uname)" = Darwin ] || { echo "phone: skipped, it needs a Mac"; exit 0; }

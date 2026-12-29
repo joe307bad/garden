@@ -100,6 +100,9 @@ def join(address, work):
         listener = re.search(r"--listener '?([^'\n]+?)'? --outputdir '?([^'\n]+?)'? ", turn)
         if not listener:
             raise AssertionError('it isn\'t this machine\'s turn: ' + turn)
+        for x in listener.groups():
+            if not x.replace('\\', '/').lower().startswith(m.home.replace('\\', '/').lower()):
+                raise AssertionError('Garden works outside its own folder: ' + x)
         r = subprocess.run([sys.executable, '-m', 'robot', '--listener', listener.group(1), '--outputdir', listener.group(2), os.path.join('tests', SYSTEM + '.robot')],
                            cwd=m.shop, env=dict(m.env, TILL_PICTURE=shot.replace('\\', '/'), **dict(re.findall(r"(GARDEN_[A-Z]+)='([^']*)'", turn))), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8')
         print(r.stdout)
@@ -182,6 +185,7 @@ class systems:
             assert last['passed'] and shots, '%s handed in no picture: %s' % (x, last)
             # The picture itself is at the server, not only its name.
             assert set(shots) & kept, 'the server has no %s: %s' % (shots, sorted(kept)[:20])
+        assert "without Garden's listener" not in self.shown, self.shown
         servers.picture('Agents on Linux and Windows each hand in a result with a screenshot', [('garden show shop/pay/card, on another machine', self.shown)], 'results')
 
     @keyword

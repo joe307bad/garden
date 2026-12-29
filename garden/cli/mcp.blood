@@ -73,7 +73,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
 
 fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
     let given = option(argv, "--db", std.os.env("GARDEN_DB") ?? "")
-    if given != "" { given } else { "${home()}/.garden/garden.db" }
+    if given != "" { forward(given) } else { "${home()}/.garden/garden.db" }
 }
 fn open(argv: Vec<str>) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let path = book_path(argv)
@@ -532,7 +532,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     let text = std.sys.Fs.read_text(x.output) catch { _ => fail garden.core.Invalid { at: x.output.clone(), why: "can't be read" } }
     let found = garden.core.results(text)?
     if found.is_empty() { fail garden.core.Invalid { at: x.output.clone(), why: "has no tests in it" } }
-    let up = std.path.parent(x.output) ?? "."
+    let up = std.path.parent(forward(x.output)) ?? "."
     let dir = if up == "" { "." } else { up.clone() }
     let extra = try { std.json.decode<garden.core.Extra>(std.sys.Fs.read_text("$dir/garden.json")?)? } catch { _ => garden.core.Extra {} }
     let held = lock(argv)?
