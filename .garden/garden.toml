@@ -181,6 +181,66 @@ name = "The iPhone app reaches the server over HTTPS"
 id = "windows"
 name = "An agent on Windows plans work with garden mcp"
 
+[[scenario.case]]
+id = "script"
+name = "One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in"
+
+[[scenario.case]]
+id = "again"
+name = "Running the script again updates the server and keeps its data"
+
+[[scenario.case]]
+id = "guide"
+name = "The site's instructions are enough to host Garden"
+
+[[scenario.case]]
+id = "file"
+name = "One downloaded file runs the server on clean Linux and Windows machines"
+
+[[scenario.case]]
+id = "restart"
+name = "The server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "sign-in"
+name = "The apps connect with an address and a sign-in, and no key"
+
+[[scenario.case]]
+id = "link"
+name = "A new cloud machine gives a link, and goes on once somebody has signed in with it"
+
+[[scenario.case]]
+id = "first"
+name = "A first sign-in gives a person a team of their own, which others can't see into"
+
+[[scenario.case]]
+id = "change"
+name = "Changing the server asks first, then leaves nothing of the old one"
+
+[[scenario.case]]
+id = "systems"
+name = "Agents on Linux, Windows and a Mac work with the same server"
+
+[[scenario.case]]
+id = "news"
+name = "What an agent does shows in both apps within 10 seconds"
+
+[[scenario.case]]
+id = "results"
+name = "Agents on Linux and Windows each hand in a result with a screenshot"
+
+[[scenario.case]]
+id = "networks"
+name = "The same setup works over the internet and over a private network"
+
+[[scenario.case]]
+id = "signed-out"
+name = "A machine that was signed out is refused, and the others keep working"
+
+[[scenario.case]]
+id = "away"
+name = "With the server down, work goes on and is sent later"
+
 [[scenario]]
 id = "apps"
 name = "People can see it"
