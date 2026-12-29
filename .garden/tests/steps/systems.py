@@ -1,7 +1,7 @@
 """One server on the internet, and machines of three systems that work with it: .github/workflows/systems.yml.
 
   systems.py host FOLDER              Keycloak and `garden serve` on this machine, reached over the internet through
-                                      two quick tunnels of Cloudflare's; FOLDER/address.json says where. Runs until killed.
+                                      two tunnels of localhost.run's; FOLDER/address.json says where. Runs until killed.
   systems.py join ADDRESS.json WORK   this machine signs in there, runs a small test, and hands in its result.
 
 The people and the data are made up, and the server is gone some minutes later."""
@@ -28,16 +28,15 @@ SYSTEM = {'Darwin': 'mac', 'Linux': 'linux', 'Windows': 'windows'}[platform.syst
 
 
 def tunnel(port, folder, name):
-    log = os.path.join(folder, name + '-tunnel.log')
-    subprocess.Popen(['cloudflared', 'tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:%d' % port], stdout=open(log, 'w'), stderr=subprocess.STDOUT)
-    found = servers.until('a tunnel', lambda: re.search(r'https://[a-z0-9-]+\.trycloudflare\.com', open(log).read()), 60, 0.5).group(0)
-    servers.until('the tunnel being connected', lambda: 'Registered tunnel connection' in open(log).read(), 60, 0.5)
-    # Whoever asks for a name too early is told for half an hour that there is none. The servers that the names of all
-    # these tunnels come from don't remember, so they are asked first.
-    dig = lambda *a: subprocess.run(['dig', '+short', '+time=3', *a], capture_output=True, text=True).stdout.split()
-    of = dig('NS', 'trycloudflare.com')[0]
-    servers.until('the tunnel having its name', lambda: dig('@' + of, 'A', found.split('//')[1]), 120, 1)
-    return found
+    """An https address for a port of this machine, over ssh by localhost.run, which needs no account."""
+    key, log = os.path.join(folder, 'tunnel-key'), os.path.join(folder, name + '-tunnel.log')
+    if not os.path.exists(key):
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True)
+    subprocess.Popen(['ssh', '-i', key, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + os.path.join(folder, 'known_hosts'), '-o', 'ServerAliveInterval=20',
+                      '-o', 'ExitOnForwardFailure=yes', '-R', '80:127.0.0.1:%d' % port, 'nokey@localhost.run', '--', '--output', 'json'],
+                     stdin=subprocess.DEVNULL, stdout=open(log, 'w'), stderr=subprocess.STDOUT)
+    found = servers.until('a tunnel', lambda: re.search(r'"type":"run.localhost.tunnel.registered".*?"subject":"([a-z0-9.-]+)"', open(log).read()), 60, 0.5)
+    return 'https://' + found.group(1)
 
 
 def host(folder):
