@@ -223,6 +223,8 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, typed, done.why) }
             }
             AUDIT => audit(this, m.arg)
+            // A main view is a tab, not a page over this one.
+            garden.app.VIEW => { plasma.phone.turn(this, m.arg); plasma.phone.home(this) }
             _ => {
                 if garden.app.filters(m.kind) {
                     let model = load()
