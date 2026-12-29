@@ -52,7 +52,9 @@ shop() {
 case $1 in
   plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
     shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 2 of 4 gates"
-    code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay" ;;
+    code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay"
+    # Its plan is markdown, kept as written, also when something else changes.
+    agent 'save_ticket {"id":"go","plan":"# How\\n\\n- Add a card form"}' 'save_ticket {"id":"go","goal":"Sell"}' >/dev/null; out=$(garden ticket go || true); has "$out" "# How"; has "$out" "- Add a card form" ;;
   refuse) # A bad call is answered, changes nothing, and the session goes on.
     shop; before=$(garden show shop; garden tickets)
     out=$(agent 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"shop"}' 'save_ticket {"id":"x","name":"X","app":"shop","cases":["shop/buy/nothing"]}' 'show {"path":"shop"}')

@@ -183,7 +183,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK {
                     plasma.phone.later(this, m, often(load()).to_f64())
                     // Drawing again would take away what somebody is writing.
-                    if plasma.phone.here(this) is .Some(x) { if x.kind == garden.app.EDIT { return } }
+                    if plasma.phone.here(this) is .Some(x) { if x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN { return } }
                 }
                 let at = place(this)
                 let before = load()
@@ -208,7 +208,10 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK && busy && !done.changed && load().team.page != "" { plasma.phone.later(this, m, 5.0) }
             }
             garden.app.PAGE => plasma.phone.browse(garden.team.act(book_path(), m.kind, "").page)
-            garden.app.SAVE => {
+            // The ticket opens its text where it is, so Back still leads to where the person came from.
+            garden.app.EDIT | garden.app.EDIT_PLAN => plasma.phone.update(this, m, screen(this, .Some(m)))
+            garden.app.CANCEL => { let model = load(); garden.app.on(mut model, m); plasma.phone.update(this, model.here(), screen(this, .Some(m))) }
+            garden.app.SAVE | garden.app.SAVE_PLAN => {
                 let tickets = load().board.tickets
                 if m.arg >= tickets.len() { return }
                 let done = garden.team.act(book_path(), m.kind, "${tickets[m.arg].id}\n${plasma.phone.typed(this)}")

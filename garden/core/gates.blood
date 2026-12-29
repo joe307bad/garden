@@ -162,6 +162,14 @@ test "the acceptance criteria are markdown, and its list items are the criteria"
     assert Plan { criteria: criteria(["a", "b"]) }.ac_text() == "- a\n- b"
 }
 
+test "a plan is markdown of its own, and stays when something else is saved" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }] }.save_ticket(TicketChange { id: "go", name: .Some("Go"), plan: .Some("# How\n\n- First this\n") }, .None)?
+    assert g.tickets[0].plan.text == "# How\n\n- First this" && g.tickets[0].plan.criteria.is_empty()
+    let g = g.save_ticket(TicketChange { id: "go", ac: .Some("- It goes") }, .None)?
+    assert g.tickets[0].plan.text == "# How\n\n- First this" && g.tickets[0].plan.criteria.len() == 1
+    assert g.save_ticket(TicketChange { id: "go", plan: .Some("") }, .None)?.tickets[0].plan.text == ""
+}
+
 test "a benchmark is a gate with a number" {
     let (a, t, tests) = sample()
     t.gates = [Gate { id: "launch", name: "Launch under 300 ms", needs: "number", unit: "ms", under: .Some(300.0) }]

@@ -15,8 +15,9 @@ pub fn File.is_video(f: File) -> bool { f.name.ends_with(".mp4") || f.name.ends_
 
 /// The goal, what people will see, pictures of it, and numbered acceptance criteria. `ac` is the
 /// criteria as markdown, as they were last written in the app; the list items in it are `criteria`.
+/// `text` is how it will be done, as markdown, which people and agents both write.
 @derive(Eq, Show, std.Json)
-pub struct Plan { pub goal: str = "", pub users_see: str = "", pub mockups: Vec<File> = [], pub criteria: Vec<Criterion> = [], pub ac: str = "" }
+pub struct Plan { pub goal: str = "", pub users_see: str = "", pub mockups: Vec<File> = [], pub criteria: Vec<Criterion> = [], pub ac: str = "", pub text: str = "" }
 
 /// The acceptance criteria as markdown: as written, or else as a list of the criteria.
 pub fn Plan.ac_text(p: Plan) -> str {
@@ -97,6 +98,8 @@ pub struct TicketChange {
     pub gates: Option<Vec<Gate>> = .None
     /// The acceptance criteria as markdown, instead of `criteria`: its list items become them.
     pub ac: Option<str> = .None
+    /// How it will be done, as markdown.
+    pub plan: Option<str> = .None
 }
 
 pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
@@ -116,6 +119,7 @@ pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, 
     if x.users_see is .Some(v) { out.tickets[i].plan.users_see = v.clone() }
     if x.criteria is .Some(v) { out.tickets[i].plan.criteria = criteria(v); out.tickets[i].plan.ac = "" }
     if x.ac is .Some(v) { out.tickets[i].plan.ac = v.trim().clone(); out.tickets[i].plan.criteria = criteria(criteria_of(v)) }
+    if x.plan is .Some(v) { out.tickets[i].plan.text = v.trim().clone() }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }

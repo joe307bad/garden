@@ -16,10 +16,13 @@ An agent writes it with `save_ticket`:
 |---|---|
 | `goal` | What the work is for |
 | `users_see` | What people will see when it is done |
+| `plan` | How it will be done, as markdown |
 | `mockups` | Pictures of it: image files, or https addresses |
 | `criteria` | Acceptance criteria, numbered `AC-1`, `AC-2` and so on in order |
 | `cases` | The use cases it adds or changes, as `app/scenario/case` |
 | `pr`, `branch` | The pull request, and the branch it is on |
+
+People write the plan and the acceptance criteria too: open the ticket in the app and press **Write a Plan**, **Edit Plan** or **Edit**. The last one to save wins, so an agent should read the plan before it replaces it.
 
 A test proves a criterion when it is tagged with its number, such as `AC-1`. If the ticket names use cases, the test must also be tagged with one of them.
 
