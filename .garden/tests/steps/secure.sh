@@ -36,7 +36,8 @@ case $1 in
     [ "$(curl -sS --cacert ca.pem -o /dev/null -w '%{http_code}' -X POST "$url/sync/stream" -d '{}')" = 401 ] || fail "curl isn't answered"
     [ "$(curl -sS --cacert ca.pem -o /dev/null -w '%{http_code}' -X POST "https://127.0.0.1:$port/sync/stream" -d '{}')" = 401 ] || fail "curl isn't answered at the address"
     curl -s --cacert stranger.pem "$url/" >/dev/null && fail "curl took a stranger's certificate"
-    curl -s -m 5 "http://localhost:$port/" >/dev/null && fail "it answers without encryption"
+    # Somebody who doesn't encrypt only hears that they must.
+    [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://localhost:$port/login")" = 400 ] || fail "it serves without encryption"
     # Somebody who connects and says nothing keeps nobody waiting.
     ( sleep 20 | nc 127.0.0.1 $port >/dev/null 2>&1 ) & quiet=$!
     export SSL_CERT_FILE="$work/ca.pem"; on desk garden join "$url/#$(key desk)" >/dev/null || fail "Garden can't join"

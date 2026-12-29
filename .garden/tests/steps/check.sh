@@ -108,7 +108,7 @@ case $1 in
     n=0; until garden status | grep -q 'at test 1 of 2, It pays, step 2 of 3: FOR'; do n=$((n+1)); [ $n -lt 60 ] || fail "it doesn't say where it is: $(garden status; tail -3 robot.log)"; sleep 0.1; done
     wait $r || true; hasnt "$(garden status)" "at test"; has "$(garden status)" "running: shop"
     # What the run has recorded so far is kept once, and goes with a turn that hands nothing in.
-    turn=$(grep -o 'GARDEN_TURN=[^ ]*' said | head -1 | cut -d= -f2); printf 'a picture' > now.png; kept=$(shasum -a 256 now.png | cut -d' ' -f1).png
+    turn=$(grep -o 'GARDEN_TURN=[^ ]*' said | head -1 | cut -d= -f2 | tr -d "'"); printf 'a picture' > now.png; kept=$(shasum -a 256 now.png | cut -d' ' -f1).png
     echo "{\"running\":true,\"tests\":[{\"name\":\"It pays\",\"state\":\"running\",\"shots\":[{\"file\":{\"about\":\"$PWD/now.png\"},\"step\":\"Log\"}]}]}" > live.json
     garden progress "$turn" live.json; [ -n "$(find . -name "$kept")" ] || fail "the picture isn't kept"
     rm now.png; garden progress "$turn" live.json
@@ -228,7 +228,7 @@ T
     rm -rf new; made new 0.0.8; released 0.0.8; has "$("$own")" "0.0.9 is the newest"
     rm -rf new; made new 0.0.10; released 0.0.10; has "$(./linked update)" "0.0.9 is now 0.0.10"; [ "$(version)" = 0.0.10 ] || fail "it isn't replaced"
     has "$(./linked)" "0.0.10 is the newest"; [ "$(ls -A apps)" = Garden.app ] || fail "it left something behind"
-    out=$(garden update 2>&1) && fail "a \`garden\` without an app updates"; has "$out" "isn't the" ;;
+    out=$(garden update 2>&1) && fail "a \`garden\` without an app updates"; has "$out" "built by hand" ;;
   rename) # Anything can be renamed; tickets follow, and tests tagged with the old id still count.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
     out=$(agent 'rename {"path":"shop/buy","id":"purchase","name":"Purchase"}' 'show {"path":"shop/purchase/pay"}' 'show_ticket {"ticket":"go"}')

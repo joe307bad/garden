@@ -30,15 +30,15 @@ The Mac app shows applications and tickets
 
 Settings opens on a Mac, with its pages in a sidebar
     [Tags]    case:garden/apps/settings
-    The Mac App Shows    team    mac-settings-team    Team    Diagnostics    About    Not in a team
+    The Mac App Shows    team    mac-settings-team    Server    Diagnostics    About    Not signed in
     The Mac App Shows    settings/diagnostics    mac-settings-diagnostics    1 thing is missing    workbench    A licence    Ask the shopkeeper    Not Checked Yet    Blog
     The Mac App Shows    settings/about    mac-settings-about    Version    Built by hand    New Since
 
 Settings opens on an iPhone, and each row of its list opens that page
     [Tags]    case:garden/apps/settings
     Open iPhone At    settings
-    iPhone Should Say    iphone-settings    Settings    Team    Diagnostics    About
-    A Row Opens    settings    0    iphone-settings-team    Not in a team
+    iPhone Should Say    iphone-settings    Settings    Server    Diagnostics    About
+    A Row Opens    settings    0    iphone-settings-team    Not signed in
     A Row Opens    settings    1    iphone-settings-diagnostics    1 thing is missing    A licence    Not Checked Yet
     A Row Opens    settings    2    iphone-settings-about    Version    Built by hand    New Since
 

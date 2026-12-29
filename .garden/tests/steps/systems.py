@@ -1,7 +1,7 @@
 """One server on the internet, and machines of three systems that work with it: .github/workflows/systems.yml.
 
   systems.py host FOLDER              Keycloak and `garden serve` on this machine, reached over the internet through
-                                      two tunnels of localhost.run's; FOLDER/address.json says where. Runs until killed.
+                                      a tunnel of localhost.run's; FOLDER/address.json says where. Runs until killed.
   systems.py join ADDRESS.json WORK   this machine signs in there, runs a small test, and hands in its result.
 
 The people and the data are made up, and the server is gone some minutes later."""
@@ -43,7 +43,12 @@ def host(folder):
     os.makedirs(folder, exist_ok=True)
     folder = os.path.abspath(folder)
     login, port = servers.free_port(), servers.free_port()
-    at, garden = tunnel(login, folder, 'keycloak'), tunnel(port, folder, 'garden')
+    # Garden and Keycloak share one address, behind a web server, as the install script sets them up.
+    front = servers.free_port()
+    with open(os.path.join(folder, 'Caddyfile'), 'w') as f:
+        f.write(':%d {\n\t@people path /realms/* /resources/* /js/*\n\treverse_proxy @people 127.0.0.1:%d\n\treverse_proxy 127.0.0.1:%d {\n\t\tflush_interval -1\n\t}\n}\n' % (front, login, port))
+    subprocess.run(['docker', 'run', '-d', '--network', 'host', '-v', os.path.join(folder, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2.10-alpine'], check=True)
+    at = garden = tunnel(front, folder, 'garden')
     k = servers.Keycloak(folder, login, address=at)
     k.ready()
     people = {'ann': os.urandom(9).hex(), 'bob': os.urandom(9).hex()}
