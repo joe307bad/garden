@@ -74,6 +74,9 @@ case $1 in
     git checkout -q main; sleep 1.5
     # It ends with the session, and never leaves a watcher behind.
     exec 3>&-; wait $m || true; sleep 0.5; [ -z "$(ps -ax -o command= | grep -F -- "--beside --db $GARDEN_DB" | grep -v grep)" ] || fail "the watcher is still there"
+    # A new checkout of the project: an edit there is only an edit.
+    git worktree add -q -b more ../more-$$ main; ( cd ../more-$$; echo "# Fifth, elsewhere" > "$f"; garden plans; [ "$(ls .garden/plans)" = "$id.md" ] ) || fail "an edit in a new checkout was taken for two"
+    git worktree remove --force ../more-$$; has "$(garden ticket "$id" || true)" "Fifth, elsewhere"
     # Both edited while nothing watched: the file counts, and the other text is beside it.
     echo "# Mine" > "$f"; mv .garden away; agent 'save_ticket {"id":"go","plan":"# Theirs"}' >/dev/null; mv away .garden
     garden plans; has "$(garden ticket "$id" || true)" "Mine"; has "$(cat "${f%.md}.garden.md")" "Theirs"
