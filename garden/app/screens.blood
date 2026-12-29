@@ -33,11 +33,11 @@ pub struct Model {
     pub tracked: Tracked = Tracked {}
 }
 
-/// What Track shows on this device: every application but the `hidden` ones, so a new one shows,
+/// What Track shows on this device: every application, or `only` the ones that were picked,
 /// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub hidden: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
+pub struct Tracked { pub only: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -68,7 +68,7 @@ pub const SYNC: u32 = 25
 /// Takes the toast away.
 pub const HIDE: u32 = 26
 /// What Track shows, and how it is sorted. For `TRACK_APP` and `TRACK_FOLD`, `arg` is twice the
-/// application's place on Track, and one more to show or open it. `TRACK_SORT` with the sort in use
+/// application's place on Track, and one more to let it go or open it. `TRACK_SORT` with the sort in use
 /// turns it round. All are kept on this device: see `Tracked`.
 pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
@@ -102,6 +102,9 @@ pub const CANCEL: u32 = 23
 /// The same for a ticket's plan. CANCEL gives up either.
 pub const EDIT_PLAN: u32 = 31
 pub const SAVE_PLAN: u32 = 32
+/// Copies a ticket's id, or its id and title; `arg` is the ticket. The app puts `copied` on the clipboard.
+pub const COPY_ID: u32 = 33
+pub const COPY_TITLE: u32 = 34
 /// Shows part `arg` of the use case that is showing.
 pub const PART: u32 = 24
 
@@ -711,8 +714,8 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
-        let on = !garden.core.among(m.tracked.hidden, apps[i])
-        line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 0 } else { 1 }) } })
+        let on = garden.core.among(m.tracked.only, apps[i])
+        line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 1 } else { 0 }) } })
     } }
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
     for n in 0..SORTS.len() {
@@ -754,7 +757,10 @@ fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
 
 /// One application's tickets that the filters let through, by number, in the order chosen.
 fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
-    if garden.core.among(m.tracked.hidden, app) { return [] }
+    // With none picked, or only ones that have no tickets any more, all of them show.
+    let picked = false
+    for a in track_apps(m) { if garden.core.among(m.tracked.only, a) { picked = true } }
+    if picked && !garden.core.among(m.tracked.only, app) { return [] }
     // Each with what it is sorted by: a time or a share done, or a name.
     let rows: Vec<(u64, u64, str)> = []
     for i in 0..m.board.tickets.len() {
@@ -853,6 +859,11 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     for x in all { if x.passed { through += 1 } }
     s.subtitle = t.id.clone()
     s.body.push(verdict(good, if good { "Through every gate" } else { "Not through every gate" }, "$through of ${all.len()} gates passed${if t.head == "" { "" } else { " at ${short(t.head)}" }}"))
+    // Not while its text is open: pressing something draws the page again, and what was typed would go.
+    if !m.editing { s.body.push(.Group { title: "ID", items: [
+        plasma.text(t.id, .Headline)
+        .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Copy ID", plasma.Msg { kind: COPY_ID, arg: i }) }, .Press { button: plasma.Button.new("Copy ID and Title", plasma.Msg { kind: COPY_TITLE, arg: i }) }] }
+    ] }) }
     // What it is for, and how it will be done: markdown, shown, or open to be edited.
     let items: Vec<plasma.View> = []
     if m.editing && m.planning { items = editor("Plan, in markdown: # for a heading, - for a list", t.plan.text, "Save Plan", SAVE_PLAN, i) } else {
@@ -897,6 +908,13 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     if t.branch != "" { links.push(.Row { space: .Snug, items: [plasma.text("Branch", .Body), plasma.note(t.branch)] }) }
     if t.checked != "" { links.push(plasma.note("Gates last checked ${moment(t.checked)}")) }
     if links.len() > 0 { s.body.push(.Group { title: "Where It Is", items: links }) }
+}
+
+/// What a message puts on the clipboard, if it does.
+pub fn copied(m: Model, msg: plasma.Msg) -> Option<str> {
+    if msg.kind != COPY_ID && msg.kind != COPY_TITLE || msg.arg >= m.board.tickets.len() { return .None }
+    let t = m.board.tickets[msg.arg]
+    .Some(if msg.kind == COPY_ID { t.id.clone() } else { "${t.id} ${titled(t.name)}" })
 }
 
 /// Text open to be edited, with what keeps it and what gives up. A screen has one at most.
@@ -1039,6 +1057,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         TEAM => turn(mut m, TEAM_VIEW)
         REFRESH => m.syncing()
         HIDE => m.toast = .None
+        COPY_ID | COPY_TITLE => if copied(m, msg) is .Some(_) { m.toast = .Some(.Done { text: if msg.kind == COPY_ID { "Copied the ID" } else { "Copied the ID and title" }, hide: plasma.Msg { kind: HIDE } }) }
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
         UNFINISHED => m.tracked.unfinished = msg.arg == 1
@@ -1048,11 +1067,11 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
             let apps = track_apps(m)
             let i = msg.arg / 2
             if i < apps.len() {
-                let was = if msg.kind == TRACK_APP { m.tracked.hidden.clone() } else { m.tracked.folded.clone() }
+                let was = if msg.kind == TRACK_APP { m.tracked.only.clone() } else { m.tracked.folded.clone() }
                 let left: Vec<str> = []
                 for x in was { if x != apps[i] { left.push(x.clone()) } }
                 if msg.arg % 2 == 0 { left.push(apps[i].clone()) }
-                if msg.kind == TRACK_APP { m.tracked.hidden = left } else { m.tracked.folded = left }
+                if msg.kind == TRACK_APP { m.tracked.only = left } else { m.tracked.folded = left }
             }
         }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
@@ -1400,6 +1419,12 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
     assert !m.editing && "${draw(m).body}".contains("It goes") && !"${draw(m).body}".contains("Editor")
     assert plasma.audit(draw(m)) == []
+    // Its id can be copied, alone or with its title.
+    let (id, both) = (plasma.Msg { kind: COPY_ID, arg: 0 }, plasma.Msg { kind: COPY_TITLE, arg: 0 })
+    assert copied(m, id) == .Some("go") && copied(m, both) == .Some("go ${titled(m.board.tickets[0].name)}") && copied(m, plasma.Msg { kind: COPY_ID, arg: 99 }) is .None
+    on(mut m, both)
+    assert m.toast is .Some(.Done { .. }) && m.path() == "track/go"
+    m.toast = .None
     // So is its plan, and only one of the two is open at a time.
     assert "${draw(m).body}".contains("Write a Plan")
     m.board.tickets[0].plan.text = "# Steps\n\n- Build the piston"
@@ -1407,7 +1432,7 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: EDIT, arg: 0 })
     on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
     let open = "${draw(m).body}"
-    assert open.split("Editor").len() == 2 && open.contains("- Build the piston") && open.contains("Save Plan") && plasma.audit(draw(m)) == []
+    assert open.split("Editor").len() == 2 && open.contains("- Build the piston") && open.contains("Save Plan") && !open.contains("Copy ID") && plasma.audit(draw(m)) == []
     on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
     assert !m.editing && m.path() == "track/go"
     // An application read from its repository says from where, and a result says its commit's message.
@@ -1517,12 +1542,27 @@ test "Track groups tickets by application, and any of them can be hidden, folded
     on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 0 })
     assert tracked(m)[0] == "Shop, 0 of 3 all green: closed" && plasma.audit(draw(m)) == []
     on(mut m, plasma.Msg { kind: TRACK_FOLD, arg: 1 })
-    // Any number of applications can be turned off, and on again.
+    // Any number of applications can be picked, and let go again. With none picked, all show.
     on(mut m, plasma.Msg { kind: TRACK_APP, arg: 0 })
-    assert tracked(m) == ["Blog, 1 of 1 all green: Write"] && m.tracked.hidden == ["shop"]
+    assert tracked(m).len() == 1 && tracked(m)[0].starts_with("Shop") && m.tracked.only == ["shop"]
     on(mut m, plasma.Msg { kind: TRACK_APP, arg: 2 })
-    assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket fits") && plasma.audit(draw(m)) == []
+    assert tracked(m).len() == 2 && plasma.audit(draw(m)) == []
     on(mut m, plasma.Msg { kind: TRACK_APP, arg: 1 })
     on(mut m, plasma.Msg { kind: TRACK_APP, arg: 18 })
-    assert tracked(m).len() == 1 && m.tracked.hidden == ["blog"] && m.path() == "track" && plasma.audit(draw(m)) == []
+    assert tracked(m) == ["Blog, 1 of 1 all green: Write"] && m.tracked.only == ["blog"] && m.path() == "track"
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 1 })
+    assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket fits") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 0 })
+    on(mut m, plasma.Msg { kind: TRACK_APP, arg: 3 })
+    assert m.tracked.only.is_empty() && tracked(m).len() == 2
+    // One that has no tickets any more hides nothing.
+    m.tracked.only = ["gone"]
+    assert tracked(m).len() == 2
+}
+
+test "Track starts with nothing picked, newest first, also after a Garden that hid applications" {
+    let new = Tracked {}
+    assert new.only.is_empty() && !new.unfinished && new.sort == 0 && !new.rising
+    let old = try { std.json.decode<Tracked>("{\"hidden\":[\"garden\",\"plasma\"],\"folded\":[],\"unfinished\":false,\"sort\":0,\"rising\":false}")? } catch { _ => Tracked {} }
+    assert old == new
 }

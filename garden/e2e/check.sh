@@ -51,8 +51,11 @@ shop() {
 
 case $1 in
   plan) # An agent plans an application and a ticket; people see it, and the ticket isn't through.
-    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "It sells (go): 2 of 4 gates"
+    shop; out=$(garden status); has "$out" "Shop (shop): 1 use cases"; has "$out" "-go): 2 of 4 gates"
     code=0; out=$(garden ticket go) || code=$?; [ $code = 1 ] || fail "exit code $code"; has "$out" "AC-1: People can pay"
+    # A new ticket gets a code before its id, and is found by either.
+    id=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-go\)).*/\1/p'); case $id in [a-z]???[2-9]-go) ;; *) fail "its id is \"$id\"" ;; esac
+    for x in "$id" "${id%-go}"; do has "$(garden ticket "$x" || true)" "AC-1: People can pay"; done
     # Its plan is markdown, kept as written, also when something else changes.
     agent 'save_ticket {"id":"go","plan":"# How\\n\\n- Add a card form"}' 'save_ticket {"id":"go","goal":"Sell"}' >/dev/null; out=$(garden ticket go || true); has "$out" "# How"; has "$out" "- Add a card form" ;;
   refuse) # A bad call is answered, changes nothing, and the session goes on.
@@ -70,7 +73,7 @@ case $1 in
     wait $w; touch over; wait
     ! grep -i "busy\|isError" read? wrote? > turned || fail "somebody was turned away $(wc -l < turned) times: $(head -2 turned)"
     [ "$(cat wrote? | grep -c "1 passed, 0 failed")" = 24 ] || fail "not every run was recorded"
-    out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i (t$i)"; done ;;
+    out=$(garden tickets); for i in 1 2 3; do has "$out" "T$i ("; has "$out" "-t$i)"; done ;;
   live) # While Robot runs, everybody can see which step it is at, as the test's file has it.
     command -v robot >/dev/null || { echo "live: skipped, it needs Robot Framework"; exit 0; }
     printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Log    before\n    FOR    ${i}    IN    1    2\n        Sleep    2s\n    END\n    Log    after\nIt refunds\n    Fail    no money\n' > tests/shop.robot
