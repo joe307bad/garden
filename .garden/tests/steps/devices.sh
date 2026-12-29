@@ -38,7 +38,13 @@ desk join "http://127.0.0.1:18437/#$(key desk)"; desk status >/dev/null
 # The Mac app opens behind everything else, on database $1, and with $2 types that in its field and presses
 # the button that sends message $3. No key is pressed and no window comes to the front.
 export PLASMA_BEHIND=1
-mac_open() { mac_quit; GARDEN_DB=$1 env ${2:+PLASMA_TYPE=$2 PLASMA_PRESS=$3} "$mac/Contents/MacOS/$name" --show team >> "$work/mac.log" 2>&1 & macpid=$!; }
+mac_open() {
+  mac_quit
+  ( export GARDEN_DB="$1" ${2:+PLASMA_TYPE="$2" PLASMA_PRESS="$3"}
+    # macOS takes this away from what a shell starts; without it a locked Mac's windows can't be seen.
+    [ -z "${GARDEN_OWN:-}" ] || export DYLD_INSERT_LIBRARIES="$(dirname "$GARDEN_OWN")/stub.dylib"
+    exec "$mac/Contents/MacOS/$name" --show team ) >> "$work/mac.log" 2>&1 & macpid=$!
+}
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no picture of the Mac app"; }
 HUB=12 SIGNIN=13 # garden/app/screens.blood
