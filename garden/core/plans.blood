@@ -1,0 +1,99 @@
+/// Keeping a ticket's plan the same in the ticket and in its file, `.garden/plans/ID.md` in the
+/// project. People and agents write either. Both are compared with what they last agreed on, so the
+/// side that changed is the one that counts, and nothing anybody wrote is lost.
+namespace garden.core
+
+/// What one checkout and Garden last agreed on for a ticket, and every version seen on this machine.
+@derive(Eq, Show, std.Json)
+pub struct Agreed { pub place: str, pub ticket: str, pub hash: str }
+@derive(Eq, Show, std.Json)
+pub struct Seen { pub ticket: str, pub hash: str }
+@derive(Eq, Show, std.Json)
+pub struct PlanBook { pub agreed: Vec<Agreed> = [], pub seen: Vec<Seen> = [] }
+
+/// Blank lines at the end are no difference: editors add them, and a ticket is kept without.
+pub fn same_plan(a: str, b: str) -> bool { a.trim() == b.trim() }
+pub fn plan_hash(text: str) -> str {
+    let sum = std.crypto.Sha256.new()
+    sum.update(text.trim())
+    std.enc.hex_32(sum.finish())
+}
+fn PlanBook.last(b: PlanBook, place: str, ticket: str) -> Option<str> { for a in b.agreed { if a.place == place && a.ticket == ticket { return .Some(a.hash.clone()) } }; .None }
+pub fn PlanBook.met(b: PlanBook, ticket: str) -> bool { for s in b.seen { if s.ticket == ticket { return true } }; false }
+fn PlanBook.knows(b: PlanBook, ticket: str, hash: str) -> bool { for s in b.seen { if s.ticket == ticket && s.hash == hash { return true } }; false }
+pub fn PlanBook.saw(mut b: PlanBook, ticket: str, text: str) {
+    let hash = plan_hash(text)
+    if !b.knows(ticket, hash) { b.seen.push(Seen { ticket: ticket.clone(), hash }) }
+}
+pub fn PlanBook.agree(mut b: PlanBook, place: str, ticket: str, text: str) {
+    b.saw(ticket, text)
+    let hash = plan_hash(text)
+    for i in 0..b.agreed.len() { if b.agreed[i].place == place && b.agreed[i].ticket == ticket { b.agreed[i].hash = hash; return } }
+    b.agreed.push(Agreed { place: place.clone(), ticket: ticket.clone(), hash })
+}
+
+/// What to do about one plan.
+@derive(Eq, Show)
+pub enum PlanMove {
+    /// They say the same, or an old version was checked out: leave both.
+    Leave
+    /// The file is newer.
+    ToTicket
+    /// The ticket is newer.
+    ToFile
+    /// Both changed: the file counts, and the ticket's version is kept beside it.
+    Both
+}
+
+/// `committed` says that the file is just as git has it, so nobody is editing it here.
+pub fn PlanBook.decide(b: PlanBook, place: str, ticket: str, file: str, plan: str, committed: bool) -> PlanMove {
+    // An empty file is one that an editor is just writing.
+    if same_plan(file, plan) || file.trim() == "" { return .Leave }
+    // A Garden from before there were plans drops them. The file still has it.
+    if plan.trim() == "" { return .ToTicket }
+    let (f, t) = (plan_hash(file), plan_hash(plan))
+    let last = b.last(place, ticket) ?? return if committed { .Leave } else { .Both }
+    if f == last { return .ToFile }
+    // Another branch, with the plan as it was.
+    if committed && b.knows(ticket, f) { return .Leave }
+    if t == last { .ToTicket } else { .Both }
+}
+
+/// The ticket that a plan's file is about, by its whole name, or by its code after a new name.
+pub fn Board.planned(g: Board, file: str) -> Option<u64> {
+    if !file.ends_with(".md") { return .None }
+    let name = file[..file.len() - 3].clone()
+    if g.ticket(name) is .Some(i) { return .Some(i) }
+    if name.len() <= CODE + 1 || name.contains(".") { return .None }
+    let code = parted(name).0
+    if code == "" { .None } else { g.ticket(code) }
+}
+
+/// The board with another plan for one ticket.
+pub fn Board.replan(g: Board, i: u64, text: str) -> Board requires i < g.tickets.len() { let out = g.clone(); out.tickets[i].plan.text = text.clone(); out }
+
+test "the side of a plan that changed counts, and when both did neither is lost" {
+    let b = PlanBook {}
+    // They never met: a ticket without a plan takes the file's; else nobody knows which is newer.
+    assert b.decide("/p", "t", "one", "", false) == .ToTicket && b.decide("/p", "t", "one", "two", false) == .Both
+    assert b.decide("/p", "t", "one", "two", true) == .Leave
+    b.agree("/p", "t", "one")
+    assert b.decide("/p", "t", "one", "one", false) == .Leave
+    assert b.decide("/p", "t", "two", "one", false) == .ToTicket && b.decide("/p", "t", "two", "one", true) == .ToTicket
+    assert b.decide("/p", "t", "one", "two", true) == .ToFile && b.decide("/p", "t", "two", "three", false) == .Both
+    // A plan that an old Garden dropped, and a file that is just being written, erase nothing.
+    assert b.decide("/p", "t", "one", "", true) == .ToTicket && b.decide("/p", "t", "", "one", false) == .Leave
+    // An older branch doesn't bring the old plan back, but somebody who types it again does.
+    b.agree("/p", "t", "two")
+    assert b.decide("/p", "t", "one", "two", true) == .Leave && b.decide("/p", "t", "one", "two", false) == .ToTicket
+    assert b.decide("/p", "t", "two\n", "two", false) == .Leave && b.decide("/r", "t", "two\n", "two", false) == .Leave
+    // Another checkout has agreed on nothing yet.
+    assert b.decide("/q", "t", "one", "two", true) == .Leave && b.met("t") && !b.met("u")
+}
+
+test "a plan's file is found by the ticket's id, its words or its code" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }], tickets: [Ticket { id: "abcd6-go", name: "Go", app: "shop" }] }
+    assert g.planned("abcd6-go.md") == .Some(0) && g.planned("go.md") == .Some(0) && g.planned("abcd6-was.md") == .Some(0)
+    assert g.planned("abcd6-go.txt") is .None && g.planned("abcd6-go.garden.md") is .None && g.planned("README.md") is .None
+    assert g.replan(0, "how").tickets[0].plan.text == "how"
+}

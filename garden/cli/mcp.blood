@@ -56,7 +56,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("remove", "Remove something", "Takes an application, scenario or use case (`path`), or a ticket (`ticket`), away.", "$PATH,$TICKET", "")?.with_annotations(mcp.Tool.Annotations { destructive_hint: .Some(true) })
         tool("tickets", "All tickets", "Every ticket, how many of its gates it has passed, and what is left.", "", "")?
         tool("show_ticket", "Look at one ticket", "A ticket's plan, each gate passed or not and why, and each acceptance criterion with its test and screenshot.", TICKET, "\"ticket\"")?
-        tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, the plan itself (`plan`, markdown: how it will be done; people write it in the app too, so read it with show_ticket before you replace it), mockups (image files here, or https addresses), acceptance criteria (a list, or `ac` as markdown, whose list items are the criteria; people edit it in the app too), and its use cases, which tickets can share. Unless the application has gates of its own, every ticket goes through four steps: AC written, its scenario written (use cases chosen), the scenario passed (every Robot test tagged with one of its use cases passed at the PR's newest commit), and screenshots of those passes in the PR (hand in the link to them with add_evidence, gate `shots`). What you leave out stays; a list you give replaces the old one.",
+        tool("save_ticket", "Add or change a ticket", "Adds a ticket with its plan, or changes it: the goal, what users will see, the plan itself (markdown: how it will be done. Write it as an ordinary file, `.garden/plans/TICKET.md` in the project, with your usual tools for editing: Garden keeps the file and the ticket the same, whichever is edited. `plan` is for when there is no checkout. If both were edited at once the file counts, and the other text is kept beside it as TICKET.garden.md), mockups (image files here, or https addresses), acceptance criteria (a list, or `ac` as markdown, whose list items are the criteria; people edit it in the app too), and its use cases, which tickets can share. Unless the application has gates of its own, every ticket goes through four steps: AC written, its scenario written (use cases chosen), the scenario passed (every Robot test tagged with one of its use cases passed at the PR's newest commit), and screenshots of those passes in the PR (hand in the link to them with add_evidence, gate `shots`). What you leave out stays; a list you give replaces the old one.",
             "\"id\":{\"type\":\"string\",\"description\":\"a few words: lower-case letters, digits and hyphens. A new ticket gets a code before it, as in k3f9a-cloud-mcp; the words alone still find it\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"plan\":{\"type\":\"string\",\"description\":\"how it will be done, as markdown; it replaces the whole plan\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
         tool("diagnose", "Get this machine ready", "Call this before working on an application. Checks everything its checkout's `.garden/garden.toml` says it needs (`[[need]]`), installs what is missing and can be, and says what only a person can do. Give `fix` false to only look. People see the answer in the app, under Diagnostics.",
             "\"app\":{\"type\":\"string\"},\"fix\":{\"type\":\"boolean\",\"description\":\"install what is missing; true if left out\"}", "\"app\"")?
@@ -234,6 +234,8 @@ fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
 fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+    // What somebody has just written in a plan's file counts before anything else is done.
+    if call.name == "show_ticket" || call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
     if read(argv, call)? is .Some(said) { return said }
     let said = match call.name {
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
@@ -245,6 +247,7 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
         "check_gates" => check_gates(argv, call.decode<Which>()?.ticket)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
+    if call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
     "$said\n${tell(argv)}"
 }
 
@@ -671,6 +674,12 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
 
 fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     join_from_env(argv)
+    // Keeps the plans' files and the tickets the same, until this ends. Garden works without it too.
+    let watcher: Option<std.sys.PipeChild> = try {
+        let cmd = std.sys.command(std.sys.Process.self_path()?)
+        for a in ["plans", "--beside", "--db", book_path(argv)] { cmd.args.push(a.clone()) }
+        .Some(std.sys.spawn_stdin(cmd)?)
+    } catch { _ => .None }
     let code = try {
         let session = mcp.Session.new(mcp.Session.Config.new("garden", garden.app.VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
         let runner = mcp.stdio.Runner.new()
@@ -692,5 +701,6 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
         mcp.stdio.Error { message, .. } => complain(message)
     }
     leave_queue(argv)
+    if move watcher is .Some(w) { let _ = try w.close_exit() }
     code
 }

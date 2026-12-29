@@ -1,0 +1,116 @@
+/// Keeps `.garden/plans` in this checkout and the tickets' plans the same. `garden mcp` has one of
+/// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps.
+namespace garden.cli
+
+const PLANS: str = ".garden/plans"
+
+fn plan_book(argv: Vec<str>) -> str needs { std.sys.Env } { "${book_path(argv)}.plans.json" }
+
+/// This checkout, and the repository it is of.
+struct Here { top: str, origin: str }
+fn here() -> Here needs { std.sys.Process, std.sys.Clock } { let top = top_of("."); Here { top: top.clone(), origin: if top == "" { "" } else { origin_of(top) } } }
+
+/// The plans' files here, with what they say.
+fn plan_files(top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let all = std.sys.Fs.list("$top/$PLANS") catch { _ => return out }
+    for e in all { if e.name.ends_with(".md") { let text = std.sys.Fs.read_text("$top/$PLANS/${e.name}") catch { _ => continue }; out.push((e.name.clone(), text)) } }
+    out
+}
+
+/// Whether a file is just as git's newest commit here has it.
+fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Clock } { run("git ls-files --error-unmatch -- ${quote(path)} >/dev/null 2>&1 && git diff --quiet HEAD -- ${quote(path)}", top).code == 0 }
+
+/// Looks once, and answers whether a ticket changed. Only when there is something to do does it
+/// take the lock, and then it looks again.
+fn plans_once(argv: Vec<str>, at: Here) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    if at.top == "" { return false }
+    if !(plans_pass(argv, at, false)?).0 { return false }
+    let held = lock(argv)?
+    defer held.release()
+    (plans_pass(argv, at, true)?).1
+}
+
+/// (whether there is something to do, whether a ticket was changed)
+fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let files = plan_files(at.top)
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    let known: garden.core.PlanBook = try { std.json.decode<garden.core.PlanBook>(std.sys.Fs.read_text(plan_book(argv))?)? } catch { _ => garden.core.PlanBook {} }
+    let (was, after, filed): (garden.core.PlanBook, garden.core.Board, Vec<str>) = (known.clone(), g.clone(), [])
+    let todo = false
+    for (name, text) in files {
+        let i = g.planned(name) ?? continue
+        let t = g.tickets[i]
+        if garden.core.among(filed, t.id) { continue }
+        filed.push(t.id.clone())
+        let a = g.app(t.app) ?? continue
+        let git = g.apps[a].project.git.clone()
+        if git != "" && !same_repo(at.origin, git) { continue }
+        let path = "$PLANS/$name"
+        if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text); continue }
+        let what = known.decide(at.top, t.id, text, t.plan.text, is_committed(at.top, path))
+        if what == .Leave { continue }
+        todo = true
+        if !act { continue }
+        match what {
+            .ToFile => { write_plan("${at.top}/$path", t.plan.text)?; known.agree(at.top, t.id, t.plan.text) }
+            _ => {
+                if what == .Both { write_plan("${at.top}/$PLANS/${name[..name.len() - 3]}.garden.md", t.plan.text)? }
+                known.saw(t.id, t.plan.text)
+                after = after.replan(i, text)
+                known.agree(at.top, t.id, text)
+            }
+        }
+    }
+    // A plan written in the app gets a file, once: one that was deleted, or is on another branch, stays away.
+    for t in g.tickets {
+        if t.plan.text.trim() == "" || garden.core.among(filed, t.id) || known.met(t.id) { continue }
+        let a = g.app(t.app) ?? continue
+        if !same_repo(at.origin, g.apps[a].project.git) { continue }
+        todo = true
+        if !act { continue }
+        let path = "$PLANS/${t.id}.md"
+        if run("git log --all --format=%H -1 -- ${quote(path)}", at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
+        known.agree(at.top, t.id, t.plan.text)
+    }
+    if known != was {
+        if !act { return (true, false) }
+        std.sys.Fs.write_atomic(plan_book(argv), std.bytes.of_str(std.json.encode(known)).view_of()) catch { e => fail garden.core.Invalid { at: plan_book(argv), why: "$e" } }
+    }
+    if after == g { return (todo, false) }
+    book.keep(g, after) catch { e => fail sorry(e) }
+    (true, true)
+}
+
+fn write_plan(path: str, text: str) needs { std.sys.Fs } fails { garden.core.Invalid } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail garden.core.Invalid { at: path.clone(), why: "$e" } }
+}
+
+/// `plans`: once, with --watch until stopped, or with --beside until whoever started it ends,
+/// which closes its input.
+fn plans(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let at = here()
+    let (watch, beside) = (has(argv, "--watch"), has(argv, "--beside"))
+    if at.top == "" { return if beside { 0 } else { complain("this folder isn't a git checkout") } }
+    let said = ""
+    loop {
+        let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
+        if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
+        said = now
+        if beside { if ended(1_000_000_000) { let _ = try plans_once(argv, at); return 0 } } else if watch { std.sys.Clock.sleep(std.time.millis(1000)) } else { return if said == "" { 0 } else { 1 } }
+    }
+}
+
+/// Waits, and answers whether the input was closed meanwhile.
+fn ended(ns: u64) -> bool needs { std.sys.Poll } {
+    try {
+        let p = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut p) ?? ()
+        std.sys.Poll.register(mut p, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        let found: Vec<std.sys.PollEvent> = []
+        std.sys.Poll.wait(mut p, mut found, .Some(ns))? > 0
+    } catch { _ => true }
+}

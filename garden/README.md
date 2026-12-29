@@ -37,7 +37,7 @@ Garden learns which tests exist by reading the files, so nothing is registered b
 
 ### A project's `.garden` folder
 
-A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. Both change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
+A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. `.garden/plans/` has each ticket's plan as `TICKET.md`, which Garden keeps the same as the ticket's, whichever is edited. They change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
 
 ```toml
 [app]

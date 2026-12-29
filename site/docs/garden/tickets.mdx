@@ -22,7 +22,9 @@ An agent writes it with `save_ticket`:
 | `cases` | The use cases it adds or changes, as `app/scenario/case` |
 | `pr`, `branch` | The pull request, and the branch it is on |
 
-People write the plan and the acceptance criteria too: open the ticket in the app and press **Write a Plan**, **Edit Plan** or **Edit**. The last one to save wins, so an agent should read the plan before it replaces it.
+People write the plan and the acceptance criteria too: open the ticket in the app and press **Write a Plan**, **Edit Plan** or **Edit**. The last one to save acceptance criteria wins.
+
+A plan is also a file in the project, `.garden/plans/TICKET.md`, named after the ticket's id. Edit it with anything: Garden keeps the file and the ticket the same while `garden mcp` runs in the project, or `garden plans --watch`. If both were edited at once, the file counts, and the other text is kept beside it as `TICKET.garden.md`. Checking out an older branch doesn't bring its old plan back.
 
 A ticket's id is a few words with a random code before them, such as `k3f9a-card-payments`. The agent gives the words, and Garden adds the code. All of it, the words or the code alone find the ticket. **Copy ID** and **Copy ID and Title** on its page put it on the clipboard.
 
