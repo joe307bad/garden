@@ -133,6 +133,9 @@ pub const SAVE_PLAN: u32 = 32
 /// Copies a ticket's id, or its id and title; `arg` is the ticket. The app puts `copied` on the clipboard.
 pub const COPY_ID: u32 = 33
 pub const COPY_TITLE: u32 = 34
+/// Opens a ticket's pull request in the browser; `arg` is the ticket. The app opens `pull_request` itself.
+/// Far from the others' numbers, as other branches add some too.
+pub const PULL: u32 = 60
 /// Shows part `arg` of the use case that is showing.
 pub const PART: u32 = 24
 
@@ -877,18 +880,23 @@ fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
         let t = m.board.tickets[i]
         let mine = gates_of(m, t)
         let cells: Vec<plasma.Cell> = []
-        // The acceptance criteria's dot opens the ticket; the others its first use case that isn't passing.
+        // The acceptance criteria's dot opens the ticket; one about the pull request opens that, if there
+        // is one; the others the ticket's first use case that isn't passing.
+        let pull = plasma.Msg { kind: PULL, arg: i }
+        let has_pull = pull_request(m, pull) is .Some(_)
         let to_case = first_case(m, t) ?? plasma.Msg { kind: TICKET, arg: i }
         for j in 0..ids.len() {
             let id = ids[j]
             let applies = false
-            for g in mine { if g.id == id { applies = true } }
+            let own = false
+            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull() } }
             let stood: Option<garden.core.Standing> = .None
             for x in t.standings { if x.gate == id { stood = .Some(x.clone()) } }
-            let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else { to_case })
+            let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else if own { pull } else { to_case })
+            let leads = if own { ", opens the pull request" } else { "" }
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed", message } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}", message } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet", message }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$leads", message, own } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$leads", message, own } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$leads", message, own }
             } })
         }
         cells.push(.Words { text: ago(m.now, t.created) })
@@ -999,6 +1007,13 @@ pub fn copied(m: Model, msg: plasma.Msg) -> Option<str> {
     if msg.kind != COPY_ID && msg.kind != COPY_TITLE || msg.arg >= m.board.tickets.len() { return .None }
     let t = m.board.tickets[msg.arg]
     .Some(if msg.kind == COPY_ID { t.id.clone() } else { "${t.id} ${titled(t.name)}" })
+}
+
+/// The pull request a message opens, if it does. Only a plain https address is ever opened.
+pub fn pull_request(m: Model, msg: plasma.Msg) -> Option<str> {
+    if msg.kind != PULL || msg.arg >= m.board.tickets.len() { return .None }
+    let pr = m.board.tickets[msg.arg].pr
+    if garden.core.is_address(pr) { .Some(pr.clone()) } else { .None }
 }
 
 /// Text open to be edited, with what keeps it and what gives up. A screen has one at most.
@@ -1549,6 +1564,43 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     assert m.path() == "engine/start/later" && to(lines[1].cells[4]) is .None
     assert plasma.audit(draw(m)) == []
 }
+
+test "the dot of a gate about the pull request opens it, however the gate stands" {
+    let (g, tests) = sample()
+    let pr = "https://github.com/o/r/pull/1"
+    // An application's usual gates, and two of the ticket's own: one is the pull request itself.
+    g.tickets[0].gates = [garden.core.Gate { id: "pr", name: "PR added", needs: "link" }, garden.core.Gate { id: "design", name: "Design", needs: "link" }]
+    let ways: [Option<bool>; 3] = [.None, .Some(true), .Some(false)]
+    for way in ways {
+        g.tickets[0].standings = match way { .None => [], .Some(passed) => [garden.core.Standing { gate: "shots", name: "", passed, why: "why" }, garden.core.Standing { gate: "pr", name: "", passed, why: "why" }] }
+        g.tickets[0].pr = ""
+        let m = Model.new(g.clone(), tests.clone())
+        m.go("track")
+        let without = table(m).1[0].cells.clone()
+        g.tickets[0].pr = pr.clone()
+        m = Model.new(g.clone(), tests.clone())
+        m.go("track")
+        let cells = table(m).1[0].cells.clone()
+        for i in 0..6 {
+            let pull = i == 3 || i == 4
+            assert colour(cells[i]) == colour(without[i]) && !own(without[i]) && own(cells[i]) == pull
+            assert pull_request(m, to(without[i]) ?? plasma.Msg { kind: 0 }) is .None && !said(without[i]).contains("pull request")
+            if pull {
+                assert pull_request(m, to(cells[i]) ?? plasma.Msg { kind: 0 }) == .Some(pr.clone()) && said(cells[i]).ends_with(", opens the pull request")
+                // The page behind the browser stays where it was.
+                let at = m.path()
+                on(mut m, to(cells[i]) ?? plasma.Msg { kind: 0 })
+                assert m.path() == at
+            } else { assert to(cells[i]) == to(without[i]) && said(cells[i]) == said(without[i]) }
+        }
+        assert plasma.audit(draw(m)) == []
+    }
+    // Nothing but a plain https address leaves the app.
+    g.tickets[0].pr = "file:///etc/hosts"
+    assert pull_request(Model.new(g.clone(), tests.clone()), plasma.Msg { kind: PULL }) is .None && pull_request(Model.new(g.clone(), tests.clone()), plasma.Msg { kind: PULL, arg: 99 }) is .None
+}
+fn own(c: plasma.Cell) -> bool { if c is .Dot { own, .. } { own } else { false } }
+fn said(c: plasma.Cell) -> str { if c is .Dot { spoken, .. } { spoken.clone() } else { "" } }
 
 test "Back and Forward go through what was shown, and the AC opens to be edited" {
     let (g, tests) = sample()
