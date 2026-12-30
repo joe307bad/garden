@@ -14,6 +14,7 @@ pg=$(brew --prefix postgresql@17 2>/dev/null)/bin; [ -x "$pg/initdb" ] || { echo
 JAVA_HOME=$(/usr/libexec/java_home -v 21+ 2>/dev/null) || { echo "devices: skipped, it needs: brew install openjdk@21"; exit 0; }; export JAVA_HOME
 # The simulator opens the app's log itself. In some folders, such as /private/tmp and $TMPDIR, it can't, and
 # says nothing. So the log is written in the app's own storage and copied from there.
+log_in_app() { phonelog="$(xcrun simctl get_app_container "$phone" "$id" data)/tmp/team-phone.log"; mkdir -p "$(dirname "$phonelog")"; rm -f "$out/team-phone.log"; }
 keep_log() { [ -z "$phonelog" ] || cp "$phonelog" "$out/team-phone.log" 2>/dev/null || echo "the simulator didn't write the iPhone app's log; it should be at $phonelog"; }
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 # Each step is tried even if one before it fails, so that nothing is left running.
@@ -58,7 +59,7 @@ mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no pictu
 if [ "$only" = working ]; then
   runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
   phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
-  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"
+  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"; log_in_app
   mkfifo "$work/ask"; desk mcp < "$work/ask" > "$work/said" 2>&1 & exec 3> "$work/ask"
   tell() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" >&3; }
   { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; } >&3
@@ -67,7 +68,7 @@ if [ "$only" = working ]; then
   for d in "$macdb" "$phonedb"; do n=0; until GARDEN_DB=$d garden tickets | grep -q "It sells"; do n=$((n+1)); [ $n -lt 20 ] || fail "the ticket doesn't arrive: $(cat "$work/said")"; sleep 1; done; done
   # A ticket's age is counted in seconds at first, and nothing but the outline may move.
   young=$((added + 62 - $(date +%s))); [ $young -le 0 ] || sleep $young
-  place=track mac_open "$macdb"; xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" -PlasmaOpen track >/dev/null || fail "the iPhone app doesn't start"; sleep 6
+  place=track mac_open "$macdb"; xcrun simctl launch --stderr="$phonelog" "$phone" "$id" -PlasmaOpen track >/dev/null || fail "the iPhone app doesn't start"; sleep 6
   # Both at once, for each has ten seconds.
   both() { # both turning|quiet NAME
     python3 "$here/screen.py" "$1" "$macpid" "$out/mac-$2.png" 10 > "$work/m" 2>&1 & m=$!
@@ -85,14 +86,14 @@ fi
 if [ "$only" = merged ]; then
   runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
   phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
-  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"
+  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"; log_in_app
   { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_app","arguments":{"id":"shop","name":"Shop"}}}'
     for t in "go It_sells" "ship Delivery"; do echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"save_ticket\",\"arguments\":{\"id\":\"${t%% *}\",\"name\":\"$(echo "${t#* }" | tr _ ' ')\",\"app\":\"shop\",\"criteria\":[\"It works\"]}}}"; done
   } | desk mcp > "$work/said" 2>&1
   GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; GARDEN_DB=$phonedb garden join "http://127.0.0.1:18437/#$(key phone)"
   for d in "$macdb" "$phonedb"; do n=0; until GARDEN_DB=$d garden tickets | grep -q Delivery; do n=$((n+1)); [ $n -lt 20 ] || fail "the tickets don't arrive: $(cat "$work/said")"; sleep 1; done; done
-  place=track mac_open "$macdb"; phonepid=$(xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" -PlasmaOpen track | awk '{print $NF}'); sleep 8
+  place=track mac_open "$macdb"; phonepid=$(xcrun simctl launch --stderr="$phonelog" "$phone" "$id" -PlasmaOpen track | awk '{print $NF}'); sleep 8
   marked="select count(*) from tickets where json_extract(ticket, '$.name') = 'It sells' and coalesce(json_extract(ticket, '$.merged'), '') <> ''"
   # `reaches WHAT DATABASE 1|0 SECONDS`: counted from when it was chosen, in $at.
   reaches() { python3 - "$1" "$2" "$marked" "$3" "$4" "$at" <<'EOP' || fail "$1: it isn't there in time"
@@ -164,7 +165,7 @@ sleep 2; mac_shot garden-mac-signed-in; mac_quit
 # --- the iPhone app
 runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
-phonelog="$(xcrun simctl get_app_container "$phone" "$id" data)/tmp/team-phone.log"; mkdir -p "$(dirname "$phonelog")"; rm -f "$out/team-phone.log"
+log_in_app
 launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$phonelog" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
 # iOS asks whether to open a link in the app; this simulator is told yes beforehand.
 xcrun simctl spawn "$phone" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->${id##*.}" -string "$id"
