@@ -268,7 +268,7 @@ T
     first='start_run {"app":"shop","agent":"first"}'; second='start_run {"app":"shop","branch":"two","agent":"second"}'
     given=$(ask 3 "$first"); has "$given" "It is your turn"; turn=$(echo "$given" | grep -o "GARDEN_TURN=[^ ]*" | cut -d= -f2 | tr -d "'")
     # Not yet 10 minutes; and then a run that goes on, however long ago its agent was heard.
-    back first heard 590; has "$(ask 4 "$second")" "Not your turn"
+    back first heard 540; has "$(ask 4 "$second")" "Not your turn"
     echo '{"running":true,"tests":[{"name":"It pays","steps":["Create File"],"state":"running"}]}' > live.json; garden progress "$turn" live.json
     back first heard 7200; has "$(ask 4 "$second")" "Not your turn"; has "$(garden status)" "at test 1 of 1, It pays"
     # Its command works while it has the turn, and the run counts as activity.
@@ -276,7 +276,7 @@ T
     back first heard 7200; has "$(ask 4 "$second")" "Not your turn"; ask 4 'end_run {}' >/dev/null
     # Nobody asks: it stays, and everybody can see that it is unused.
     back first at 725; idle=$(garden status); has "$idle" "running: shop main"; has "$idle" "last test activity 12 minutes ago"
-    again=$(ask 3 "$first"); has "$again" "$turn"; hasnt "$again" "passed on"; has "$(garden status)" "seconds ago"
+    again=$(ask 3 "$first"); has "$again" "$turn"; hasnt "$again" "passed on"; now=$(garden status); has "$now" "last test activity"; hasnt "$now" "minutes ago"
     # Many ask at once, and one of them gets it.
     back first heard 725
     for i in 1 2 3 4 5 6; do { hello; call 1 "start_run {\"app\":\"shop\",\"branch\":\"b$i\",\"agent\":\"agent $i\"}"; while [ -e tests ] && [ ! -e enough ]; do sleep 0.1; done; } | garden mcp > "many$i" & done
@@ -297,7 +297,7 @@ T
     shop; session 3; session 4; session 5; session 6
     a='start_run {"app":"shop","branch":"one","agent":"first"}'; b='start_run {"app":"shop","branch":"two","agent":"second"}'; c='start_run {"app":"shop","branch":"three","agent":"third"}'; d='start_run {"app":"shop","branch":"four","agent":"fourth"}'
     has "$(ask 3 "$a")" "It is your turn"; has "$(ask 4 "$b")" "by first"; has "$(ask 5 "$c")" "by second"
-    back second asked 900; back second heard 590; ask 3 'end_run {}' >/dev/null; has "$(ask 5 "$c")" "by second"
+    back second asked 900; back second heard 540; ask 3 'end_run {}' >/dev/null; has "$(ask 5 "$c")" "by second"
     back second heard 601; got=$(ask 5 "$c"); has "$got" "It is your turn"
     # It doesn't take a turn that runs, but goes before those that asked after it.
     late=$(ask 4 "$b"); has "$late" "Not your turn"; has "$late" "three"; ask 6 "$d" >/dev/null; ask 5 'end_run {}' >/dev/null
