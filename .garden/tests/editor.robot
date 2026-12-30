@@ -32,7 +32,7 @@ The editor looks as EasyMDE does
     FOR    ${look}    IN    light    dark
         Look    ${look}
         ${pid}=    Write    Mac    Edit Plan    end    type \\nMore.    select 0 0
-        Mac Window Should Say    ${pid}    editor-mac-${look}    \# Selling at the till    **quickly**    Autosaved:    lines:    words:    Save Plan
+        Mac Window Should Say    ${pid}    editor-mac-${look}    Selling at the till    **quickly**    Autosaved:    lines:    words:    Save Plan
         Write    iPhone    Edit Plan    select 5 5    type y
         iPhone Should Say    editor-iphone-${look}    **quickly**    Autosaved:    lines:    words:
         Forget Drafts    Mac
@@ -77,13 +77,13 @@ A preview shows what the saved page will, beside the text or in its place
     [Tags]    case:garden/editor/preview    AC-7
     Make The Ticket
     ${pid}=    Write    Mac    Edit Plan    press Preview
-    Mac Window Should Say    ${pid}    preview-mac    Selling at the till    People pay quickly    Card    2 s
+    Mac Window Should Say    ${pid}    preview-mac    not:**quickly**    Selling at the till    People pay quickly    Card    2 s
     ${pid}=    Write    Mac    Edit Plan    press Side by Side    select 0 0    type Now\\n\\n
     Mac Window Should Say    ${pid}    side-mac    **quickly**    People pay quickly
     Write    iPhone    Edit Plan    press Preview
-    iPhone Should Say    preview-iphone    Selling at the till    People pay quickly
+    iPhone Should Say    preview-iphone    not:**quickly**    Selling at the till    People pay quickly
     Write    iPhone    Edit Plan    press Side by Side
-    iPhone Should Say    side-iphone    People pay quickly
+    iPhone Should Say    side-iphone    not:**quickly**    People pay quickly
     # Back from it, the text and the cursor are where they were.
     FOR    ${device}    IN    Mac    iPhone
         Editing    ${device}    one two    select 3 3;;press Preview;;press Preview;;type ,    one, two
@@ -93,13 +93,13 @@ It fills the window or the screen, and leaves again
     [Tags]    case:garden/editor/full    AC-8
     Make The Ticket
     ${pid}=    Write    Mac    Edit Plan    press Full Screen
-    Mac Window Should Say    ${pid}    full-mac    **quickly**    words:
-    ${pid}=    Write    Mac    Edit Plan    press Full Screen    key esc
-    Mac Window Should Say    ${pid}    full-mac-left    It sells at the till    Save Plan
+    Mac Window Should Say    ${pid}    full-mac    not:waiting in line    **quickly**    words:
+    ${pid}=    Write    Mac    Edit Plan    press Full Screen    key esc    type Now
+    Mac Window Should Say    ${pid}    full-mac-left    It sells at the till    Save Plan    Autosaved:
     Write    iPhone    Edit Plan    press Full Screen
-    iPhone Should Say    full-iphone    **quickly**    words:
-    Write    iPhone    Edit Plan    press Full Screen    press Full Screen
-    iPhone Should Say    full-iphone-left    Save Plan
+    iPhone Should Say    full-iphone    not:waiting in line    **quickly**    words:
+    Write    iPhone    Edit Plan    press Full Screen    press Full Screen    type Now
+    iPhone Should Say    full-iphone-left    It sells at the till    Save Plan    Autosaved:
 
 What is typed survives leaving the page and the end of the app
     [Tags]    case:garden/editor/kept    AC-13    AC-10
@@ -177,7 +177,7 @@ The page shows all that Markdown can say
     FOR    ${device}    IN    Mac    iPhone
         An Agent Saves The Plan    ${device}    ${rest}
         ${pid}=    Write    ${device}
-        Should Show    ${device}    ${pid}    shown-rest-${device}    Nobody waits longer    till open --drawer 1    Controls
+        Should Show    ${device}    ${pid}    shown-rest-${device}    Nobody waits longer    till open --drawer 1    Counter
     END
 
 Every button has a name, and nothing is cut at any text size

@@ -28,10 +28,15 @@ def window_picture(pid, path):
     own = os.environ.get('GARDEN_OWN_TO', '')
     if locked and not own:
         raise SkipExecution("the screen is locked: only with Garden's listener can a window be seen then")
-    for _ in range(40):
-        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID):
-            if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or w['kCGWindowBounds']['Height'] <= 300:
-                continue
+    for tried in range(40):
+        # macOS makes hidden windows of its own for an app that edits text: the one to see is on the screen,
+        # or else, as on another desktop or with the lid closed, the biggest.
+        mine = [w for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID)
+                if w['kCGWindowOwnerPID'] == pid and w['kCGWindowLayer'] == 0 and w['kCGWindowBounds']['Height'] > 300]
+        shown = [w for w in mine if w.get('kCGWindowIsOnscreen')]
+        if not shown and not locked and tried < 10:
+            mine = []
+        for w in sorted(shown or mine, key=lambda w: -w['kCGWindowBounds']['Height'] * w['kCGWindowBounds']['Width']):
             number = w['kCGWindowNumber']
             if not locked:
                 run('screencapture', '-x', '-o', f'-l{number}', path)
@@ -56,10 +61,10 @@ class screen:
         return os.path.join(folder, f'{name}.png')
 
     def _reads(self, path, words):
-        """The picture must show all the words. Drawing takes a moment, so the caller tries again."""
+        """The picture must show all the words, and none that begin with `not:`. Drawing takes a moment, so the caller tries again."""
         text = run('swift', os.path.join(HERE, 'words.swift'), path)
         flat = ' '.join(text.split())
-        lacking = [w for w in words if w not in flat]
+        lacking = [w for w in words if (w[4:] in flat if w.startswith('not:') else w not in flat)]
         return lacking, flat
 
     def _until(self, take, name, words):
@@ -73,7 +78,7 @@ class screen:
         logger.info(f'<img src="shots/{name}.png" width="700px">', html=True)
         logger.info(flat)
         if lacking:
-            raise AssertionError(f'{name} doesn\'t say {lacking}. It says: {flat}')
+            raise AssertionError(f'{name} isn\'t as it should be: {lacking}. It says: {flat}')
 
     @keyword
     def mac_window_should_say(self, pid, name, *words):
