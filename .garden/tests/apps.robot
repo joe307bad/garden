@@ -81,7 +81,7 @@ Applications on an iPhone still open from their own list
 On an iPhone the title has room above it, in line with the dot and Refresh
     [Documentation]    The whole bar stands 4 points lower than iOS puts it, on main pages and on those they lead to.
     [Tags]    case:garden/apps/screens    AC-1    AC-2    AC-3
-    The Title Has Room    track    iphone-room-track    Track    1 ticket all green
+    The Title Has Room    track    iphone-room-track    Track    of 3 tickets all green    It sells
     The Title Has Room    queues    iphone-room-queues    Queues    No agent is testing
     The Title Has Room    shop    iphone-room-app    Shop    Not finished
 
