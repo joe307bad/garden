@@ -93,6 +93,10 @@ id = "locked"
 name = "A window is recorded while the screen is locked"
 
 [[scenario.case]]
+id = "versions"
+name = "Each run keeps the listener of the Garden that started it, whichever other versions are open"
+
+[[scenario.case]]
 id = "needs"
 name = "What an application needs is installed, and what can't be is said before a run starts"
 

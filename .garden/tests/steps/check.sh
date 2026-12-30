@@ -52,8 +52,8 @@ shop() {
     'save_ticket {"id":"go","name":"It sells","app":"shop","criteria":["People can pay"],"cases":["shop/buy/pay"],"branch":"main"}' >/dev/null
 }
 
-# Agents whose sessions stay open, each with a number from 3 on.
-session() { mkfifo "in$1"; garden mcp < "in$1" > "out$1" 2>&1 & sessions="$sessions $!"; eval "exec $1> in$1"; echo 0 > "n$1"; hello >&"$1"; }
+# Agents whose sessions stay open, each with a number from 3 on, and the program it uses if not `garden`.
+session() { mkfifo "in$1"; "${2:-garden}" mcp < "in$1" > "out$1" 2>&1 & sessions="$sessions $!"; eval "exec $1> in$1"; echo 0 > "n$1"; hello >&"$1"; }
 # ask NUMBER "name {arguments}": prints the answer, as the agent reads it.
 ask() {
   i=$(($(cat "n$1") + 1)); echo $i > "n$1"; call $i "$2" >&"$1"; n=0
@@ -185,6 +185,72 @@ M
     garden listener garden_listener.py; GARDEN_OWN_ALWAYS=1 robot --listener garden_listener.py --outputdir out w.robot > robot.log 2>&1 || fail "$(tail -3 robot.log)"
     has "$(cat out/garden.json)" '"video": "garden/test-1'; shot=$(ls out/garden/shot-*.png | head -1); [ -s "$shot" ] || fail "no picture"
     [ "$(sips -g pixelWidth "$shot" | awk '/pixelWidth/{print $2}')" = 600 ] || fail "the picture isn't the window's" ;;
+  versions) # Several versions of Garden start runs on one machine, and each run has its own version's listener.
+    command -v robot >/dev/null || { echo "versions: skipped, it needs Robot Framework"; exit 0; }
+    export HOME="$work/home"; mkdir -p "$HOME"; shop
+    # Another version: this one, with a listener that indents its garden.json by 2 and not by 1.
+    python3 - "$(command -v garden)" "$work/other-garden" <<'P'
+import sys
+was = open(sys.argv[1], 'rb').read()
+assert was.count(b'f, indent=1)') == 1, "the listener isn't in the program as it was"
+open(sys.argv[2], 'wb').write(was.replace(b'f, indent=1)', b'f, indent=2)'))
+P
+    chmod +x other-garden; [ "$(uname)" != Darwin ] || codesign -s - --force other-garden 2>/dev/null
+    # A run needs its turn, and that lasts as long as its agent's session. Only runs of different
+    # applications have a turn at the same time, so the other version tests one of its own.
+    agent 'save_app {"id":"stall","name":"Stall","tests":{"folder":"tests"}}' >/dev/null
+    session 3; session 4 "$work/other-garden"
+    command_of() { echo "$1" | grep -o "cd '[^\\]*robot --listener [^\\]*" | head -1; }
+    listener_of() { echo "$1" | sed "s/.*--listener '\([^']*\):5'.*/\1/"; }
+    # The command, with a folder of its own for what it leaves: Garden names them by the second.
+    into() { echo "$2" | sed "s#--outputdir '[^']*'#--outputdir '$work/$1'#"; }
+    sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+    # On a Mac the run opens a window, behind all others, and the listener records it as on a locked screen.
+    look=Log; pictures=no
+    if [ "$(uname)" = Darwin ] && command -v ffmpeg >/dev/null && xcode-select -p >/dev/null 2>&1; then
+      pictures=yes; look="$work/w"; cat > w.m <<'M'
+#import <Cocoa/Cocoa.h>
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 520, 160) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+  w.title = @"A run that started before another version's"; w.contentView.wantsLayer = YES; w.contentView.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  NSTextField *t = [NSTextField wrappingLabelWithString:[NSString stringWithUTF8String:getenv("SAYS") ?: ""]]; t.frame = NSMakeRect(20, 20, 480, 120); t.textColor = NSColor.blackColor; t.font = [NSFont systemFontOfSize:15];
+  [w.contentView addSubview:t]; [w orderBack:nil]; [NSApp run]; } return 0; }
+M
+      clang -fobjc-arc -framework Cocoa w.m -o w || fail "the test's own window didn't compile"
+      printf '*** Settings ***\nLibrary    Process\n*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Start Process    %s\n    Sleep    5s\n    [Teardown]    Terminate All Processes\n' "$look" > tests/shop.robot
+    else printf '*** Test Cases ***\nIt pays\n    [Tags]    case:shop/buy/pay\n    Sleep    3s\n' > tests/shop.robot; fi
+    robots="$work/robot"; mkdir -p "$robots/__pycache__"
+    # Left by versions that no session uses any more; one was used yesterday.
+    for x in 111111111111 222222222222; do echo "# $x" > "$robots/garden_listener_$x.py"; echo x > "$robots/__pycache__/garden_listener_$x.cpython-313.pyc"; done
+    touch -t 202001010000 "$robots/garden_listener_111111111111.py"
+
+    # This version starts a run. While it goes on, another version starts one, and an old one that
+    # knows only one name writes its listener there.
+    first=$(command_of "$(ask 3 'start_run {"app":"shop"}')"); [ -n "$first" ] || fail "this version got no turn"
+    mine=$(listener_of "$first"); before=$(sum "$mine")
+    ! ls "$robots" "$robots/__pycache__" | grep 111111111111 || fail "a listener nobody used for years is still there"
+    [ -e "$robots/garden_listener_222222222222.py" ] || fail "a listener used lately was taken away"
+    SAYS="Started by one version of Garden. Its listener is $(basename "$mine"), and stays so while other versions start runs." GARDEN_OWN_ALWAYS=1 sh -c "$(into first "$first")" > first.log 2>&1 & r=$!
+    n=0; until [ -e first/garden ]; do n=$((n+1)); [ $n -lt 150 ] || fail "the first run doesn't start: $(tail -3 first.log)"; sleep 0.1; done
+    second=$(command_of "$(ask 4 'start_run {"app":"stall"}')"); [ -n "$second" ] || fail "the other version got no turn"
+    theirs=$(listener_of "$second"); [ "$mine" != "$theirs" ] || fail "both versions use $mine"
+    echo 'raise Exception("an old listener")' > "$robots/garden_listener.py"
+    [ "$(sum "$mine")" = "$before" ] || fail "the other version wrote over $mine"
+    wait $r || fail "the first run: $(tail -3 first.log)"
+    GARDEN_OWN_ALWAYS=1 sh -c "$(into second "$second")" > second.log 2>&1 || fail "the second run: $(tail -3 second.log)"
+    # A run of this version after that, with the command it was given before.
+    sh -c "$(into again "$first")" > again.log 2>&1 || fail "the run after that: $(tail -3 again.log)"
+    # A run without a turn is skipped, and would prove nothing.
+    for x in first second again; do has "$(cat $x.log)" "1 test, 1 passed, 0 failed"; done
+    # What each run left says which listener it had.
+    for x in first again; do grep -q '^ "tests"' "$x/garden.json" || fail "a run of this version had another's listener: $(head -3 "$x/garden.json")"; done
+    grep -q '^  "tests"' second/garden.json || fail "the other version's run had this one's listener"
+    echo "this version: $(basename "$mine"), the other: $(basename "$theirs")"; ls "$robots"
+    if [ $pictures = yes ]; then
+      shot=$(ls first/garden/shot-*.png | tail -1); [ -s "$shot" ] || fail "the first run has no picture"
+      has "$(cat first/garden.json)" '"video": "garden/test-1'
+      [ -z "${GARDEN_TEST_PICTURE:-}" ] || cp "$shot" "$GARDEN_TEST_PICTURE"
+    fi ;;
   evidence) # A run handed in is recorded at its commit, with its pictures, and a failure says why.
     shop; has "$(agent 'start_run {"app":"shop"}')" "It is your turn"
     ran FAIL "it didn't pay"; out=$(agent 'add_evidence {"app":"shop","output":"output.xml"}' 'show {"path":"shop/buy/pay"}')
