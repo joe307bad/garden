@@ -15,7 +15,9 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21+ 2>/dev/null) || { echo "devices: skipp
 # The simulator opens the app's log itself. In some folders, such as /private/tmp and $TMPDIR, it can't, and
 # says nothing. So the log is written in the app's own storage and copied from there.
 keep_log() { [ -z "$phonelog" ] || cp "$phonelog" "$out/team-phone.log" 2>/dev/null || echo "the simulator didn't write the iPhone app's log; it should be at $phonelog"; }
-stop() { mac_quit; keep_log; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
+mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
+# Each step is tried even if one before it fails, so that nothing is left running.
+stop() { set +e; mac_quit; keep_log; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
 trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
 fail() { echo "FAILED: $1"; keep_log; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
 wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1) $(sqlite3 "$2" "${state:-select 1}" 2>&1)"; sleep 1; done; echo "$1: ok"; }
@@ -51,7 +53,6 @@ mac_open() {
     [ -z "${GARDEN_OWN:-}" ] || export DYLD_INSERT_LIBRARIES="$(dirname "$GARDEN_OWN")/stub.dylib"
     exec "$mac/Contents/MacOS/$name" --show "${place:-team}" ) >> "$work/mac.log" 2>&1 3>&- & macpid=$!
 }
-mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no picture of the Mac app"; }
 
 if [ "$only" = working ]; then
