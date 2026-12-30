@@ -4,10 +4,35 @@
 /// here so that one `garden` binary is all a machine needs.
 namespace garden.cli
 
-const LISTENER_NAME: str = "garden_listener.py"
+/// Versions of Garden share the folder the listener is in, and a session stays open through an update.
+/// So each text has a file of its own, named after it: no version writes over another's, and a run
+/// keeps the one it started with. Versions before this wrote garden_listener.py, which nothing reads now.
+fn listener_name() -> str {
+    let sum = std.crypto.Sha256.new()
+    sum.update(LISTENER)
+    "garden_listener_${std.enc.hex_32(sum.finish())[..12]}.py"
+}
+
+/// How long a listener stays after the last run that used it.
+const UNUSED_NS: i64 = 30 * 24 * 3600 * 1_000_000_000
+
+/// Takes away the listeners in `folder` that no run used for a long time, except `keep`, with what
+/// Python compiled of them. A run marks its listener as used. One taken from a session that is still
+/// open is written again when that session next starts a run.
+fn drop_unused(folder: str, keep: str) needs { std.sys.Fs, std.sys.Clock } {
+    let since = std.sys.Clock.wall().ns - UNUSED_NS
+    for f in std.sys.Fs.list(folder) ?? [] {
+        if f.name == keep || !f.name.starts_with("garden_listener_") || !f.name.ends_with(".py") { continue }
+        let s = std.sys.Fs.stat("$folder/${f.name}") catch { _ => continue }
+        if s.modified.ns >= since { continue }
+        std.sys.Fs.remove("$folder/${f.name}") ?? ()
+        let stem = f.name[..f.name.len() - 3].clone()
+        for c in std.sys.Fs.list("$folder/__pycache__") ?? [] { if c.name.starts_with("$stem.") { std.sys.Fs.remove("$folder/__pycache__/${c.name}") ?? () } }
+    }
+}
 
 const LISTENER: str = r##"# Garden's Robot Framework listener, written by `garden`. Edits are lost.
-# robot --listener garden_listener.py[:SECONDS] ...: SECONDS between pictures during a long step.
+# robot --listener THIS_FILE[:SECONDS] ...: SECONDS between pictures during a long step.
 # On a Mac only the windows the tests opened are recorded, never the whole screen, so tests of
 # several applications can run side by side, with other windows over them. A test's windows are those
 # of the processes it started; GARDEN_WINDOW=APP (or a process id) names one that something else
@@ -648,4 +673,13 @@ class garden_listener:
             self.tell()
         if self.own:
             shutil.rmtree(self.own, ignore_errors=True)
+
+
+# Robot takes the class that is called what this file is called, whatever that is.
+globals()[__name__] = garden_listener
+# Garden takes away the listeners that no run used for a long time: this one is in use.
+try:
+    os.utime(__file__)
+except OSError:
+    pass
 "##

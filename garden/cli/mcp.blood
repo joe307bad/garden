@@ -510,10 +510,14 @@ fn whole(path: str) -> str needs { std.sys.Fs } { if is_whole(path) { path.clone
 /// This very program, for the listener to say how a run goes, or `garden` when that can't be told.
 fn own_path() -> str needs { std.sys.Process } { forward(std.sys.Process.self_path() ?? "garden") }
 
-fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { garden.core.Invalid } {
-    let path = "${std.path.parent(book_path(argv)) ?? "."}/robot/$LISTENER_NAME"
-    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".") ?? ()
-    if (std.sys.Fs.read_text(path) ?? "") != LISTENER { std.sys.write_text(path, LISTENER) catch { e => fail garden.core.Invalid { at: path, why: "can't be written: $e" } } }
+fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let folder = "${std.path.parent(book_path(argv)) ?? "."}/robot"
+    let name = listener_name()
+    let path = "$folder/$name"
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    if (std.sys.Fs.read_text(path) ?? "") != LISTENER { std.sys.Fs.write_atomic(path, std.bytes.of_str(LISTENER).view_of()) catch { e => fail garden.core.Invalid { at: path, why: "can't be written: $e" } } }
+    std.sys.Fs.set_times(path, .Now, .Now) ?? ()
+    drop_unused(folder, name)
     path
 }
 
