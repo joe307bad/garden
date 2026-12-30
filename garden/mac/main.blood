@@ -40,6 +40,8 @@ pub fn main() {
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
             let ours = match msg.kind { garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => true, _ => false }
             // The pictures and videos a page shows come from the server the first time it opens.
+            // A page that was opened is said in the log too: a test can't let a browser come to the front.
+            if garden.app.pull_request(m, msg) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.mac.browse(page); return }
             if !ours { if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }; garden.app.on(mut m, msg); if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }; let _ = garden.team.fetch_shown(path, m.files_shown()); return }
             let now = std.sys.Clock.now()
             // While agents are testing, the queues are worth asking about often; otherwise news can
