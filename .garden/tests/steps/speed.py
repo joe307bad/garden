@@ -1,0 +1,213 @@
+"""Robot keywords for how quick the apps are, and for what stays while news arrives."""
+import json, os, re, sqlite3, subprocess, sys, time
+
+from robot.api import SkipExecution, logger
+from robot.api.deco import keyword, library
+from robot.libraries.BuiltIn import BuiltIn
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import device, many, pages, pretend_hub, screen
+
+TRACK_APP, EDIT, SAVE = 29, 21, 22
+NEWS_WITHIN = 10.0
+EDITOR = {'mac': 5000, 'phone': 1700}  # how far down a ticket's page its editor is
+SCROLL = {'mac': '0', 'phone': 'scroll'}
+
+
+def calm(minutes=8):
+    """Waits until this computer has something to spare: how quick the app is can't be seen on one that is
+    busy with other work."""
+    if os.environ.get('ANYTIME'):  # to try the tests themselves
+        return
+    until = time.time() + minutes * 60
+    while True:
+        said = subprocess.run(['top', '-l', '2', '-n', '0', '-s', '2'], capture_output=True, text=True).stdout
+        idle = float([l for l in said.splitlines() if 'CPU usage' in l][-1].split()[-2].rstrip('%'))
+        if idle >= 50:
+            return
+        if time.time() > until:
+            raise SkipExecution(f'this Mac is busy with other work ({idle:.0f}% to spare), so times mean nothing')
+        time.sleep(5)
+
+
+def fresh(hub, db):
+    """An agent somewhere gives every ticket of the blog another name."""
+    with sqlite3.connect(db) as d:
+        rows = d.execute("SELECT id, ticket FROM tickets WHERE id LIKE 'blog-%'").fetchall()
+    for id, text in rows:
+        t = json.loads(text)
+        # As long as before, so nothing moves because a name wraps differently.
+        t['name'] = t['name'].replace('Thing', 'Fresh')
+        hub.put('tickets', id, {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ticket': json.dumps(t)})
+
+
+def words_picture(path, text):
+    """A picture that says `text`. Gives its size in bytes."""
+    import AppKit
+    image = AppKit.NSImage.alloc().initWithSize_((640, 200))
+    image.lockFocus()
+    AppKit.NSColor.whiteColor().set()
+    AppKit.NSRectFill(((0, 0), (640, 200)))
+    AppKit.NSString.stringWithString_(text).drawAtPoint_withAttributes_((40, 70), {AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_(48)})
+    image.unlockFocus()
+    made = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation()).representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {})
+    data = bytes(made)
+    with open(path, 'wb') as f:
+        f.write(data)
+    return len(data)
+
+
+@library(scope='GLOBAL')
+class speed:
+    def __init__(self):
+        self.apps, self.devices = {}, {}
+
+    def _device(self, kind):
+        if kind not in self.devices:  # made when a test first needs it
+            self.devices[kind] = device.of(kind, self.apps[kind])
+        return self.devices[kind]
+
+    @keyword
+    def garden_is_on(self, kind, app):
+        self.apps[kind] = app
+
+    @keyword
+    def put_devices_away(self):
+        for d in self.devices.values():
+            d.close()
+        self.devices = {}
+
+    def _look(self, d, name, says, never=()):
+        """One picture now, then what it must say and what it must not."""
+        path = screen.screen()._picture(name)
+        d.picture(path)
+        taken = time.time()
+        text = ' '.join(screen.run('swift', os.path.join(pages.device.HERE, 'words.swift'), path).split())
+        logger.info(f'<img src="shots/{name}.png" width="700px">', html=True)
+        logger.info(text)
+        lacking, wrong = [w for w in says if w not in text], [w for w in never if w in text]
+        if lacking or wrong:
+            raise AssertionError(f"{name} doesn't say {lacking} and says {wrong}. It says: {text}")
+        self.text = text
+        return taken
+
+    @keyword
+    def every_page_is_quick(self, kind, how, rounds):
+        """95 of 100 clicks on each page show it within the limit."""
+        d = self._device(kind)
+        calm()
+        found = pages.measure(d, int(rounds), how)
+        logger.info(f'<pre>{pages.report(found)}</pre>', html=True)
+        logger.console(f'\n{kind}, {how}\n{pages.report(found)}')
+        slow = {page: round(pages.share(all, .95)) for page, all in found.items() if pages.share(all, .95) > pages.LIMIT}
+        d.start('track')
+        time.sleep(4)
+        self._look(d, f'speed-{kind}-{how}', ['Track', 'tickets all green'])
+        d.stop()
+        if slow:
+            raise AssertionError(f'over {pages.LIMIT:.0f} ms: {slow}\n{pages.report(found)}')
+
+    @keyword
+    def pictures_appear_as_they_arrive(self, kind):
+        """The page opens within the limit, says which pictures aren't here, and shows each once it is."""
+        d = self._device(kind)
+        calm()
+        folder = os.path.join(BuiltIn().get_variable_value('${OUTPUT DIR}'), 'store')
+        os.makedirs(folder, exist_ok=True)
+        sizes = [words_picture(os.path.join(folder, f'{n:064x}.png'), f'Picture {n + 1} came') for n in range(many.EACH)]
+        hub = pretend_hub.Hub(files=folder, picture_delay=2.0)
+        try:
+            d.fill(hub)
+            # The first application is the shop, and its first use case has the tests from 0 on.
+            with sqlite3.connect(d.db) as db:
+                for n, size in enumerate(sizes):
+                    text = db.execute('SELECT test FROM tests WHERE id = ?', (f'shop-{n:06}',)).fetchone()[0].replace('"size": 20000', f'"size": {size}')
+                    db.execute('UPDATE tests SET test = ? WHERE id = ?', (text, f'shop-{n:06}'))
+                shop = [r[0] for r in db.execute('SELECT id FROM apps ORDER BY id')].index('shop')
+            one = pages.case(shop, 0, 0)
+            d.start('shop/s0/c0', f'1500 {pages.PART} {one * pages.PARTS + pages.RESULTS}' + (',600 scroll 420' if kind == 'phone' else ''))
+            took = float([l for l in d.wait_for(2 if kind == 'phone' else 1) if l.startswith('click ')][0].split()[3]) / 1000
+            opened = time.time()
+            self._look(d, f'pictures-{kind}-opened', ["which isn't"], ['Picture 1 came'])
+            time.sleep(max(0.0, opened + 5.0 - time.time()))
+            self._look(d, f'pictures-{kind}-first', ['Picture 1 came'])  # all ten take 20 seconds
+            if took > pages.LIMIT:
+                raise AssertionError(f'the page took {took:.0f} ms to open')
+        finally:
+            d.stop()
+            hub.close()
+
+    @keyword
+    def rows_and_dots_lead_somewhere(self):
+        """What can be pressed comes a moment after what shows. This clicks what really lies at a point of the
+        window, without the pointer: a row beside its title, a ticket's dot, then the application's fold."""
+        d = self._device('mac')
+        d.fill()
+        for name, x, y, says, never in (('row', 380, 298, ['bank-031', 'gates passed'], []), ('dot', 675, 298, ['Results'], []), ('fold', 300, 183, ['14 of 40 all green'], ['bank-031'])):
+            d.start('track', f'1500 tap {x * 10000 + y}')
+            if [l for l in d.wait_for(1) if l.startswith('click ')][0].split()[4] != 'drawn':
+                raise AssertionError(f'nothing happened at the {name}')
+            time.sleep(1.5)
+            self._look(d, f'pressed-{name}', says, never)
+            d.stop()
+
+    @keyword
+    def news_shows_and_nobody_loses_their_place(self, kind):
+        """Somebody chose an application and scrolled down; then an agent changes its tickets."""
+        calm()
+        d, hub = self._device(kind), pretend_hub.Hub()
+        try:
+            d.fill(hub)
+            blog = 1 * 2 + 1
+            d.start('track', f'1500 {TRACK_APP} {blog},{d.least + 400} {SCROLL[kind]} 700')
+            before = [l for l in d.wait_for(2) if l.startswith('scrolled ')][-1]
+            self._look(d, f'place-{kind}-before', ['blog-0'], ['Fresh ', 'bank-0'])
+            seen = set(re.findall(r'blog-\d{3}', self.text))
+            fresh(hub, d.db)
+            told = time.time()
+            time.sleep(NEWS_WITHIN - 1.0)
+            taken = self._look(d, f'place-{kind}-after', ['Fresh ', 'blog-0'], ['bank-0'])
+            now = set(re.findall(r'blog-\d{3}', self.text))
+            logger.info(f'{before}; the picture was taken {taken - told:.1f} seconds after the news')
+            # Reading a picture may miss one; a page that jumped shows others.
+            if len(seen & now) < 0.7 * len(seen):
+                raise AssertionError(f'the page moved: it showed {sorted(seen)}, then {sorted(now)}')
+            if taken - told > NEWS_WITHIN + 0.5:
+                raise AssertionError(f'the picture came {taken - told:.1f} seconds after the news')
+        finally:
+            d.stop()
+            hub.close()
+
+    @keyword
+    def news_leaves_what_is_being_written_alone(self, kind):
+        d, hub = self._device(kind), pretend_hub.Hub()
+        try:
+            d.fill(hub)
+            with sqlite3.connect(d.db) as db:
+                ticket = [r[0] for r in db.execute('SELECT id FROM tickets ORDER BY at, id')].index('blog-003')
+            # The editor is below what shows first, and is only there once somebody scrolls to it.
+            typed = 'Half a sentence about'
+            d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {EDITOR[kind]},{d.least + 400} type 0,{int(NEWS_WITHIN * 2000)} {SAVE} {ticket}', typed)
+            d.wait_for(3)
+            time.sleep(1)
+            self._look(d, f'writing-{kind}-before', [typed])
+            fresh(hub, d.db)
+            time.sleep(NEWS_WITHIN)
+            self._look(d, f'writing-{kind}-after', [typed])
+            # News gave every ticket of the blog another number, and the text still goes to its own.
+            d.wait_for(4)
+            until = time.time() + NEWS_WITHIN
+            while True:
+                with sqlite3.connect(d.db) as db:
+                    tickets = [json.loads(r[0]) for r in db.execute('SELECT ticket FROM tickets')]
+                has = [t['id'] for t in tickets if t['plan'].get('ac') == typed]
+                if has or time.time() > until:
+                    break
+                time.sleep(0.2)
+            time.sleep(2)  # to be drawn
+            if has != ['blog-003'] or [t for t in tickets if t['id'] == 'blog-003'][0]['name'] != 'Fresh 4 of the blog is quicker':
+                raise AssertionError(f'saved to {has}')
+            self._look(d, f'writing-{kind}-saved', [typed])  # the title may be scrolled away
+        finally:
+            d.stop()
+            hub.close()

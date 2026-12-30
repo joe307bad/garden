@@ -34,7 +34,9 @@ def window_picture(pid, path):
     if locked and not own:
         raise SkipExecution("the screen is locked: only with Garden's listener can a window be seen then")
     for _ in range(40):
-        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID):
+        # The ones that show first: a page with an editor has macOS make another window that nobody sees.
+        every = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID)
+        for w in sorted(every, key=lambda w: not w.get('kCGWindowIsOnscreen')):
             if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or w['kCGWindowBounds']['Height'] <= 300:
                 continue
             number = w['kCGWindowNumber']
@@ -195,6 +197,8 @@ class screen:
         self.app = bundle_id
         runtimes = [l.split()[-1] for l in run('xcrun', 'simctl', 'list', 'runtimes', 'ios').splitlines()
                     if l.startswith('iOS ') and 'unavailable' not in l and int(l.split()[1].split('.')[0]) >= 26]
+        # One at a time: a phone that is forgotten keeps running after the tests.
+        self.delete_iphone()
         self.phone = run('xcrun', 'simctl', 'create', 'GardenTest', 'iPhone 17 Pro', runtimes[-1]).strip()
         run('xcrun', 'simctl', 'boot', self.phone)
         run('xcrun', 'simctl', 'bootstatus', self.phone, '-b', timeout=300)

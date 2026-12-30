@@ -41,6 +41,15 @@ pub fn Book.open(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { 
     b.carry_over() catch { e => { b.close(); fail e } }
     b
 }
+/// Opens it only to be read, for what shows it. Nothing is set up, so this is quicker, and nobody who is
+/// writing has to finish first. Fails on one that `open` hasn't set up yet.
+pub fn Book.open_to_read(path: str) -> Book needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let b = Book { db: loop { break bsqlite.Database.open(path) catch { e => { wait(from, from_db(e))?; continue } } } }
+    let old = b.has_table("catalogues") catch { e => { b.close(); fail e } }
+    if old { b.close(); fail Error { why: "an older Garden wrote it" } }
+    b
+}
 fn Book.begin(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let from = std.sys.Clock.now()
     loop {

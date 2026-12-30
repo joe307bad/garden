@@ -5,7 +5,7 @@
 # target/bin/plasma-window from it. A tag that no longer leads to the pinned commit is refused.
 # usage: sh garden/plasma.sh   (prints the folder; does nothing if it already has that release)
 set -eu
-repo=https://github.com/joe307bad/plasma.git
+repo=${PLASMA_REPO:-https://github.com/joe307bad/plasma.git}
 pinned() { awk -v url="url: \"$repo\"" -v key="$1:" 'index($0, url) { f = 1 } f && $1 == key { gsub(/"/, "", $2); print $2; exit } f && /}/ { exit }' package.lock; }
 # Between releases it may pin a commit instead, which has no tag.
 tag=$(pinned ref) commit=$(pinned commit)

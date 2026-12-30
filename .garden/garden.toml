@@ -234,6 +234,31 @@ name = "A release puts the Mac app on TestFlight"
 id = "phone-build"
 name = "It builds for a real iPhone"
 
+[[scenario]]
+id = "speed"
+name = "Moving between pages is instant"
+about = "With 200 tickets and 2,000 results, 95 of 100 clicks show their page within 100 milliseconds."
+
+[[scenario.case]]
+id = "mac"
+name = "Every page of the Mac app shows within a tenth of a second"
+
+[[scenario.case]]
+id = "phone"
+name = "Every page of the iPhone app shows within a tenth of a second"
+
+[[scenario.case]]
+id = "network"
+name = "Both are as quick with a slow server, and with no network"
+
+[[scenario.case]]
+id = "pictures"
+name = "A page opens before its pictures, and each appears when it arrives"
+
+[[scenario.case]]
+id = "place"
+name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
+
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
 # `checks` (tools/checks) runs these; Garden leaves them be.
@@ -305,3 +330,79 @@ of = "TextEdit"
 [[guardrail]]
 benchmark = "memory"
 of = "Calculator"
+
+# Clicking through every page of the app, on a database of 200 tickets and 2,000 results: each number is how
+# long the slowest page took for 95 of 100 clicks. These windows stay behind all others, so they don't take the
+# screen: `sh .garden/bench.sh garden --only "pages on a Mac"`. The Mac shouldn't be busy with other work.
+
+[[benchmark]]
+name = "pages on a Mac"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py mac target/open/Garden.app 20 quiet worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on a Mac"
+under = 100
+
+[[benchmark]]
+name = "pages on a Mac, slow server"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py mac target/open/Garden.app 20 slow worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on a Mac, slow server"
+under = 100
+
+[[benchmark]]
+name = "pages on a Mac, no network"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py mac target/open/Garden.app 20 none worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on a Mac, no network"
+under = 100
+
+[[benchmark]]
+name = "pages on an iPhone"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py phone target/phone/Garden.app 20 quiet worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on an iPhone"
+under = 100
+
+[[benchmark]]
+name = "pages on an iPhone, slow server"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py phone target/phone/Garden.app 20 slow worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on an iPhone, slow server"
+under = 100
+
+[[benchmark]]
+name = "pages on an iPhone, no network"
+metric = "printed"
+unit = "ms"
+run = "python3 .garden/tests/steps/pages.py phone target/phone/Garden.app 20 none worst"
+samples = 5
+warmup = 0
+
+[[guardrail]]
+benchmark = "pages on an iPhone, no network"
+under = 100

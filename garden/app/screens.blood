@@ -8,6 +8,12 @@ namespace garden.app
 /// `files` is the folder where this device keeps the pictures and videos it has fetched.
 pub struct Model {
     pub board: garden.core.Board, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
+    /// The tests of each use case that a tag names, by number: see `Model.look_again`.
+    priv by_tag: Map<str, Vec<u64>> = Map.new()
+    /// The files of the page that is showing which this device doesn't have yet: they are being fetched.
+    pub missing: Vec<str> = []
+    /// Whether the last look at the team and at the database is still under way.
+    pub looking: bool = false
     /// Which main view is showing: Track, until somebody turns to another.
     pub view: u64 = TRACK, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
@@ -85,6 +91,8 @@ pub const SIGNOUT: u32 = 15
 pub const SYNC: u32 = 25
 /// Takes the toast away.
 pub const HIDE: u32 = 26
+/// Work that was done beside the app is ready to show. Only the apps themselves send it.
+pub const NEWS: u32 = 35
 /// What Track shows, and how it is sorted. For `TRACK_APP` and `TRACK_FOLD`, `arg` is twice the
 /// application's place on Track, and one more to choose or open it. `TRACK_SORT` with the sort in use
 /// turns it round. All are kept on this device: see `Tracked`.
@@ -152,7 +160,34 @@ pub fn Model.new(move g: garden.core.Board, move tests: Vec<garden.core.Test>) -
             for k in 0..g.apps[a].scenarios[s].cases.len() { spots.push(garden.core.Spot { app: a, scenario: .Some(s), case: .Some(k) }) }
         }
     }
-    Model { board: g, tests, spots }
+    let m = Model { board: g, tests, spots }
+    m.look_again()
+    m
+}
+
+/// Carries over what only this window knows, from before the database was read again.
+pub fn Model.stay(mut m: Model, old: Model) {
+    m.sort = old.sort
+    m.rising = old.rising
+    m.past = old.past.clone()
+    m.future = old.future.clone()
+    m.toast = old.toast.clone()
+    m.tracked = old.tracked.clone()
+    m.release = old.release.clone()
+    m.missing = old.missing.clone()
+    m.looking = old.looking
+}
+
+/// Notes which tests each tag names. Every page asks that for many use cases, and reading every tag of
+/// every test for each of them takes longer than drawing the page. Needed again when `tests` are others.
+pub fn Model.look_again(mut m: Model) {
+    m.by_tag = Map.new()
+    for i in 0..m.tests.len() { for g in m.tests[i].tags {
+        if !g.lower().starts_with("case:") { continue }
+        let key = "${m.tests[i].app}\n${g[5..].trim()}"
+        let all = m.by_tag.get(key) ?? []
+        if all.is_empty() || all[all.len() - 1] != i { all.push(i); m.by_tag.insert(key, all) }
+    } }
 }
 
 fn number(m: Model, at: garden.core.Spot) -> u64 { for i in 0..m.spots.len() { if m.spots[i] == at { return i } }; 0 }
@@ -246,22 +281,40 @@ fn verdict(good: bool, head: str, detail: str) -> plasma.View {
 }
 
 /// Where this device keeps a file, if it has fetched it; the renderer says so when it hasn't.
-fn kept(m: Model, f: garden.core.File) -> str { if f.name == "" || m.files == "" { "" } else { "${m.files}/${f.name}" } }
+fn kept(m: Model, f: garden.core.File) -> str { if f.name == "" || m.files == "" || garden.core.among(m.missing, f.name) { "" } else { "${m.files}/${f.name}" } }
 
 // Use cases and their tests.
 
 fn tests_of(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> Vec<garden.core.Test> {
     let out: Vec<garden.core.Test> = []
-    for t in m.tests { if t.app != a.id { continue }; for g in t.tags { if garden.core.is_about(g, a, s, k) { out.push(t.clone()); break } } }
+    for i in numbers_of(m, a, s, k) { out.push(m.tests[i].clone()) }
     out
 }
+/// The same as their numbers, in order. A tag may still use an id from before a rename.
+fn numbers_of(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> Vec<u64> {
+    let plain = m.by_tag.get("${a.id}\n${a.id}/${s.id}/${k.id}") ?? []
+    if a.was.is_empty() && s.was.is_empty() && k.was.is_empty() { return plain }
+    let out: Vec<u64> = []
+    for x in names(a.id, a.was) { for y in names(s.id, s.was) { for z in names(k.id, k.was) { for i in m.by_tag.get("${a.id}\n$x/$y/$z") ?? [] {
+        let there = false
+        for o in out { if o == i { there = true } }
+        if !there { out.push(i) }
+    } } } }
+    out.sort()
+    out
+}
+fn names(id: str, was: Vec<str>) -> Vec<str> { let out: Vec<str> = [id.clone()]; for w in was { out.push(w.clone()) }; out }
 fn state_of(tests: Vec<garden.core.Test>) -> State {
     if tests.is_empty() { return .Planned }
     let never = false
     for t in tests { if t.last is .Some(o) { if !o.passed { return .Failing } } else { never = true } }
     if never { .Untested } else { .Passing }
 }
-fn case_state(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> State { state_of(tests_of(m, a, s, k)) }
+fn case_state(m: Model, a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case) -> State {
+    let (all, never) = (numbers_of(m, a, s, k), false)
+    for i in all { if m.tests[i].last is .Some(o) { if !o.passed { return .Failing } } else { never = true } }
+    if all.is_empty() { .Planned } else if never { .Untested } else { .Passing }
+}
 
 /// How many use cases pass, of how many.
 struct Tally { passing: u64 = 0, failing: u64 = 0, untested: u64 = 0, planned: u64 = 0 }
@@ -1371,6 +1424,7 @@ test "a dot says that tests are running, and leads to the results of the use cas
     assert idle(m) && m.fell_silent(60) && !m.fell_silent(30)
     // Nothing was tested yet: it leads to the applications, and there nowhere.
     m.tests = []
+    m.look_again()
     m.go("track")
     assert (draw(m).live ?? dot).message == .Some(plasma.Msg { kind: VIEW, arg: APPS })
     on(mut m, plasma.Msg { kind: VIEW, arg: APPS })
@@ -1422,6 +1476,44 @@ test "a use case shows its test's video, screenshots and steps, and only the fil
     assert "${draw(m).body}".contains("ffmpeg isn't installed") && m.files_shown().is_empty()
     m.go("track/go")
     assert m.files_shown().len() == 1 && "${draw(m).body}".contains("It stops")
+}
+
+test "each use case's tests are found by their tags, the same as by reading every tag" {
+    let (g, tests) = sample()
+    // Named by an id from before a rename, twice by one test, for another application, and by nothing.
+    g.apps[0].was = ["motor"]
+    g.apps[0].scenarios[0].cases[1].was = ["wait"]
+    for tags in ["case:motor/start/wait", "case:engine/start/later,CASE: engine/start/wait", "case:car/start/runs", "slow"] {
+        let x = tests[0].clone()
+        x.tags = []
+        for tag in tags.split(",") { x.tags.push(tag.clone()) }
+        tests.push(x)
+    }
+    let m = Model.new(g, tests)
+    let found: u64 = 0
+    for a in m.board.apps { for s in a.scenarios { for k in s.cases {
+        let slow: Vec<u64> = []
+        for i in 0..m.tests.len() { let about = false; for tag in m.tests[i].tags { if m.tests[i].app == a.id && garden.core.is_about(tag, a, s, k) { about = true } }; if about { slow.push(i) } }
+        let quick = numbers_of(m, a, s, k)
+        quick.sort()
+        assert quick == slow
+        found += quick.len()
+    } } }
+    assert found > 2
+}
+
+test "news leaves the order, the choices and the way back as they were" {
+    let (g, tests) = sample()
+    let old = Model.new(g.clone(), tests.clone())
+    old.go("track")
+    on(mut old, plasma.Msg { kind: TRACK_APP, arg: 1 })
+    on(mut old, plasma.Msg { kind: TICKET, arg: 0 })
+    let new = Model.new(g, tests)
+    new.stay(old)
+    new.go(old.path())
+    assert new.path() == "track/go" && "${new.tracked}" == "${old.tracked}"
+    on(mut new, plasma.Msg { kind: BACK })
+    assert new.path() == "track"
 }
 
 test "a refresh and a rename both lead back to the same place, and a bad choice changes nothing" {

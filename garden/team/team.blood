@@ -47,19 +47,63 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m
 }
 
+/// The same from the database at `path`. It is only read, unless it still has to be set up.
+pub fn read(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    try {
+        let b = garden.records.Book.open_to_read(path)?
+        defer b.close()
+        return model(mut b, path)?
+    } catch { _ => () }
+    let b = garden.records.Book.open(path)?
+    defer b.close()
+    model(mut b, path)?
+}
+
 /// Fetches the pictures and videos that a screen shows and this device doesn't have yet. Answers
 /// whether any arrived, so the screen is worth drawing again.
 pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
-    let missing: Vec<garden.core.File> = []
-    for f in files { if !(std.sys.Fs.exists("${files_folder(db)}/${f.name}") ?? false) { missing.push(f.clone()) } }
+    let missing = missing(db, files)
     if missing.is_empty() { return false }
     try {
+        // Without a team there is nowhere to get them, and nothing to open the database for.
+        let r = garden.records.Book.open_to_read(db)?
+        let team = r.team() catch { e => { r.close(); fail e } }
+        r.close()
+        if team is .None { return false }
         let b = garden.records.Book.open(db)?
         defer b.close()
         let got = false
         for f in missing { let _ = fetch_file(mut b, db, f)?; got = true }
         got
     } catch { _ => false }
+}
+
+/// Those of a page's files that this device doesn't have yet.
+pub fn missing(db: str, files: Vec<garden.core.File>) -> Vec<garden.core.File> needs { std.sys.Fs } {
+    let out: Vec<garden.core.File> = []
+    for f in files { if !(std.sys.Fs.exists("${files_folder(db)}/${f.name}") ?? false) { out.push(f.clone()) } }
+    out
+}
+
+/// Keeps what was typed for a ticket: `what` is its id, a line break, and its acceptance criteria or its
+/// plan as markdown.
+fn keep_typed(mut b: garden.records.Book, kind: u32, what: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
+    let before = b.board()?
+    let typed: Option<str> = .Some(what[at + 1..].clone())
+    let change = garden.core.TicketChange { id: what[..at].clone() }
+    if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
+    b.keep(before, before.save_ticket(change, .None)?)?
+}
+
+/// The same on the database at `path`, without telling the team: that takes as long as its server does.
+pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let b = garden.records.Book.open(path)?
+        defer b.close()
+        keep_typed(mut b, kind, what)?
+        Done { changed: true, reached: true }
+    } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }
 
 /// Does what an event of an app asks for, on the database at `path`: everything that isn't only a
@@ -87,15 +131,7 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 b.leave()?
                 return Done { changed: true, reached: true }
             }
-            // `what` is the ticket's id, a line break, and its acceptance criteria or its plan as markdown.
-            garden.app.SAVE | garden.app.SAVE_PLAN => {
-                let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
-                let before = b.board()?
-                let typed: Option<str> = .Some(what[at + 1..].clone())
-                let change = garden.core.TicketChange { id: what[..at].clone() }
-                if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
-                b.keep(before, before.save_ticket(change, .None)?)?
-            }
+            garden.app.SAVE | garden.app.SAVE_PLAN => keep_typed(mut b, kind, what)?
             garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             _ => {}
         }
@@ -104,8 +140,42 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
             if finish(mut b, 8000)? { let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
             if kind == garden.app.TICK { return Done { changed: false, reached: true } }
         }
-        // Someone who pressed can wait a little; nobody should wait for a look at the clock.
-        let news = meet(mut b, if kind == garden.app.JOIN || kind == garden.app.HUB { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
+        // Nothing in the apps waits for this, so a slow server gets the time it needs.
+        let news = meet(mut b, if kind == garden.app.JOIN || kind == garden.app.HUB { 8000 } else if kind == garden.app.TICK { 6000 } else { 4000 }, 0)?
         Done { changed: kind != garden.app.TICK || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble, sent: news.sent, received: news.received }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
+}
+
+test "what is written is saved to its own ticket, beside what others changed, and a database can be read while it is open" {
+    provide { std.sys.Host } {
+        try {
+            let folder = "/tmp/garden-team-test-${std.sys.Clock.wall()}"
+            std.sys.Fs.create_dir(folder)?
+            defer { std.sys.Fs.remove_tree(folder) ?? () }
+            let path = "$folder/garden.db"
+            // Nothing is there to be read yet, so it is set up first.
+            assert read(path)?.board.tickets.is_empty()
+            let b = garden.records.Book.open(path)?
+            defer b.close()
+            let empty = b.board()?
+            let g = empty.clone()
+            g.apps.push(garden.core.App { id: "car", name: "Car" })
+            for id in ["one", "two"] { g.tickets.push(garden.core.Ticket { id: id.clone(), name: "Number $id", app: "car" }) }
+            b.keep(empty, g)?
+            // Another has it open.
+            assert read(path)?.board.tickets.len() == 2
+            // Somebody opened "two" to write; meanwhile an agent gives it another name.
+            let before = b.board()?
+            b.keep(before, before.save_ticket(garden.core.TicketChange { id: "two", name: .Some("A better name") }, .None)?)?
+            assert save(path, garden.app.SAVE, "two\n- It goes\n- It stops").changed
+            let now = read(path)?.board
+            assert now.ticket("two") is .Some(i) && now.tickets[i].name == "A better name" && now.tickets[i].plan.criteria.len() == 2
+            assert now.ticket("one") is .Some(k) && now.tickets[k].plan.criteria.is_empty()
+            let lost = save(path, garden.app.SAVE, "three\n- It goes")
+            assert !lost.changed && lost.why != ""
+            // Files that aren't here are the ones to fetch.
+            let file = garden.core.File { name: "a.png" }
+            assert missing(path, [file.clone()]).len() == 1
+        } catch { garden.records.Error { why } => { std.sys.Stdio.eprintln(why); assert false }, _ => assert false }
+    }
 }
