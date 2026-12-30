@@ -43,11 +43,11 @@ Scroll, open a page, go back, and note the position before and after, on the Mac
 
 ### 5. Garden
 
-`screen` in `garden/app/screens.blood` sets `at` to `m.path()`. Then Garden moves to the Plasma release that has steps 2 to 4.
+`screen` in `garden/app/screens.blood` sets `at` to `m.path()`. Garden pins Plasma v0.0.12, the first release that has steps 2 to 4.
 
 ## Together with srb47-fast-pages
 
-- `scroll_to` is on that ticket's Plasma branch, `fast-pages`, which isn't pushed yet. This work starts from that branch, and merges after it.
+- That ticket's Plasma work and this one's are both merged (joe307bad/plasma#20 and #19). Its changes to Garden, blood #21, merge before this ticket's, which needs them for the 100 ms.
 - That ticket keeps the position when a page changes by itself. This one does Back and Forward. Both change the same lines of `run`.
 - Its limit of 100 ms for a page to show holds for Back to a page that was scrolled far down, too. Measured on 2026-12-30 with both tickets together, on a busy Mac, going back 40 times to the end of 200 tickets:
   - Mac: half within 56 ms, 95 of 100 within 68 ms.
