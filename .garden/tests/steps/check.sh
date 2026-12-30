@@ -2,9 +2,11 @@
 # Garden's own end-to-end tests. Each works in an empty git checkout with its own database, and talks
 # to the real program as an agent does. usage: check.sh NAME   (needs `garden` and git on PATH)
 set -eu
-root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); trap 'exec 3>&- 2>/dev/null; rm -rf "$work"' EXIT; cd "$work"
+root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); sessions=''; trap 'finish' EXIT; cd "$work"
 unset GARDEN_TURN # of the run this is a part of: the runs in here have turns of their own
 export GARDEN_DB="$work/garden.db" GARDEN_MACHINE=test GARDEN_PLACES="$work/none.toml"
+# Agents' sessions write in the folder until they have ended, so it goes only then.
+finish() { : > "$work/enough"; exec 3>&- 4>&- 5>&- 6>&-; [ -z "$sessions" ] || wait $sessions || true; rm -rf "$work"; }
 fail() { echo "FAILED: $1"; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
 hasnt() { case "$1" in *"$2"*) fail "did not expect \"$2\" in: $1" ;; esac; }
@@ -51,7 +53,7 @@ shop() {
 }
 
 # Agents whose sessions stay open, each with a number from 3 on.
-session() { mkfifo "in$1"; garden mcp < "in$1" > "out$1" 2>&1 & eval "exec $1> in$1"; echo 0 > "n$1"; hello >&"$1"; }
+session() { mkfifo "in$1"; garden mcp < "in$1" > "out$1" 2>&1 & sessions="$sessions $!"; eval "exec $1> in$1"; echo 0 > "n$1"; hello >&"$1"; }
 # ask NUMBER "name {arguments}": prints the answer, as the agent reads it.
 ask() {
   i=$(($(cat "n$1") + 1)); echo $i > "n$1"; call $i "$2" >&"$1"; n=0
