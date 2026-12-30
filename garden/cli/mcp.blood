@@ -934,8 +934,8 @@ fn gate(argv: Vec<str>, wait: u64) -> str needs { std.sys.Env, std.sys.Fs, std.s
                 std.sys.Clock.sleep(std.time.seconds(5))
             }
         } }
-        if seen != "" { let _: Option<str> = try garden.team.sign_in(mut book, url); garden.team.trust(mut book, url, seen)? }
-        asking(url, garden.team.sign_in(mut book, url)?)
+        if seen != "" { let _: Option<str> = try garden.team.sign_in(mut book, book_path(argv), url); garden.team.trust(mut book, url, seen)? }
+        asking(url, garden.team.sign_in(mut book, book_path(argv), url)?)
     } catch {
         garden.core.Invalid { at, why } => "Garden can't go on: $at $why"
         garden.records.Error { why } => "Garden can't go on, because nobody is signed in on this machine and ${if why.contains("fingerprint") { "$why. Show this to the person. If they are the same, they start this agent again with GARDEN_TRUST set to that fingerprint." } else { "its server can't be asked for a link: $why" }}"

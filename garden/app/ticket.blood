@@ -9,6 +9,8 @@ pub const DISCARD: u32 = 51
 /// Two versions were written at once: takes the other one instead, or lets it go.
 pub const TAKE_OTHER: u32 = 52
 pub const KEEP_MINE: u32 = 53
+/// Signs out, once the person has read which texts that deletes. `SIGNOUT` asks only if there are any.
+pub const LEAVE: u32 = 54
 
 /// A text of a ticket that isn't what the board has. Kept on this device alone, in a file beside the
 /// database, so closing the app loses nothing.
@@ -24,6 +26,25 @@ pub fn written(t: garden.core.Ticket, plan: bool) -> str { if plan { t.plan.text
 pub fn Model.draft(m: Model, i: u64, plan: bool, other: bool) -> Option<Draft> {
     for d in m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && d.other == other { return .Some(d.clone()) } }
     .None
+}
+/// The tickets with something written on this device alone, by their titles, or "". That goes when the
+/// server's data does, so whoever asks about the one names the other.
+pub fn unsaved(drafts: Vec<Draft>, board: garden.core.Board) -> str {
+    let out: Vec<str> = []
+    for d in drafts {
+        // An editor that was only opened has nothing new.
+        if !d.other && d.text == d.base { continue }
+        let title = if board.ticket(d.ticket) is .Some(i) { board.tickets[i].name.clone() } else { d.ticket.clone() }
+        let what = if d.other { "the other version of $title" } else { title }
+        if !garden.core.among(out, what) { out.push(what) }
+    }
+    first_few(out)
+}
+/// The first six, and how many more there are.
+pub fn first_few(all: Vec<str>) -> str {
+    let most = std.num.min(all.len(), 6)
+    let some = std.text.join(all.slice(0, most), ", ")
+    if all.len() > most { "$some and ${all.len() - most} more" } else { some }
 }
 /// Takes a draft away.
 pub fn Model.drop(mut m: Model, i: u64, plan: bool, other: bool) {
@@ -210,6 +231,17 @@ test "what was written stays until it is saved or discarded" {
     assert m.draft(0, false, false) is .None
     on(mut m, plasma.Msg { kind: DISCARD, arg: 1 })
     assert !m.editing && m.drafts.is_empty() && shown_text(m).contains("Build the piston")
+}
+
+test "what is written and not saved is named by its ticket, once" {
+    let (g, _) = sample()
+    let d = Draft { ticket: "go", plan: true, text: "mine", base: "was" }
+    assert unsaved([], g) == "" && unsaved([Draft { ticket: "go", plan: true, text: "was", base: "was" }], g) == ""
+    assert unsaved([d.clone(), Draft { ticket: "go", plan: false, text: "- Mine" }], g) == "It goes"
+    assert unsaved([d, Draft { ticket: "go", plan: true, text: "theirs", other: true }], g) == "It goes, the other version of It goes"
+    // One whose ticket is gone is still somebody's text.
+    assert unsaved([Draft { ticket: "gone", plan: true, text: "mine" }], g) == "gone"
+    assert first_few(["a", "b", "c", "d", "e", "f", "g", "h"]) == "a, b, c, d, e, f and 2 more"
 }
 
 test "a version that somebody else wrote is shown until one is chosen" {

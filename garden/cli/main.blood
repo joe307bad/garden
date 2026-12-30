@@ -40,10 +40,10 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         let seen = option(argv, "--trust", "")
         if seen != "" {
             // The certificate has to be fetched before it can be compared.
-            let _: Option<str> = try garden.team.sign_in(mut book, argv[1], true)
+            let _: Option<str> = try garden.team.sign_in(mut book, book_path(argv), argv[1], true)
             garden.team.trust(mut book, argv[1], seen)?
         }
-        let page = garden.team.sign_in(mut book, argv[1], has(argv, "--delete-old")) catch {
+        let page = garden.team.sign_in(mut book, book_path(argv), argv[1], has(argv, "--delete-old")) catch {
             garden.core.Invalid { at, why } => return complain("$at $why")
             garden.records.Error { why } => return complain("$why${if why.contains("will be deleted") { " If that is what you want: garden login ${argv[1]} --delete-old" } else if why.contains("fingerprint") { " Then: garden login ${argv[1]} --trust FINGERPRINT" } else { "" }}")
         }
@@ -70,13 +70,20 @@ fn signed_in(t: garden.core.Team) -> str {
 }
 
 /// Signs out, and takes everything that came from the server off this machine. Not while something
-/// hasn't been sent, unless told with --anyway.
+/// hasn't been sent, or was written in the app and not saved, unless told with --anyway.
 fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if has(argv, "--anyway") {
         try { let book = open(argv)?; defer book.close(); book.leave(true)?; garden.team.wipe(book_path(argv)) } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
         std.sys.Stdio.write_out("signed out\n") ?? ()
         return 0
     }
+    // The app asks a person about these. Here the answer is --anyway.
+    let left = try {
+        let book = open(argv)?
+        defer book.close()
+        if garden.app.unsaved(garden.team.drafts(book_path(argv)), book.board()?) == "" { "" } else { let _ = garden.team.meet(mut book, 4000, 0)?; garden.team.lost(mut book, book_path(argv))? }
+    } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
+    if left != "" { return complain("${left.trim()} Save it in the app first, or leave it behind: garden logout --anyway") }
     let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
     if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
 }

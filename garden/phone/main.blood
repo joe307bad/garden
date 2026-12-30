@@ -254,7 +254,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 // Drawn first; then the server hears of it.
                 plasma.phone.later(this, plasma.Msg { kind: garden.app.TICK }, 0.5)
             }
-            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => {
+            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.LEAVE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => {
                 let typed = plasma.phone.typed(this)
                 let done = garden.team.act(book_path(), m.kind, if m.kind == garden.app.OUT { load().device(m.arg) } else { typed })
                 if done.page != "" { plasma.phone.browse(done.page) }

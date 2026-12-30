@@ -49,7 +49,7 @@ pub fn main() {
                 if msg.arg / 2 < m.board.tickets.len() { m.wrote(msg.arg / 2, msg.arg % 2 == 1, plasma.mac.typed()); if garden.team.keep_drafts(path, m.drafts) { plasma.mac.autosaved() } }
                 return
             }
-            let ours = match msg.kind { garden.app.TAKE_OTHER | garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.MERGE | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => true, _ => false }
+            let ours = match msg.kind { garden.app.TAKE_OTHER | garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.MERGE | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.LEAVE | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => true, _ => false }
             // The pictures and videos a page shows come from the server the first time it opens.
             // A page that was opened is said in the log too: a test can't let a browser come to the front.
             if garden.app.pull_request(m, msg) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.mac.browse(page); return }
@@ -70,7 +70,7 @@ pub fn main() {
             let done = garden.team.act(path, kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else if saves { saving } else if msg.kind == garden.app.OUT { m.device(msg.arg) } else if msg.kind == garden.app.MERGE { m.marking(msg.arg) ?? "" } else if msg.kind == garden.app.TAKE_OTHER && msg.arg / 2 < m.board.tickets.len() { garden.app.editor_name(m.board.tickets[msg.arg / 2].id, msg.arg % 2 == 1) } else { m.path() })
             if done.page != "" { plasma.mac.browse(done.page) }
             if msg.kind == garden.app.PAGE { return }
-            if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
+            if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.LEAVE || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
             // Agents on this Mac write to the same database, without a server to say so.
             let local = msg.kind == garden.app.TICK

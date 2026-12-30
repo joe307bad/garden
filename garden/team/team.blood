@@ -36,11 +36,13 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 /// Whether somebody has to sign in before this device is heard again.
 pub fn needs_login(trouble: str) -> bool { trouble.contains("sign in again") }
 
-/// Takes away what is beside the database at `db`, after the rows in it: pictures and what this
-/// device chose to show. Only files that Garden made, for the folder may hold others.
+/// Takes away what is beside the database at `db`, after the rows in it: pictures, what this device
+/// chose to show and what was written but not saved. Only once the rows are gone, and somebody has
+/// agreed to lose what `lost` names. Only files that Garden made, for the folder may hold others.
 pub fn wipe(db: str) needs { std.sys.Fs } {
     std.sys.Fs.remove(view_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
+    for x in ["", ".new"] { std.sys.Fs.remove("${drafts_file(db)}$x") ?? () }
     let folder = files_folder(db)
     for e in std.sys.Fs.list(folder) ?? [] {
         let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
@@ -71,12 +73,13 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     let (unknown, pem) = b.unpinned()?
     if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
     m.team.moving = b.moving()?
+    m.team.leaving = b.leaving()?
     m.team.unsent = unsent(mut b)?
     m.team.devices = b.devices()?
     if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
     let mine = b.device()?
     if mine != "" { m.team.device = std.enc.hex_32(sha(mine))[..16].clone() }
-    if b.offer()? is .Some(t) { m.team.offer = t.host() }
+    if b.offer()? is .Some(t) { m.team.offer = t.host(); m.team.forgets = b.forgets(t)? }
     m
 }
 
@@ -134,25 +137,27 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
                 let (was, ended) = if b.team()? is .Some(j) { (j.team.url.clone(), needs_login(j.trouble)) } else { ("", false) }
                 let url = if ended && (what.trim() == "" || was.ends_with("//${what.trim()}")) { was.clone() } else { server_url(what)? }
                 if was != "" && was != url { b.move_to(url)?; return Done { changed: true, reached: true } }
-                return Done { changed: true, reached: true, page: sign_in(mut b, url)? }
+                return Done { changed: true, reached: true, page: sign_in(mut b, path, url)? }
             }
             // The person has read what is deleted, or has compared the fingerprint.
             garden.app.MOVE => {
                 let url = b.moving()?
                 if url == "" { return Done { changed: true, reached: true } }
                 b.move_to("")?
-                return Done { changed: true, reached: true, page: sign_in(mut b, url, true)? }
+                return Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? }
             }
             garden.app.TRUST => {
                 let (url, _) = b.unpinned()?
                 if url == "" { return Done { changed: true, reached: true } }
                 b.trust(url)?
-                return Done { changed: true, reached: true, page: sign_in(mut b, url, true)? }
+                return Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? }
             }
             garden.app.OUT => { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return Done { changed: true, reached: true } }
             garden.app.PAGE => return Done { changed: false, reached: true, page: if b.signing_in()? is .Some(l) { l.page.clone() } else { "" } }
-            garden.app.SIGNOUT => {
+            garden.app.SIGNOUT | garden.app.LEAVE => {
                 let _ = meet(mut b, 4000, 0)?
+                // What isn't saved is on this device alone. A person agrees to lose it first, unless leaving would fail.
+                if kind == garden.app.SIGNOUT && garden.app.unsaved(drafts(path), b.board()?) != "" { b.all_sent()?; b.ask_to_leave()?; return Done { changed: true, reached: true } }
                 b.leave()?
                 wipe(path)
                 return Done { changed: true, reached: true }

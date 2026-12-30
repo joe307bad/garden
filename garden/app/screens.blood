@@ -71,7 +71,10 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
     /// the devices that are signed in. `me` is who is signed in here, and `device` is this one.
     pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
     /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
-    pub unsent: str = "", pub moving: str = "" }
+    pub unsent: str = "", pub moving: str = ""
+    /// Joining the offered team takes the old one's data away; and somebody wants to sign out, though
+    /// that deletes what isn't saved.
+    pub forgets: bool = false, pub leaving: bool = false }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -1034,19 +1037,33 @@ fn settings_page(m: Model, mut s: plasma.Screen) {
 fn team_page(m: Model, mut s: plasma.Screen) {
     let t = m.team
     if t.offer != "" {
-        s.body.push(.Group { title: "Join This Team", items: [
-            plasma.text(t.offer, .Headline)
-            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)
-            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
-        ] })
+        let items: Vec<plasma.View> = [plasma.text(t.offer, .Headline)]
+        if t.forgets {
+            items.push(plasma.text("Everything on this device that came from ${t.hub} will be deleted first. ${t.hub} keeps it. Only join a server you know.", .Body))
+            losses(m, mut items)
+        } else { items.push(plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)) }
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new(if t.forgets { "Delete and Join" } else { "Join" }, plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Join This Team", items })
     }
     if t.moving != "" {
-        s.body.push(.Group { title: "Change Server?", items: [
+        let items: Vec<plasma.View> = [
             plasma.text(t.moving, .Headline)
             plasma.text("Everything on this device that came from ${t.hub} will be deleted when you have signed in at the new server. ${t.hub} keeps it.", .Body)
-            if t.unsent == "" { plasma.note("Everything has been sent, so nothing is lost.") } else { plasma.View.Text { text: "Not sent yet, and lost for good: ${t.unsent}.", style: .Body, color: .Bad } }
-            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] }
-        ] })
+        ]
+        losses(m, mut items)
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Change Server?", items })
+        if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        return
+    }
+    if t.leaving && t.hub != "" {
+        let items: Vec<plasma.View> = [
+            plasma.text(t.hub, .Headline)
+            plasma.text("Everything on this device that came from ${t.hub} will be deleted. ${t.hub} keeps it.", .Body)
+        ]
+        losses(m, mut items)
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Sign Out", plasma.Msg { kind: LEAVE }) }, .Press { button: plasma.Button.new("Stay Signed In", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Sign Out?", items })
         if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
         return
     }
@@ -1102,6 +1119,14 @@ fn team_page(m: Model, mut s: plasma.Screen) {
         s.body.push(.Group { title: "Signed-In Devices", items })
     }
     server_setting(t, mut s)
+}
+
+/// What would be lost for good, by name: what the server doesn't have yet, and what isn't even saved.
+fn losses(m: Model, mut items: Vec<plasma.View>) {
+    let written_ = unsaved(m.drafts, m.board)
+    if m.team.unsent != "" { items.push(.Text { text: "Not sent yet, and lost for good: ${m.team.unsent}.", style: .Body, color: .Bad }) }
+    if written_ != "" { items.push(.Text { text: "Written but not saved, and lost for good: $written_.", style: .Body, color: .Bad }) }
+    if m.team.unsent == "" && written_ == "" { items.push(plasma.note("Everything has been saved and sent, so nothing is lost.")) }
 }
 
 fn system_name(system: str) -> str { match system { "mac" => "Mac · ", "linux" => "Linux · ", "windows" => "Windows · ", "iphone" => "iPhone · ", _ => "" } }
@@ -1751,7 +1776,24 @@ test "the Server page asks before it trusts, changes or deletes anything" {
     moving.moving = "https://other.example.com"
     moving.unsent = "2 tickets"
     shown = server_page(m, moving)
-    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server")
+    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server") && !shown.contains("not saved")
+    // What somebody wrote and didn't save is named too, by its ticket.
+    let (writing, offered, leaving) = (m.clone(), here.clone(), here.clone())
+    writing.drafts = [Draft { ticket: "go", plan: true, text: "mine", base: "was" }]
+    shown = server_page(writing, moving)
+    assert shown.contains("Not sent yet, and lost for good: 2 tickets.") && shown.contains("Written but not saved, and lost for good: It goes.") && !shown.contains("nothing is lost")
+    moving.unsent = ""
+    assert !server_page(writing, moving).contains("nothing is lost") && server_page(m, moving).contains("nothing is lost")
+    // A link to another server deletes as much; the first one deletes nothing.
+    offered.offer = "other.example.com"
+    assert !server_page(writing, offered).contains("lost for good")
+    offered.forgets = true
+    shown = server_page(writing, offered)
+    assert shown.contains("will be deleted first") && shown.contains("lost for good: It goes.") && shown.contains("Delete and Join") && shown.contains("Not Now")
+    assert !server_page(writing, leaving).contains("Sign Out?")
+    leaving.leaving = true
+    shown = server_page(writing, leaving)
+    assert shown.contains("Sign Out?") && shown.contains("lost for good: It goes.") && shown.contains("Delete and Sign Out") && shown.contains("Stay Signed In")
     shown = server_page(m, Team { stranger: "192.168.1.5:8437", fingerprint: "AB:CD" })
     assert shown.contains("AB:CD") && shown.contains("They Are the Same")
     assert server_page(m, Team { page: "https://x/device?user_code=ABCD-EFGH" }).contains("ABCD-EFGH")
