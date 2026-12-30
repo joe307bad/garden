@@ -60,21 +60,22 @@ On a Mac, the dot under PR opens the ticket's pull request
     Mac Window Should Say    ${app.pid}    mac-pull-request    Track    Quick checkout    It sells
     Reach Into App    ${app.pid}
     ${dots}=    Mac Dots    Screenshots in the PR
-    # The newest ticket is first.
     Length Should Be    ${dots}    2
-    Should End With    ${dots}[0]    , opens the pull request
-    Should Not Contain    ${dots}[1]    opens the pull request
-    Click Mac Dot    Screenshots in the PR    0
+    # One of the two tickets has a pull request. They are as old as each other, so either can be first.
+    ${with}=    Evaluate    [d.endswith(', opens the pull request') for d in $dots].index(True)
+    ${without}=    Evaluate    1 - $with
+    Should Not Contain    ${dots}[${without}]    opens the pull request
+    Click Mac Dot    Screenshots in the PR    ${with}
     Wait Until Keyword Succeeds    5s    0.5s    Log File Should Say    ${log}    garden: opens https://example.com/pull/7
     # Track stays behind the browser. Without a pull request, and for another gate, the use case opens.
     Mac Window Should Say    ${app.pid}    mac-pull-request-after    Track    Quick checkout    It sells
-    Click Mac Dot    Screenshots in the PR    1
+    Click Mac Dot    Screenshots in the PR    ${without}
     Mac Window Should Say    ${app.pid}    mac-no-pull-request    Pay    Details
     Close Mac App    ${app.pid}
     ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track    env:GARDEN_DB=${DB}    stderr=${log}
     Mac Window Should Say    ${app.pid}    mac-pull-request-again    Track    Quick checkout
     Reach Into App    ${app.pid}
-    Click Mac Dot    Scenario passed    0
+    Click Mac Dot    Scenario passed    ${with}
     Mac Window Should Say    ${app.pid}    mac-other-gate    Pay    Details
     ${said}=    Get File    ${log}
     Should Not Contain    ${said}    garden: opens
@@ -100,11 +101,12 @@ On an iPhone, the dot under PR opens the ticket's pull request
     Should Contain    ${said}    garden: opens https://example.com/pull/7
     # Beside the dot, on the other dots, and on a ticket without a pull request, the ticket opens.
     FOR    ${ticket}    ${at}    IN    Quick checkout    90    Quick checkout    250    It sells    40
+        Leave App
         ${pid}=    Open iPhone At    track
         Reach Into App    ${pid}
         ${hit}=    Tap iPhone Line    ${ticket}    ${at}
         Should Not End With    ${hit}    opens the pull request
-        iPhone Should Say    iphone-ticket-${at}    ${ticket}    Through
+        iPhone Should Say    iphone-ticket-${at}    ${ticket}    gates passed
         ${said}=    iPhone Log
         Should Not Contain    ${said}    garden: opens
     END
