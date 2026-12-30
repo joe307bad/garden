@@ -41,6 +41,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.machines = b.machines()?
     m.files = files_folder(db)
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
+    m.drafts = drafts(db)
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
     if b.offer()? is .Some(t) { m.team.offer = t.host() }
@@ -53,13 +54,19 @@ pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sy
     let missing: Vec<garden.core.File> = []
     for f in files { if !(std.sys.Fs.exists("${files_folder(db)}/${f.name}") ?? false) { missing.push(f.clone()) } }
     if missing.is_empty() { return false }
+    let came = false
+    let hub: Vec<garden.core.File> = []
+    // A page waits for these, so a slow web gets only so long; the rest come when it opens again.
+    let begun = std.sys.Clock.now()
+    for f in missing { if !f.name.starts_with("web-") { hub.push(f.clone()) } else if std.sys.Clock.now() - begun < 8_000_000_000 { if fetch_web(db, f) { came = true } } }
+    if hub.is_empty() { return came }
     try {
         let b = garden.records.Book.open(db)?
         defer b.close()
-        let got = false
-        for f in missing { let _ = fetch_file(mut b, db, f)?; got = true }
+        let got = came
+        for f in hub { let _ = fetch_file(mut b, db, f)?; got = true }
         got
-    } catch { _ => false }
+    } catch { _ => came }
 }
 
 /// Does what an event of an app asks for, on the database at `path`: everything that isn't only a
@@ -90,12 +97,11 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
             // `what` is the ticket's id, a line break, and its acceptance criteria or its plan as markdown.
             garden.app.SAVE | garden.app.SAVE_PLAN => {
                 let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
-                let before = b.board()?
-                let typed: Option<str> = .Some(what[at + 1..].clone())
-                let change = garden.core.TicketChange { id: what[..at].clone() }
-                if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
-                b.keep(before, before.save_ticket(change, .None)?)?
+                // What others saved comes first, so theirs isn't replaced unseen.
+                let _ = try { meet(mut b, 3000, 0)?.trouble } catch { garden.records.Error { why } => why }
+                save_text(mut b, path, what[..at].clone(), kind == garden.app.SAVE_PLAN, what[at + 1..].clone())?
             }
+            garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)? }
             garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             _ => {}
         }

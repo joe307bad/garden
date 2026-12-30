@@ -174,6 +174,8 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
     provide { std.sys.Host, plasma.phone.Kit } {
         let m = plasma.phone.message_of(this, control) ?? return
         match m.kind {
+            // Kept with every change, before anything else is done.
+            garden.app.DRAFT => if garden.team.keep_typed(book_path(), plasma.phone.typing(this), plasma.phone.typed(this)) { plasma.phone.autosaved(this) }
             // Refresh says what it is doing first, and its toast asks for SYNC once it shows.
             garden.app.REFRESH => {
                 let model = load()
@@ -220,8 +222,21 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 redraw(this, at, model.toast)
             }
             // The ticket opens its text where it is, so Back still leads to where the person came from.
-            garden.app.EDIT | garden.app.EDIT_PLAN => plasma.phone.update(this, m, screen(this, .Some(m)))
-            garden.app.CANCEL => { let model = load(); garden.app.on(mut model, m); plasma.phone.update(this, model.here(), screen(this, .Some(m))) }
+            garden.app.EDIT | garden.app.EDIT_PLAN | garden.app.CANCEL | garden.app.DISCARD | garden.app.KEEP_MINE => {
+                let model = load()
+                model.toast = plasma.phone.showing_toast(this)
+                garden.app.on(mut model, m)
+                let _ = garden.team.keep_drafts(book_path(), model.drafts)
+                plasma.phone.update(this, if model.editing { m } else { model.here() }, garden.app.draw(model))
+            }
+            garden.app.TAKE_OTHER => {
+                let tickets = load().board.tickets
+                if m.arg / 2 >= tickets.len() { return }
+                let id = tickets[m.arg / 2].id.clone()
+                let done = garden.team.act(book_path(), m.kind, garden.app.editor_name(id, m.arg % 2 == 1))
+                if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                redraw(this, "track/$id", plasma.phone.showing_toast(this))
+            }
             garden.app.SAVE | garden.app.SAVE_PLAN => {
                 let tickets = load().board.tickets
                 if m.arg >= tickets.len() { return }

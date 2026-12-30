@@ -151,8 +151,8 @@ pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, 
     if x.goal is .Some(v) { out.tickets[i].plan.goal = v.clone() }
     if x.users_see is .Some(v) { out.tickets[i].plan.users_see = v.clone() }
     if x.criteria is .Some(v) { out.tickets[i].plan.criteria = criteria(v); out.tickets[i].plan.ac = "" }
-    if x.ac is .Some(v) { out.tickets[i].plan.ac = v.trim().clone(); out.tickets[i].plan.criteria = criteria(criteria_of(v)) }
-    if x.plan is .Some(v) { out.tickets[i].plan.text = v.trim().clone() }
+    if x.ac is .Some(v) { out.tickets[i].plan.ac = v.clone(); out.tickets[i].plan.criteria = criteria(criteria_of(v)) }
+    if x.plan is .Some(v) { out.tickets[i].plan.text = v.clone() }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }

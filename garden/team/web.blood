@@ -1,0 +1,70 @@
+/// Pictures in what people write, which are on the web. Only https, only what is a picture, and only
+/// up to a size: what a ticket says can come from anybody in the team.
+namespace garden.team
+
+const BIGGEST: u64 = 10_000_000
+/// How long a picture that didn't come is left alone.
+const PEACE: i64 = 600_000_000_000
+
+/// Whether `b` has these bytes from `at` on.
+fn has(b: Vec<u8>, at: u64, what: Vec<u64>) -> bool {
+    if b.len() < at + what.len() { return false }
+    for i in 0..what.len() { if b[at + i].to_u64() != what[i] { return false } }
+    true
+}
+/// Whether these bytes begin as a PNG, a JPEG, a GIF or a WebP does.
+fn is_picture(b: Vec<u8>) -> bool {
+    has(b, 0, [0x89, 0x50, 0x4e, 0x47]) || has(b, 0, [0xff, 0xd8, 0xff]) || has(b, 0, [0x47, 0x49, 0x46, 0x38]) || has(b, 0, [0x52, 0x49, 0x46, 0x46]) && has(b, 8, [0x57, 0x45, 0x42, 0x50])
+}
+
+/// Where a redirect leads, if that is a place to go on to.
+fn onward(from: str, to: str) -> str {
+    if to.starts_with("https://") { return to.clone() }
+    if !to.starts_with("/") || to.starts_with("//") { return "" }
+    let rest = from["https://".len()..].clone()
+    "https://${rest[..rest.find("/") ?? rest.len()]}$to"
+}
+
+fn from_web(address: str) -> Option<Vec<u8>> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let url = address.clone()
+    for _ in 0..4 {
+        if !url.starts_with("https://") { return .None }
+        let req = http.ClientRequest.get(url).with_header("User-Agent", "garden").with_header("Accept", "image/*") catch { _ => return .None }
+        req = req.with_timeout(http.ClientTimeout { connect_ms: 3000, headers_ms: 4000, total_ms: 8000, idle_ms: 4000 })
+        provide { http.DnsLookup, http.tls.Live } {
+            let r = http.HttpStream.open(req, http.StreamConfig { allow_http: false, allow_private_ips: false, read_chunk_bytes: 262144, max_body_bytes: .Some(BIGGEST) }) catch { _ => return .None }
+            if r.is_redirect() {
+                url = onward(url, r.header("location") ?? "")
+                r.close()
+                continue
+            }
+            let ok = r.is_ok()
+            let got = r.read_all_bytes() catch { _ => [] }
+            r.close()
+            return if ok && is_picture(got) { .Some(got) } else { .None }
+        }
+    }
+    .None
+}
+
+/// Fetches a picture for `f`, unless that failed a short while ago. Answers whether it came.
+fn fetch_web(db: str, f: garden.core.File) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let here = "${files_folder(db)}/${f.name}"
+    let now = std.sys.Clock.wall().ns
+    let last = try { std.num.parse_i64(std.sys.Fs.read_text("$here.no")?)? } catch { _ => 0 }
+    if now - last < PEACE && last <= now { return false }
+    std.sys.Fs.make_dir_all(files_folder(db)) ?? ()
+    if from_web(f.address) is .Some(all) {
+        return try { std.sys.Fs.write("$here.new", all)?; std.sys.Fs.rename("$here.new", here)?; true } catch { _ => false }
+    }
+    std.sys.write_text("$here.no", "$now") ?? ()
+    false
+}
+
+test "only pictures are kept, and redirects stay on https" {
+    let png: Vec<u8> = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 0]
+    let page: Vec<u8> = [60, 104, 116, 109, 108, 62, 60, 98, 111, 100, 121, 62]
+    assert is_picture(png) && !is_picture(page) && !is_picture([])
+    assert onward("https://a.b/c/d.png", "/e.png") == "https://a.b/e.png" && onward("https://a.b/c", "https://x.y/z") == "https://x.y/z"
+    assert onward("https://a.b/c", "http://x.y/z") == "" && onward("https://a.b/c", "//x.y/z") == "" && onward("https://a.b/c", "z") == ""
+}
