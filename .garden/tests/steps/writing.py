@@ -1,7 +1,7 @@
 """Robot keywords that write in Garden's editors, on a Mac and in a simulated iPhone, without anybody's
 keyboard: Plasma's apps take the steps from a setting they only read when they start. What was written
 is read from the file where Garden keeps drafts, so a test sees every letter of it."""
-import json, os, re, sqlite3, subprocess, time
+import json, os, re, sqlite3, subprocess, sys, time
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -160,6 +160,8 @@ class writing:
     @keyword
     def look(self, how):
         """`light` or `dark`, for the test's own copy of the Mac app and its own iPhone, or `as it is`."""
+        if sys.platform != 'darwin':
+            return
         mine = 'com.joebad.garden.test'
         for key in ('NSRequiresAquaSystemAppearance', 'AppleInterfaceStyle'):
             subprocess.run(['defaults', 'delete', mine, key], capture_output=True)
