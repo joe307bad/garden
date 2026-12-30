@@ -1183,6 +1183,8 @@ fn screen(m: Model, title: str) -> plasma.Screen {
     s.tabs = tabs()
     s.tab = m.view
     s.title_in_bar = true
+    // Back and Forward return to where the reader had scrolled to.
+    s.at = m.path()
     if m.past.len() > 0 { s.back = .Some(plasma.Msg { kind: BACK }) }
     if m.future.len() > 0 { s.forward = .Some(plasma.Msg { kind: FORWARD }) }
     s
@@ -1848,6 +1850,8 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: VIEW, arg: APPS })
     assert draw(m).back is .Some(_) && draw(m).forward is .None
     on(mut m, plasma.Msg { kind: BACK })
+    // Each page says which it is, so Plasma can return to where it was scrolled to.
+    assert draw(m).at == "track/go"
     assert m.path() == "track/go" && draw(m).forward is .Some(_)
     on(mut m, plasma.Msg { kind: BACK })
     assert m.path() == "track" && draw(m).back is .None

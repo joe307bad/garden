@@ -11,6 +11,12 @@ Suite Teardown    Delete iPhone
 
 *** Variables ***
 ${DB}             ${ROOT}/target/robot-test.db
+# Its pages are longer than a window: see steps/long.sh.
+${LONG}           ${ROOT}/target/robot-long.db
+@{ANY}
+# What shows where the tests leave Track, and a ticket.
+@{TICKETS}        Ticket 14    Ticket 13
+@{STEPS_OF_IT}    Step 25 of ticket 2    Step 35 of ticket 2
 # As people get it, and a copy that tests can look into: see steps/apps.sh.
 ${SEALED}         ${ROOT}/target/Garden.app
 ${OPEN}           ${ROOT}/target/open/Garden.app
@@ -225,6 +231,57 @@ A ticket is marked as merged by dragging it to the left on an iPhone
     iPhone Should Say    iphone-merged-5-taken-back    It sells    Delivery
     [Teardown]    Stop Looking
 
+On a Mac, Back returns to where a page was left, and Forward too
+    [Documentation]    In the presses, 4 opens a ticket, 3 a section, and 20 is Forward.
+    [Tags]    case:garden/apps/scroll-mac    AC-1    AC-2
+    Make The Long Database
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-track-left    ${TICKETS}    2000 scroll 3000
+    Should Be Equal    ${at}    ${{[3000]}}
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-ticket-left    ${STEPS_OF_IT}    2000 scroll 3000    500 4 1    500 scroll 700
+    Should Be Equal    ${at}    ${{[3000, 0, 700]}}
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-track-back    ${TICKETS}    2000 scroll 3000    500 4 1    500 scroll 700    500 back 0
+    Should Be Equal    ${at}    ${{[3000, 0, 700, 3000]}}
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-ticket-forward    ${STEPS_OF_IT}    2000 scroll 3000    500 4 1    500 scroll 700    500 back 0    500 20 0
+    Should Be Equal    ${at}    ${{[3000, 0, 700, 3000, 700]}}
+
+On a Mac, a page visited twice has a place for each visit, and a page that is opened starts at its top
+    [Tags]    case:garden/apps/scroll-mac    AC-3    AC-6
+    Make The Long Database
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-twice    ${TICKETS}
+    ...    2000 scroll 3000    500 4 1    500 scroll 700    500 3 1    500 scroll 1000    500 4 2    500 back 0    500 back 0    500 back 0
+    Should Be Equal    ${at}    ${{[3000, 0, 700, 0, 1000, 0, 1000, 700, 3000]}}
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-opened    ${ANY}    2000 scroll 3000    500 4 1    500 3 1
+    Should Be Equal    ${at}    ${{[3000, 0, 0]}}
+
+On a Mac, Back shows the end of a page that got shorter meanwhile
+    [Tags]    case:garden/apps/scroll-mac    AC-5
+    Make The Long Database
+    ${at}=    Mac Scrolls    ${OPEN}    ${LONG}    track    mac-scroll-shorter    ${{['Ticket 001']}}    2000 scroll 99999    500 4 1    news    45000 back 0
+    Should Be True    ${at}[0] / 2 < ${at}[2] < ${at}[0] - 1000
+
+On an iPhone, Back returns to where a page was left, also when it was drawn again meanwhile
+    [Documentation]    In the presses, 4 opens a ticket, 1 an application, and 2 is Refresh, which draws the pages below again.
+    [Tags]    case:garden/apps/scroll-phone    AC-4    AC-5    AC-6
+    Make The Long Database
+    ${at}=    iPhone Scrolls    ${LONG}    track    iphone-scroll-track-left    ${TICKETS}    3000 scroll 3000
+    Should Be Equal    ${at}    ${{[3000]}}
+    ${at}=    iPhone Scrolls    ${LONG}    track    iphone-scroll-track-back    ${TICKETS}    3000 scroll 3000    1000 4 1    1500 scroll 700    1000 back 0
+    Should Be Equal    ${at}    ${{[3000, 0, 700, 3000]}}
+    ${at}=    iPhone Scrolls    ${LONG}    track    iphone-scroll-track-again    ${TICKETS}    3000 scroll 3000    1000 4 1    1500 2 0    5000 back 0
+    Should Be Equal    ${at}    ${{[3000, 0, 0, 3000]}}
+    ${at}=    iPhone Scrolls    ${LONG}    apps    iphone-scroll-apps-left    ${{['App 20']}}    3000 scroll 600
+    Should Be Equal    ${at}    ${{[600]}}
+    ${at}=    iPhone Scrolls    ${LONG}    apps    iphone-scroll-apps-again    ${{['App 20']}}    3000 scroll 600    1000 1 5    1500 2 0    5000 back 0
+    Should Be Equal    ${at}    ${{[600, 0, 0, 600]}}
+    [Teardown]    iPhone Uses    ${DB}
+
+On an iPhone, Back shows the end of a page that got shorter meanwhile
+    [Tags]    case:garden/apps/scroll-phone    AC-5
+    Make The Long Database
+    ${at}=    iPhone Scrolls    ${LONG}    track    iphone-scroll-shorter    ${{['Ticket 001']}}    3000 scroll 99999    1000 4 1    news    45000 2 0    5000 back 0
+    Should Be True    ${at}[0] / 2 < ${at}[3] < ${at}[0] - 1000
+    [Teardown]    iPhone Uses    ${DB}
+
 It builds for a real iPhone
     [Tags]    case:garden/apps/phone-build
     In The Checkout    sh    ${STEPS}/apps.sh    device
@@ -238,7 +295,13 @@ Build The Apps
     In The Checkout    sh    ${STEPS}/demo.sh    ${DB}
     Remove Directory    ${MERGED}    recursive=True
     Create Directory    ${MERGED}
+    Remove Files    ${LONG}*
     Start iPhone    ${PHONE}    ${ID}    ${DB}
+
+Make The Long Database
+    [Documentation]    Once, for all the tests that scroll.
+    ${made}=    Run Keyword And Return Status    File Should Exist    ${LONG}
+    IF    not ${made}    In The Checkout    sh    ${STEPS}/long.sh    ${LONG}
 
 The Mac App Shows
     [Arguments]    ${place}    ${name}    @{words}
