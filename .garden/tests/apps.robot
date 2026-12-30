@@ -61,17 +61,18 @@ An outline turns around the dot on an iPhone too, and stands still for people wh
 
 Settings opens on a Mac, with its pages in a sidebar
     [Tags]    case:garden/apps/settings
-    The Mac App Shows    team    mac-settings-team    Server    Diagnostics    About    Not signed in
+    The Mac App Shows    team    mac-settings-team    Server    Teams    Diagnostics    About    Not signed in
     The Mac App Shows    settings/diagnostics    mac-settings-diagnostics    1 thing is missing    workbench    A licence    Ask the shopkeeper    Not Checked Yet    Blog
     The Mac App Shows    settings/about    mac-settings-about    Version    Built by hand    New Since
 
 Settings opens on an iPhone, and each row of its list opens that page
     [Tags]    case:garden/apps/settings
     Open iPhone At    settings
-    iPhone Should Say    iphone-settings    Settings    Server    Diagnostics    About
+    iPhone Should Say    iphone-settings    Settings    Server    Teams    Diagnostics    About
     A Row Opens    settings    0    iphone-settings-team    Not signed in
-    A Row Opens    settings    1    iphone-settings-diagnostics    1 thing is missing    A licence    Not Checked Yet
-    A Row Opens    settings    2    iphone-settings-about    Version    Built by hand    New Since
+    A Row Opens    settings    1    iphone-settings-teams    Not signed in
+    A Row Opens    settings    2    iphone-settings-diagnostics    1 thing is missing    A licence    Not Checked Yet
+    A Row Opens    settings    3    iphone-settings-about    Version    Built by hand    New Since
 
 Applications on an iPhone still open from their own list
     [Tags]    case:garden/apps/settings    case:garden/apps/screens

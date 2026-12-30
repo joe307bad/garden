@@ -9,17 +9,21 @@ pub struct News { pub joined: bool, pub sent: u64 = 0, pub received: u64 = 0, pu
 /// `patience` is how long, in milliseconds, one request may take.
 pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let _ = b.team()? ?? return News { joined: false }
+    // Before anything else is read: see `sync.client.Service`.
+    let client = b.client()?
     let stuck = try { renew(mut b, patience)?; "" } catch { garden.records.Error { why } => why }
     let t = b.team()? ?? return News { joined: false }
     if stuck != "" { if stuck != t.trouble { b.heard(stuck)? }; return News { joined: true, trouble: stuck } }
     let w = way(t.team.url, b.pin(t.team.url)?)?
-    let s = sync.client.Service { url: w.asked(t.team.url), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()? }
+    let s = sync.client.Service { url: w.asked(t.team.url), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()?, team: b.place()?, client }
     let from = std.sys.Clock.now()
     let again = false
     let news = loop { let n = try {
         let r = provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
         News { joined: true, sent: r.sent, received: r.shown }
     } catch { sync.local.Error { why } => News { joined: true, trouble: if why.contains("sign in again") { "this device was signed out; sign in again" } else { why.replace(s.url, t.team.url) } } }
+        // Somebody chose another team here meanwhile. The next sync is about that one.
+        if n.trouble == sync.client.BEGUN_ANEW { return News { joined: true } }
         // A server that was restored from a backup knows less than this device, which has just forgotten what
         // didn't fit and fetches it again. Once is enough.
         if n.trouble.contains("didn't add up") && !again { again = true; continue }
@@ -65,6 +69,9 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.files = files_folder(db)
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
+    m.orgs = b.orgs()?
+    m.place = b.place()?
+    if m.orgs.team_name(m.place) != "" { m.team.team = m.orgs.team_name(m.place); m.team.org = m.orgs.org_name(m.place) }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
     let (unknown, pem) = b.unpinned()?
     if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
@@ -142,7 +149,8 @@ pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Fs, std.sys
 /// whether there is something new to draw, and whether the hub could be reached.
 @derive(Eq, Show)
 /// What `act` did. `sent` and `received` count the changes a sync swapped with the hub.
-pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "", pub sent: u64 = 0, pub received: u64 = 0 }
+/// `go` is the page of the app to show next, if not the same.
+pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "", pub go: str = "", pub sent: u64 = 0, pub received: u64 = 0 }
 
 fn same_place(mut b: garden.records.Book, url: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { if b.team()? is .Some(j) { j.team.url == url } else { false } }
 
@@ -152,6 +160,8 @@ fn put_out(mut b: garden.records.Book, id: str) needs { std.sys.Net, std.sys.Dns
     let t = b.team()? ?? return
     let pem = b.pin(t.team.url)?
     let req = http.ClientRequest.new(.Post, way(t.team.url, pem)?.asked("${t.team.url}/devices/out")).with_json_body("{\"id\":${std.json.encode(id)}}").with_bearer(t.team.token).with_header("Garden-Device", b.device()?) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
+    let place = b.place()?
+    if place != "" { req = req.with_header("Garden-Team", place) catch { _ => fail garden.records.Error { why: "the login can't be sent" } } }
     let (status, text) = send_off(req.with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: 8000, total_ms: 16000, idle_ms: 8000 }), t.team.url, pem)?
     if status != 200 { let r = std.json.decode<Refused>(text) catch { _ => Refused {} }; fail garden.records.Error { why: if r.error == "" { "the server answered $status" } else { r.error } } }
 }
@@ -186,6 +196,10 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
                 return Done { changed: true, reached: true, page: sign_in(mut b, url, true)? }
             }
             garden.app.OUT => { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return Done { changed: true, reached: true } }
+            garden.app.DEED => {
+                let go = change_teams(mut b, path, what)?
+                return Done { changed: true, reached: true, go }
+            }
             garden.app.PAGE => return Done { changed: false, reached: true, page: if b.signing_in()? is .Some(l) { l.page.clone() } else { "" } }
             garden.app.SIGNOUT => {
                 let _ = meet(mut b, 4000, 0)?
@@ -208,12 +222,14 @@ pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done nee
         if b.signing_in()? is .Some(_) {
             // An answer that is given up on is lost: the login can be fetched only once.
             let from = if b.team()? is .Some(j) { j.team.url.clone() } else { "" }
-            if finish(mut b, 8000, about)? { if from != "" && !same_place(mut b, from)? { wipe(path) }; let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
+            if finish(mut b, 8000, about)? { if from != "" && !same_place(mut b, from)? { wipe(path) }; let _ = meet(mut b, 8000, 0)?; let _ = look_at_teams(mut b, 8000)?; return Done { changed: true, reached: true } }
             if kind == garden.app.TICK { return Done { changed: false, reached: true } }
         }
         // Nothing in the apps waits for this, so a slow server gets the time it needs.
         let news = meet(mut b, if kind == garden.app.JOIN { 8000 } else if kind == garden.app.TICK { 6000 } else { 4000 }, 0)?
-        Done { changed: kind != garden.app.TICK || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble, sent: news.sent, received: news.received }
+        // Whom the teams are of changes seldom: it is asked for when somebody looks, and now and then.
+        let told = if news.joined && (news.trouble == "" || is_out(news.trouble)) && (kind != garden.app.TICK || what.starts_with("settings/teams") || wall() - b.orgs_at()? > 60) { look_at_teams(mut b, 4000)? } else { false }
+        Done { changed: kind != garden.app.TICK || told || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble, sent: news.sent, received: news.received }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }
 

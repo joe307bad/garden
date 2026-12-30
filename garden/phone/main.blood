@@ -271,7 +271,14 @@ fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.C
 }
 
 /// Whether somebody is writing on the screen on top.
-fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasma.phone.here(this) is .Some(x) { x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN } else { false } }
+fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Env, plasma.phone.Kit } {
+    let x = plasma.phone.here(this) ?? return false
+    if x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN { return true }
+    if x.kind != garden.app.PLACE { return false }
+    let model = load()
+    model.go(place_in(this, model))
+    model.teams_form()
+}
 
 /// Apps begins with a list of applications, the picks of its first choice, and Settings with one of its pages.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
@@ -333,6 +340,24 @@ fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasm
             }
             garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST => plasma.phone.beside(this, m, plasma.phone.typed(this))
             garden.app.OUT => plasma.phone.beside(this, m, load().device(m.arg))
+            // The app waits for this one: whoever could press again meanwhile would do it twice.
+            garden.app.DEED => {
+                let at = place(this)
+                let model = load()
+                model.go(at)
+                let typed = if model.teams_form() { plasma.phone.typed(this) } else { "" }
+                let done = garden.team.act(book_path(), m.kind, "${model.deed(m.arg)}\n$typed", IPHONE)
+                let toast = plasma.phone.showing_toast(this)
+                if !done.changed { redraw(this, at, toast, typed, done.why); return }
+                redraw(this, "", toast)
+                // The pages below this one show what was before, so it goes on from the first.
+                let next = load()
+                next.go(done.go)
+                next.toast = toast.clone()
+                plasma.phone.home(this)
+                if done.go != "settings/teams" { go(this, plasma.Msg { kind: garden.app.SETTING, arg: garden.app.TEAMS }, false) }
+                go(this, next.here(), false)
+            }
             AUDIT => audit(this, m.arg)
             // A main view is a tab, not a page over this one.
             garden.app.VIEW => { plasma.phone.turn(this, m.arg); plasma.phone.home(this) }

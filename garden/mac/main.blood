@@ -63,6 +63,11 @@ pub fn main() {
                     garden.app.SAVE | garden.app.SAVE_PLAN => if msg.arg < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.tickets[msg.arg].id}\n${plasma.mac.typed()}" }) }
                     garden.app.LINK => { let _ = asks.try_send(Job { kind: msg.kind, what: plasma.mac.opened_link() ?? "" }) }
                     garden.app.SYNC | garden.app.JOIN | garden.app.DECLINE | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST => { let _ = asks.try_send(Job { kind: msg.kind, what: m.path() }) }
+                    // What a button on a page of Teams does, one at a time: pressed twice, it would do it twice.
+                    garden.app.DEED => if !m.changing {
+                        m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
+                        m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_)
+                    }
                     garden.app.OUT => { let _ = asks.try_send(Job { kind: msg.kind, what: m.device(msg.arg) }) }
                     garden.app.MERGE => if m.marking(msg.arg) is .Some(what) { let _ = asks.try_send(Job { kind: msg.kind, what }) }
                     // A page that was opened is said in the log too: a test can't let a browser come to the front.
@@ -102,10 +107,12 @@ fn hear(mut m: garden.app.Model, move n: News) needs { std.sys.Clock, std.sys.St
     let News { kind, what, done, model } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
+    let deed = kind == garden.app.DEED
+    if deed { m.changing = false }
     if done.page != "" { plasma.mac.browse(done.page) }
     if kind == garden.app.PAGE { return }
     let types = kind == garden.app.HUB || kind == garden.app.SIGNIN
-    if (types || kind == garden.app.SIGNOUT || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST) && !done.changed { m.team.refused = done.why; return }
+    if (types || kind == garden.app.SIGNOUT || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || deed && m.path().starts_with("settings/teams")) && !done.changed { m.team.refused = done.why; return }
     if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
     let was_ok = m.team.trouble == ""
     // How long depends on what this look found: an agent that just started is worth following at once. What
@@ -113,12 +120,16 @@ fn hear(mut m: garden.app.Model, move n: News) needs { std.sys.Clock, std.sys.St
     m.rest_until = if kind == garden.app.MERGE { 0 } else { std.sys.Clock.now() + pause(if model is .Some(new) { new } else { m }, done.reached, done.page != "") * SECOND }
     let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN
     // Drawing again would take away what somebody is writing, or typing on the team's page.
-    if looked && (m.editing || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) { return }
+    if looked && (m.editing || m.teams_form() || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) { return }
     if model is .Some(new) {
         let (at, rest) = (m.path(), m.rest_until)
+        let in_teams = at.starts_with("settings/teams")
+        let typed = if m.teams_form() && !deed { plasma.mac.typed() } else { "" }
         let old = std.mem.replace(mut m, new.clone())
         m.stay(old)
-        m.go(at)
+        // Whoever has left Teams meanwhile isn't taken back.
+        m.go(if done.go != "" && in_teams { done.go } else { at })
+        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if looked { m.team.refused = old.team.refused.clone() } }
         m.rest_until = rest
         // The application's own page keeps the scenario that was chosen, if it is still there.
         if m.spots.len() > 0 && m.spots[m.showing].scenario is .None && !m.all { if old.scenario is .Some(i) { if i < m.board.apps[m.spots[m.showing].app].scenarios.len() { m.scenario = old.scenario } } }

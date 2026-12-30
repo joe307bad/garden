@@ -10,7 +10,6 @@ Suite Teardown    Run Keywords    End Clean Machines    AND    End Teamwork    A
 Test Teardown     End The Test
 
 *** Variables ***
-${APPS_BUILT}     ${False}
 ${LINUX_BUILT}    ${False}
 
 *** Test Cases ***
@@ -145,25 +144,6 @@ Needs A Clean Machine
     IF    $LINUX_BUILT    RETURN
     IF    $BUILD == 'yes'    In The Checkout    sh    garden/linux.sh
     Set Suite Variable    $LINUX_BUILT    ${True}
-
-Needs Java
-    [Documentation]    Keycloak runs on it.
-    ${system}=    Evaluate    platform.system()    modules=platform
-    IF    $system == 'Darwin'
-        ${r}=    Run Process    /usr/libexec/java_home    -v    21+
-    ELSE
-        ${r}=    Run Process    java    -version
-    END
-    Skip If    ${r.rc} != 0    needs Java 21, for Keycloak
-
-Needs The Apps
-    [Documentation]    Builds them once. The Mac app stays behind everything else, and no key is pressed.
-    Needs A Mac
-    Needs Java
-    Stay Behind
-    IF    $APPS_BUILT    RETURN
-    In The Checkout    sh    ${STEPS}/apps.sh
-    Set Suite Variable    $APPS_BUILT    ${True}
 
 Build The Server
     IF    $BUILD != 'yes'    RETURN
