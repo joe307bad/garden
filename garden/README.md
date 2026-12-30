@@ -157,7 +157,7 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 ### With a team
 
-`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/docs/garden/host.mdx) has it all. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. `server.robot` tests this, and `systems.robot` tests three systems at once.
+`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/docs/garden/host.mdx) has it all. This version is tested on Linux and a Mac over a private network; [Windows and the internet](../.garden/plans/dzeki-windows-and-internet.md) are not. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. `server.robot` tests this, and `systems.robot` tests three systems at once.
 
 The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
 

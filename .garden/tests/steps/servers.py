@@ -37,6 +37,33 @@ def free_port():
         return s.getsockname()[1]
 
 
+def passed_on(host, port, to, at='127.0.0.1'):
+    """Whoever connects to `host` at `port` talks to port `to` of `at`, which is this computer itself if left out."""
+    import socketserver
+
+    def copy(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+            b.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    class One(socketserver.BaseRequestHandler):
+        def handle(self):
+            with socket.create_connection((at, to)) as there:
+                back = threading.Thread(target=copy, args=(there, self.request), daemon=True)
+                back.start()
+                copy(self.request, there)
+                back.join(60)
+
+    class Many(socketserver.ThreadingTCPServer):
+        daemon_threads = allow_reuse_address = True
+    s = Many((host, port), One)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
 def until(what, look, seconds=30, every=0.25):
     end = time.time() + seconds
     while True:

@@ -191,7 +191,7 @@ name = "A renamed application's code still builds"
 [[scenario]]
 id = "server"
 name = "A server anywhere"
-about = "What .garden/plans/kyu94-cloud-mcp.md builds, step by step: any machine can run the server, and any agent can reach it."
+about = "What .garden/plans/kyu94-cloud-mcp.md builds: a Linux machine or a Mac runs the server, and agents and apps reach it over a private network."
 
 [[scenario.case]]
 id = "https"
@@ -200,10 +200,6 @@ name = "Agents reach the server over HTTPS, and refuse one that nobody vouches f
 [[scenario.case]]
 id = "phone"
 name = "The iPhone app reaches the server over HTTPS"
-
-[[scenario.case]]
-id = "windows"
-name = "An agent on Windows plans work with garden mcp"
 
 [[scenario.case]]
 id = "script"
@@ -219,11 +215,11 @@ name = "The site's instructions are enough to host Garden"
 
 [[scenario.case]]
 id = "file"
-name = "One downloaded file runs the server on clean Linux and Windows machines"
+name = "One downloaded file runs the server on a clean Linux machine"
 
 [[scenario.case]]
 id = "restart"
-name = "The server starts again by itself, with nothing lost"
+name = "On Linux, the server starts again by itself, with nothing lost"
 
 [[scenario.case]]
 id = "sign-in"
@@ -243,7 +239,7 @@ name = "Changing the server asks first, then leaves nothing of the old one"
 
 [[scenario.case]]
 id = "systems"
-name = "Agents on Linux, Windows and a Mac work with the same server"
+name = "Agents on Linux and a Mac work with the same server, over a private network"
 
 [[scenario.case]]
 id = "news"
@@ -251,11 +247,11 @@ name = "What an agent does shows in both apps within 10 seconds"
 
 [[scenario.case]]
 id = "results"
-name = "Agents on Linux and Windows each hand in a result with a screenshot"
+name = "An agent on Linux and one on a Mac each hand in a result with a screenshot"
 
 [[scenario.case]]
 id = "networks"
-name = "The same setup works over the internet and over a private network"
+name = "The same setup works over a private network"
 
 [[scenario.case]]
 id = "signed-out"
@@ -264,6 +260,39 @@ name = "A machine that was signed out is refused, and the others keep working"
 [[scenario.case]]
 id = "away"
 name = "With the server down, work goes on and is sent later"
+
+[[scenario]]
+id = "elsewhere"
+name = "A server and agents on Windows, and over the internet"
+about = "Not proven at this version: .garden/plans/dzeki-windows-and-internet.md. It needs a Windows machine, and computers on networks of their own."
+
+[[scenario.case]]
+id = "windows"
+name = "An agent on Windows plans work with garden mcp"
+
+[[scenario.case]]
+id = "windows-file"
+name = "One downloaded file runs the server on a clean Windows machine"
+
+[[scenario.case]]
+id = "windows-restart"
+name = "On Windows, the server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "windows-systems"
+name = "An agent on Windows works with the same server as agents on Linux and a Mac"
+
+[[scenario.case]]
+id = "windows-results"
+name = "An agent on Windows hands in a result with a screenshot"
+
+[[scenario.case]]
+id = "internet"
+name = "The same setup works over the internet"
+
+[[scenario.case]]
+id = "computers"
+name = "Agents on separate computers, each on a network of its own, work with the same server"
 
 [[scenario]]
 id = "apps"

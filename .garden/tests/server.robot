@@ -30,10 +30,10 @@ The iPhone app reaches the server over HTTPS
     Log    <img src="${ROOT}/target/shots/garden-phone-https.png" width="300">    html=yes
 
 An agent on Windows plans work with garden mcp
-    [Documentation]    GitHub's Windows machine builds `garden` and runs this: .github/workflows/windows.yml.
-    [Tags]    case:garden/server/windows    windows
+    [Documentation]    Not proven at this version: it needs a Windows machine. See .garden/plans/dzeki-windows-and-internet.md.
+    [Tags]    case:garden/elsewhere/windows    windows
     ${system}=    Evaluate    platform.system()    modules=platform
-    Skip If    $system != 'Windows'    needs Windows; GitHub's checks run it there
+    Skip If    $system != 'Windows'    needs a Windows machine
     ${work}=    Normalize Path    ${OUTPUT DIR}/shop
     Create Directory    ${work}
     Set Environment Variable    GARDEN_DB    ${work}${/}garden.db
@@ -132,9 +132,10 @@ The same setup works over a private network
     The Same Setup On A Private Network
 
 One downloaded file runs the server on Windows, which starts it again by itself
-    [Tags]    case:garden/server/file    case:garden/server/restart    windows
+    [Documentation]    Not proven at this version: it needs a Windows machine. See .garden/plans/dzeki-windows-and-internet.md.
+    [Tags]    case:garden/elsewhere/windows-file    case:garden/elsewhere/windows-restart    windows
     ${system}=    Evaluate    platform.system()    modules=platform
-    Skip If    $system != 'Windows'    needs Windows; GitHub's checks run it there
+    Skip If    $system != 'Windows'    needs a Windows machine
     One File Is A Server On Windows
 
 *** Keywords ***

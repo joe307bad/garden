@@ -1,28 +1,28 @@
 *** Settings ***
-Documentation     Machines of three systems, one server on the internet. GitHub's Linux machine runs the server and these
-...               tests, its Linux and Windows machines and somebody's own Mac take part: .github/workflows/systems.yml.
+Documentation     A Mac and a Linux machine that work with one server at the same time. This Mac runs the server and one agent,
+...               and a container is the Linux machine. They talk over a network that exists on this Mac alone: the server
+...               listens to nothing else, and nothing here is reached from outside.
 Resource          steps/garden.resource
 Library           steps/systems.py
-Suite Setup       Everybody Takes Part
-
-*** Variables ***
-# Where the server is: the file that `steps/systems.py host` writes.
-${ADDRESS}        ${EMPTY}
+Suite Setup       Both Take Part
+Suite Teardown    End Systems
 
 *** Test Cases ***
-Agents on Linux, Windows and a Mac work with the same server
+Agents on Linux and a Mac work with the same server
     [Tags]    case:garden/server/systems
-    Three Systems Work With One Server
+    Both Work With One Server
 
-Agents on Linux and Windows each hand in a result with a screenshot
+An agent on Linux and one on a Mac each hand in a result with a screenshot
     [Tags]    case:garden/server/results
-    Linux And Windows Handed In Pictures
-
-The same setup works over the internet
-    [Tags]    case:garden/server/networks
-    The Server Is On The Internet
+    Both Handed In Pictures
 
 *** Keywords ***
-Everybody Takes Part
-    Skip If    $ADDRESS == ''    needs three machines: .github/workflows/systems.yml
-    Wait For All Three Systems    ${ADDRESS}
+Both Take Part
+    Needs A Mac
+    ${r}=    Run Process    docker    info    stderr=STDOUT    timeout=20s
+    Skip If    ${r.rc} != 0    needs Docker, which isn't running here
+    ${r}=    Run Process    /usr/libexec/java_home    -v    21+
+    Skip If    ${r.rc} != 0    needs Java 21, for Keycloak
+    Build Garden
+    IF    $BUILD == 'yes'    In The Checkout    sh    garden/linux.sh
+    A Mac And A Linux Machine Take Part

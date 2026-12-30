@@ -14,7 +14,7 @@ from robot.api import SkipExecution
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
-from servers import ROOT, Machine, free_port, picture, until
+from servers import ROOT, Machine, free_port, passed_on, picture, until
 
 LATEST = 'https://github.com/joe307bad/blood/releases/latest/download/'
 IMAGES = ['quay.io/keycloak/keycloak:26.7.5', 'postgres:17-alpine', 'caddy:2.10-alpine']
@@ -26,34 +26,6 @@ def docker(*args, ok=True, stdin=None, wait=600):
     if ok and r.returncode:
         raise AssertionError('docker %s: %s' % (' '.join(args)[:200], r.stdout[-2000:]))
     return r.stdout
-
-
-def passed_on(host, port, to):
-    """Whoever connects to `host` at `port` talks to this computer's own port `to`."""
-    import socket
-    import socketserver
-
-    def copy(a, b):
-        try:
-            while data := a.recv(65536):
-                b.sendall(data)
-            b.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-
-    class One(socketserver.BaseRequestHandler):
-        def handle(self):
-            with socket.create_connection(('127.0.0.1', to)) as there:
-                back = threading.Thread(target=copy, args=(there, self.request), daemon=True)
-                back.start()
-                copy(self.request, there)
-                back.join(60)
-
-    class Many(socketserver.ThreadingTCPServer):
-        daemon_threads = allow_reuse_address = True
-    s = Many((host, port), One)
-    threading.Thread(target=s.serve_forever, daemon=True).start()
-    return s
 
 
 def hide(text):

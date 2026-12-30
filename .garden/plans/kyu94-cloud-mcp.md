@@ -1,6 +1,8 @@
 # Run Garden on any server
 
-Anyone can download one program, `garden`, run it in the background on their own server, and follow the work of their agents in the Mac and iPhone apps. It runs on Linux, Windows and Mac.
+Anyone can download one program, `garden`, run it in the background on their own server, and follow the work of their agents in the Mac and iPhone apps.
+
+**What this ticket proves:** Linux and a Mac, over a private network. Windows, the internet, and agents on separate computers are built but not proven here; they are the ticket `dzeki-windows-and-internet`.
 
 ## The parts
 
@@ -172,10 +174,10 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 ## How we prove it
 
 - Run the install script on a clean Linux machine with Docker, and sign in from the iPhone within ten minutes of starting.
-- Start the server without the script on a clean Linux machine and a clean Windows machine, with nothing installed but `garden`, and a Keycloak elsewhere.
-- Run an agent on Linux and one on Windows at the same time, and follow both on the iPhone and the Mac.
+- Start the server without the script on a clean Linux machine, with nothing installed but `garden`, and a Keycloak elsewhere.
+- Run an agent on Linux and one on a Mac at the same time, against one server on a Mac. The Linux machine is a container.
 - Sign in as two people on one server, and see that neither finds anything of the other's.
-- Do it once over the internet and once over a private network, with the same steps.
+- Do it over a private network. No test uses a public tunnel.
 - Start a Claude cloud session with the Mac asleep, and see its results arrive.
 
 ## Proposed acceptance criteria
@@ -183,16 +185,16 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in.
 - Running the script again updates the server and keeps its data.
 - The site explains how to host Garden, and a person who follows it needs nothing else.
-- Without the script, one downloaded file runs the server on clean Linux and Windows machines, with only a Keycloak address to give it.
-- The server starts again by itself after a restart, with nothing lost.
+- Without the script, one downloaded file runs the server on a clean Linux machine, with only a Keycloak address to give it.
+- On Linux, the server starts again by itself after a restart, with nothing lost.
 - The Mac and iPhone apps connect with the server's address and a sign-in, and no key.
 - On a new cloud machine, `garden mcp` gives a link. Once somebody opens it in a browser and signs in through Keycloak, the agent goes on without a restart.
 - A person's first sign-in gives them a team of their own, and other teams can't see into it.
 - Changing the server asks first, then leaves nothing of the old one on the device.
-- `garden mcp` works on Linux, Windows and Mac against the same server.
+- `garden mcp` works on Linux and a Mac against the same server, over a private network.
 - What an agent does shows in both apps within 10 seconds, including the running step.
-- An agent on Linux and one on Windows can each hand in a test result with a screenshot.
-- The same setup works over the internet and over a private network.
+- An agent on Linux and one on a Mac can each hand in a test result with a screenshot.
+- The same setup works over a private network.
 - A machine that was signed out is refused, and the others keep working.
 - With the server down, work goes on and is sent later.
 
@@ -202,3 +204,4 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Start agents. People start them, and Garden shows what they do.
 - Manage teams and organizations. That is its own ticket.
 - Set up the production server.
+- Prove Windows, the internet, or agents on separate computers. That is `dzeki-windows-and-internet`.

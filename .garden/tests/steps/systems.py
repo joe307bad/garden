@@ -1,10 +1,11 @@
-"""One server on the internet, and machines of three systems that work with it: .github/workflows/systems.yml.
+"""One server, and an agent on a Mac and one on Linux that work with it at the same time.
 
-  systems.py host FOLDER              Keycloak and `garden serve` on this machine, reached over the internet through
-                                      a tunnel of pinggy.io's; FOLDER/address.json says where. Runs until killed.
-  systems.py join ADDRESS.json WORK   this machine signs in there, runs a small test, and hands in its result.
+The server and its Keycloak run on this Mac and listen to nothing but the Mac itself. The Linux machine is a container on
+a network of Docker's own, which reaches them through Docker. No address here can be reached from another computer.
 
-The people and the data are made up, and the server is gone some minutes later."""
+  systems.py join ADDRESS.json WORK   what each agent's machine runs: it signs in, runs a small test, hands in its result.
+
+The people and the data are made up, and the server is gone when the tests end."""
 import json
 import os
 import platform
@@ -12,53 +13,21 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import servers  # noqa: E402
 
-try:
-    from robot.api.deco import keyword, library
-    from robot.libraries.BuiltIn import BuiltIn
-except ImportError:
-    keyword = library = lambda *a, **k: (a[0] if a and callable(a[0]) else (lambda f: f))
-    BuiltIn = None
+from robot.api import logger  # noqa: E402
+from robot.api.deco import keyword, library  # noqa: E402
 
-SYSTEM = {'Darwin': 'mac', 'Linux': 'linux', 'Windows': 'windows'}[platform.system()]
-
-
-def tunnel(port, folder, name):
-    """An https address for a port of this machine, over ssh by pinggy.io, which needs no account and lasts an hour."""
-    key, log = os.path.join(folder, 'tunnel-key'), os.path.join(folder, name + '-tunnel.log')
-    if not os.path.exists(key):
-        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True)
-    subprocess.Popen(['ssh', '-T', '-p', '443', '-i', key, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + os.path.join(folder, 'known_hosts'), '-o', 'ServerAliveInterval=20',
-                      '-o', 'ExitOnForwardFailure=yes', '-R', '0:127.0.0.1:%d' % port, 'free.pinggy.io'],
-                     stdin=subprocess.DEVNULL, stdout=open(log, 'w'), stderr=subprocess.STDOUT)
-    return servers.until('a tunnel', lambda: re.search(r'https://[a-z0-9-]+\.(run\.pinggy-free\.link|free\.pinggy\.net)', open(log).read()), 60, 0.5).group(0)
-
-
-def host(folder):
-    os.makedirs(folder, exist_ok=True)
-    folder = os.path.abspath(folder)
-    login, port = servers.free_port(), servers.free_port()
-    # Garden and Keycloak share one address, behind a web server, as the install script sets them up.
-    front = servers.free_port()
-    with open(os.path.join(folder, 'Caddyfile'), 'w') as f:
-        f.write(':%d {\n\t@people path /realms/* /resources/* /js/*\n\treverse_proxy @people 127.0.0.1:%d {\n\t\theader_up X-Forwarded-Proto https\n\t}\n\treverse_proxy 127.0.0.1:%d {\n\t\tflush_interval -1\n\t}\n}\n' % (front, login, port))
-    subprocess.run(['docker', 'run', '-d', '--network', 'host', '-v', os.path.join(folder, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2.10-alpine'], check=True)
-    at = garden = tunnel(front, folder, 'garden')
-    k = servers.Keycloak(folder, login, address=at)
-    k.ready()
-    people = {'ann': os.urandom(9).hex(), 'bob': os.urandom(9).hex()}
-    for name, password in people.items():
-        k.person(name, 'home', password)
-    s = servers.Server(os.path.join(folder, 'server'), k.issuer, port, '--behind-proxy', '--listen', '127.0.0.1', '--login-inside', k.near + '/realms/garden').start()
-    servers.until('the server being reachable over the internet', lambda: 'issuer' in servers.fetch(garden + '/login') and servers.fetch(k.issuer), 120, 2)
-    with open(os.path.join(folder, 'address.json.new'), 'w') as f:
-        json.dump({'server': garden, 'people': people}, f)
-    os.replace(os.path.join(folder, 'address.json.new'), os.path.join(folder, 'address.json'))
-    s.p.wait()
+SYSTEM = {'Darwin': 'mac', 'Linux': 'linux'}[platform.system()]
+# A Linux machine that an agent could work on: git, Robot, and a browser to take a picture with.
+AGENT = """FROM python:3.13-slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git chromium fonts-dejavu-core >/dev/null && rm -rf /var/lib/apt/lists/*
+RUN pip install -q --root-user-action=ignore robotframework==7.5.1
+"""
 
 
 TEST = """*** Settings ***
@@ -77,6 +46,10 @@ def join(address, work):
     """What an agent does on a machine: signs in, takes a turn, runs the test, hands in what it says."""
     with open(address) as f:
         a = json.load(f)
+    if SYSTEM == 'linux':
+        # The server is on the Mac. The same address leads there from here, through Docker's network.
+        for port in a['ports']:
+            servers.passed_on('127.0.0.1', port, port, 'host.docker.internal')
     who = 'ann' if SYSTEM == 'mac' else 'bob'
     m = servers.Machine(os.path.abspath(work), 'agent-on-' + SYSTEM)
     with open(os.path.join(m.shop, 'till.txt'), 'w') as f:
@@ -84,7 +57,7 @@ def join(address, work):
     os.makedirs(os.path.join(m.shop, 'tests'), exist_ok=True)
     shot = servers.picture('The till of the shop, on ' + SYSTEM, [('Payments it takes', 'cash, card'), ('This machine', platform.platform())], 'till', m.home)
     # The repository has a test for each system; each machine runs its own.
-    for x, called in (('mac', 'a Mac'), ('linux', 'Linux'), ('windows', 'Windows')):
+    for x, called in (('mac', 'a Mac'), ('linux', 'Linux')):
         with open(os.path.join(m.shop, 'tests', x + '.robot'), 'w', encoding='utf-8') as f:
             f.write(TEST.format(system=called))
     git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
@@ -111,44 +84,99 @@ def join(address, work):
         print(s.call('end_run', app='shop'))
         if r.returncode:
             raise AssertionError('the test failed')
-        # A free tunnel breaks off now and then. As Garden then says, what is left goes with `garden sync`.
+        # What didn't get there with the result goes with `garden sync`, as Garden then says.
         for _ in range(8):
             sent = m.garden('sync', ok=False)
             print(sent)
             if sent.startswith('sent') and 'aren\'t' not in sent:
                 break
-            time.sleep(10)
+            time.sleep(5)
         else:
             raise AssertionError('the result isn\'t at the server')
     finally:
         s.close()
 
 
+def docker(*args, ok=True, stdin=None, wait=600):
+    r = subprocess.run(['docker', *args], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', timeout=wait)
+    if ok and r.returncode:
+        raise AssertionError('docker %s: %s' % (' '.join(args)[:200], r.stdout[-2000:]))
+    return r.stdout
+
+
 @library(scope='SUITE')
 class systems:
-    """What somebody else on that server sees, once all three have been there."""
+    """What somebody else on that server sees, once both have been there."""
 
     def __init__(self):
-        self.viewer = None
+        self.viewer = self.keycloak = self.serving = self.box = self.net = self.work = None
 
     @keyword
-    def wait_for_all_three_systems(self, address, minutes='12'):
-        with open(address) as f:
-            a = json.load(f)
-        self.address = a['server']
-        self.server = os.path.join(os.path.dirname(os.path.abspath(address)), 'server')
-        self.viewer = servers.Machine(os.path.join(os.path.dirname(os.path.abspath(address)), 'viewer'), 'viewer')
-        self.viewer.login(a['server'], 'ann', a['people']['ann'])
+    def a_mac_and_a_linux_machine_take_part(self):
+        self.work = tempfile.mkdtemp(prefix='garden-systems-')
+        self.keycloak = servers.Keycloak(self.work)
+        self.keycloak.ready()
+        people = {'ann': os.urandom(9).hex(), 'bob': os.urandom(9).hex()}
+        for name, password in people.items():
+            self.keycloak.person(name, 'home', password)
+        self.server = os.path.join(self.work, 'server')
+        self.serving = servers.Server(self.server, self.keycloak.issuer, None, '--listen', '127.0.0.1', '--plain').start()
+        self.address = self.serving.url
+        shared = os.path.join(self.work, 'shared')
+        os.makedirs(shared)
+        with open(os.path.join(shared, 'address.json'), 'w') as f:
+            json.dump({'server': self.address, 'ports': [self.serving.port, self.keycloak.port], 'people': people}, f)
+        # The Linux machine, on a network of its own.
+        docker('build', '-q', '-t', 'garden-test-systems', '-', stdin=AGENT)
+        self.net = 'garden-systems-%s' % os.urandom(4).hex()
+        docker('network', 'create', self.net)
+        self.box = self.net + '-linux'
+        arch = {'arm64': 'aarch64', 'aarch64': 'aarch64'}.get(platform.machine(), 'x86_64')
+        docker('run', '-d', '--name', self.box, '--network', self.net, '--add-host', 'host.docker.internal:host-gateway', '--shm-size', '256m', '-e', 'PYTHONDONTWRITEBYTECODE=1',
+               '-v', os.path.join(servers.ROOT, 'target', 'linux', 'garden-' + arch) + ':/usr/local/bin/garden:ro',
+               '-v', os.path.dirname(os.path.abspath(__file__)) + ':/steps:ro', '-v', shared + ':/shared:ro', 'garden-test-systems', 'sleep', '3600')
+        # Both at the same time.
+        joins = {'linux': ['docker', 'exec', self.box, 'python3', '/steps/systems.py', 'join', '/shared/address.json', '/work'],
+                 'mac': [sys.executable, os.path.abspath(__file__), 'join', os.path.join(shared, 'address.json'), os.path.join(self.work, 'mac')]}
+        said = {x: open(os.path.join(self.work, x + '.txt'), 'w+') for x in joins}
+        running = {x: subprocess.Popen(c, stdin=subprocess.DEVNULL, stdout=said[x], stderr=subprocess.STDOUT) for x, c in joins.items()}
+        failed = []
+        for x, p in running.items():
+            try:
+                code = p.wait(600)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                code = 'no end after 10 minutes'
+            said[x].seek(0)
+            logger.info('The agent on %s:\n%s' % (x, said[x].read()))
+            said[x].close()
+            if code != 0:
+                failed.append('%s: %s' % (x, code))
+        assert not failed, 'an agent failed; the log has what it said: %s' % failed
+        self.viewer = servers.Machine(os.path.join(self.work, 'viewer'), 'viewer')
+        self.viewer.login(self.address, 'ann', people['ann'])
 
-        def all_there():
-            """Each has handed in a result and its picture, and nobody is still at it: this server ends with the test."""
+        def both_there():
+            """Each has handed in a result and its picture, and nobody is still at it."""
             self.viewer.garden('sync')
             self.shown = self.viewer.garden('show', 'shop/pay/card')
             last = {t['name'].split(' on ')[-1]: t.get('last') for t in self._tests()}
             there = self._kept()
-            return (all(last.get(x) and {n['file']['name'] for n in last[x]['shots']} & there for x in ('a Mac', 'Linux', 'Windows'))
+            return (all(last.get(x) and {n['file']['name'] for n in last[x]['shots']} & there for x in ('a Mac', 'Linux'))
                     and 'running: shop' not in self.viewer.garden('status'))
-        servers.until('a Mac, Linux and Windows handing in a result', all_there, float(minutes) * 60, 10)
+        servers.until('a Mac and Linux handing in a result', both_there, 120, 5)
+
+    @keyword
+    def end_systems(self):
+        if self.box:
+            docker('rm', '-f', '-v', self.box, ok=False)
+        if self.net:
+            docker('network', 'rm', self.net, ok=False)
+        for x in (self.serving, self.keycloak):
+            if x is not None:
+                x.stop()
+        if self.work:
+            shutil.rmtree(self.work, ignore_errors=True)
 
     def _machines(self):
         import sqlite3
@@ -158,12 +186,14 @@ class systems:
         return found
 
     @keyword
-    def three_systems_work_with_one_server(self):
+    def both_work_with_one_server(self):
         found = self._machines()
-        for x in ('mac', 'linux', 'windows'):
+        for x in ('mac', 'linux'):
             assert ('agent-on-' + x, x) in [(n, s) for n, s, _ in found], '%s isn\'t signed in: %s' % (x, found)
-        servers.picture('Agents on Linux, Windows and a Mac work with the same server', [
-            ('Signed in at ' + self.address, '\n'.join('%-18s %-9s as %s' % x for x in found)), ('garden status, on a fourth machine', self.viewer.garden('status'))], 'systems')
+        system = docker('exec', self.box, 'sh', '-c', 'grep PRETTY /etc/os-release; uname -sm')
+        servers.picture('Agents on Linux and a Mac work with the same server', [
+            ('Signed in at %s, on this Mac alone' % self.address, '\n'.join('%-18s %-9s as %s' % x for x in found)), ('The Linux machine, a container on a network of its own', system),
+            ('garden status, on a third machine', self.viewer.garden('status'))], 'systems')
 
     def _tests(self):
         import sqlite3
@@ -177,25 +207,17 @@ class systems:
         return {n.split('.png')[0] + '.png' for _, _, names in os.walk(self.server) for n in names if '.png' in n}
 
     @keyword
-    def linux_and_windows_handed_in_pictures(self):
+    def both_handed_in_pictures(self):
         tests, kept = self._tests(), self._kept()
-        for x in ('Linux', 'Windows'):
+        for x in ('Linux', 'a Mac'):
             last = [t['last'] for t in tests if t['name'].endswith('on ' + x)][0]
             shots = [n['file']['name'] for n in last['shots']]
             assert last['passed'] and shots, '%s handed in no picture: %s' % (x, last)
             # The picture itself is at the server, not only its name.
             assert set(shots) & kept, 'the server has no %s: %s' % (shots, sorted(kept)[:20])
         assert "without Garden's listener" not in self.shown, self.shown
-        servers.picture('Agents on Linux and Windows each hand in a result with a screenshot', [('garden show shop/pay/card, on another machine', self.shown)], 'results')
-
-    @keyword
-    def the_server_is_on_the_internet(self):
-        import socket
-        name = self.address.split('//')[1]
-        servers.picture('The same setup works over the internet', [
-            ('The server\'s address, and what the internet says of it', '%s\n%s' % (self.address, ', '.join(sorted({x[4][0] for x in socket.getaddrinfo(name, 443)})))),
-            ('Machines that signed in there, each on a network of its own', '\n'.join('%-18s %s' % x[:2] for x in self._machines()))], 'networks-internet')
+        servers.picture('An agent on Linux and one on a Mac each hand in a result with a screenshot', [('garden show shop/pay/card, on another machine', self.shown)], 'results')
 
 
 if __name__ == '__main__':
-    {'host': host, 'join': join}[sys.argv[1]](*sys.argv[2:])
+    {'join': join}[sys.argv[1]](*sys.argv[2:])
