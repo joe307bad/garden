@@ -10,6 +10,8 @@ pub struct Model {
     pub board: garden.core.Board, pub tests: Vec<garden.core.Test>, pub spots: Vec<garden.core.Spot>, pub showing: u64 = 0
     /// The tests of each use case that a tag names, by number: see `Model.look_again`.
     priv by_tag: Map<str, Vec<u64>> = Map.new()
+    /// Each test's number by its id.
+    priv by_id: Map<str, u64> = Map.new()
     /// The files of the page that is showing which this device doesn't have yet: they are being fetched.
     pub missing: Vec<str> = []
     /// Whether the last look at the team and at the database is still under way.
@@ -206,7 +208,8 @@ pub fn Model.stay(mut m: Model, old: Model) {
 /// every test for each of them takes longer than drawing the page. Needed again when `tests` are others.
 pub fn Model.look_again(mut m: Model) {
     m.by_tag = Map.new()
-    for i in 0..m.tests.len() { for g in m.tests[i].tags {
+    m.by_id = Map.new()
+    for i in 0..m.tests.len() { m.by_id.insert(m.tests[i].id.clone(), i); for g in m.tests[i].tags {
         if !g.lower().starts_with("case:") { continue }
         let key = "${m.tests[i].app}\n${g[5..].trim()}"
         let all = m.by_tag.get(key) ?? []
@@ -726,13 +729,31 @@ fn tasks(all: Vec<str>, title: str, none: str, mut body: Vec<plasma.View>) {
 
 // Track: the queues, and tickets with their gates.
 
-/// How a ticket stands now, on Track as on its own page.
+/// How a ticket stands now, on Track as on its own page. Garden knows thousands of tests, so only those that
+/// can count for the ticket are handed on: the ones that name its use cases, and those its commit has.
 fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> {
-    let known = m.tests.clone()
-    for x in m.away { known.push(x.clone()) }
-    match m.board.app(t.app) { .Some(a) => garden.core.standings(m.board.apps[a], t, garden.core.own_tests(t, known, m.runs)), .None => [] }
+    let a = m.board.app(t.app) ?? return []
+    let which: Vec<u64> = []
+    // A ticket without use cases counts the tests that name a criterion.
+    if t.cases.is_empty() { for i in 0..m.tests.len() { if may_count(t, m.tests[i]) { which.push(i) } } }
+    for k in t.cases { for i in m.by_tag.get("${t.app}\n$k") ?? [] { which.push(i) } }
+    for x in t.listed { which.push(m.by_id.get(x.id) catch { _ => continue }) }
+    which.sort()
+    let known: Vec<garden.core.Test> = []
+    for n in 0..which.len() { if n == 0 || which[n] != which[n - 1] { known.push(m.tests[which[n]].clone()) } }
+    for x in m.away { if may_count(t, x) { known.push(x.clone()) } }
+    garden.core.standings(m.board.apps[a], t, garden.core.own_tests(t, known, m.runs))
 }
-fn is_green(m: Model, t: garden.core.Ticket) -> bool { garden.core.all_passed(standing(m, t)) }
+fn may_count(t: garden.core.Ticket, x: garden.core.Test) -> bool {
+    for y in t.listed { if y.id == x.id { return true } }
+    if x.app != t.app { return false }
+    if t.cases.is_empty() { for g in x.tags { if g.upper().starts_with("AC-") { return true } }; return false }
+    for k in x.cases() { if garden.core.among(t.cases, k) { return true } }
+    false
+}
+
+/// How every ticket stands, by its number. Track asks for each several times, and works it out once.
+fn all_standings(m: Model) -> Vec<Vec<garden.core.Standing>> { let out: Vec<Vec<garden.core.Standing>> = []; for t in m.board.tickets { out.push(standing(m, t)) }; out }
 
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
@@ -865,7 +886,8 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     }
     let apps = track_apps(m)
     let (of, through): (u64, u64) = (0, 0)
-    for t in m.board.tickets { if in_view(m, t) { of += 1; if is_green(m, t) { through += 1 } } }
+    let stands = all_standings(m)
+    for i in 0..m.board.tickets.len() { if in_view(m, m.board.tickets[i]) { of += 1; if garden.core.all_passed(stands[i]) { through += 1 } } }
     s.subtitle = "$through of ${count(of, if m.tracked.merged { "merged ticket" } else { "ticket" }, if m.tracked.merged { "merged tickets" } else { "tickets" })} all green"
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
@@ -883,13 +905,13 @@ fn track_page(m: Model, mut s: plasma.Screen) {
     let shown: u64 = 0
     for x in 0..apps.len() {
         let app = apps[x]
-        let mine = tracked_tickets(m, app)
+        let mine = tracked_tickets(m, app, stands)
         if mine.is_empty() { continue }
         shown += mine.len()
         let (all, green): (u64, u64) = (0, 0)
-        for t in m.board.tickets { if t.app == app && in_view(m, t) { all += 1; if is_green(m, t) { green += 1 } } }
+        for i in 0..m.board.tickets.len() { let t = m.board.tickets[i]; if t.app == app && in_view(m, t) { all += 1; if garden.core.all_passed(stands[i]) { green += 1 } } }
         let open = !garden.core.among(m.tracked.folded, app)
-        s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine)] })
+        s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine, stands)] })
     }
     if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
 }
@@ -908,10 +930,9 @@ fn track_apps(m: Model) -> Vec<str> {
 fn in_view(m: Model, t: garden.core.Ticket) -> bool { (t.merged != "") == m.tracked.merged }
 
 /// How many of a ticket's gates are green, and how many it has.
-fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
+fn greens(m: Model, t: garden.core.Ticket, now: Vec<garden.core.Standing>) -> (u64, u64) {
     let mine = gates_of(m, t)
     let n: u64 = 0
-    let now = standing(m, t)
     for g in mine { for x in now { if x.gate == g.id && x.passed { n += 1; break } } }
     (n, mine.len())
 }
@@ -925,14 +946,14 @@ fn lets_through(m: Model, app: str) -> bool {
 }
 
 /// One application's tickets that the filters let through, by number, in the order chosen.
-fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
+fn tracked_tickets(m: Model, app: str, stands: Vec<Vec<garden.core.Standing>>) -> Vec<u64> {
     if !lets_through(m, app) { return [] }
     // Each with what it is sorted by: a time or a share done, or a name.
     let rows: Vec<(u64, u64, str)> = []
     for i in 0..m.board.tickets.len() {
         let t = m.board.tickets[i]
         if t.app != app || !in_view(m, t) { continue }
-        let (n, of) = greens(m, t)
+        let (n, of) = greens(m, t, stands[i])
         if m.tracked.unfinished && n == of { continue }
         rows.push((i, match m.tracked.sort { BY_NAME => 0, BY_PROGRESS => if of == 0 { 1000 } else { n * 1000 / of }, _ => unix(t.created) }, if m.tracked.sort == BY_NAME { t.name.lower() } else { "" }))
     }
@@ -949,7 +970,7 @@ fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
     out
 }
 
-fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
+fn ticket_table(m: Model, which: Vec<u64>, stands: Vec<Vec<garden.core.Standing>>) -> plasma.View {
     let ids: Vec<str> = []
     let columns: Vec<plasma.Column> = []
     let needs: Vec<str> = []
@@ -959,7 +980,7 @@ fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
         let t = m.board.tickets[i]
         let mine = gates_of(m, t)
         let cells: Vec<plasma.Cell> = []
-        let now = standing(m, t)
+        let now = stands[i].clone()
         // The acceptance criteria's dot opens the ticket; one about the pull request opens that, if there
         // is one; the others the ticket's first use case that isn't passing.
         let pull = plasma.Msg { kind: PULL, arg: i }
@@ -2058,4 +2079,34 @@ test "Track starts with nothing chosen, newest first, also after a Garden that h
     assert new.chosen.is_empty() && !new.unfinished && new.sort == 0 && !new.rising
     let old = try { std.json.decode<Tracked>("{\"hidden\":[\"garden\",\"plasma\"],\"folded\":[],\"unfinished\":false,\"sort\":0,\"rising\":false}")? } catch { _ => Tracked {} }
     assert old == new
+}
+
+fn ran_at(id: str, tags: Vec<str>, passed: bool, commit: str, at: str) -> garden.core.Test { garden.core.Test { id: id.clone(), app: "shop", name: id.clone(), file: "shop.robot", tags: tags.clone(), last: .Some(garden.core.Outcome { passed, commit: commit.clone(), at: at.clone() }) } }
+fn case_of(id: str) -> garden.core.Case { garden.core.Case { id: id.clone(), name: id.clone() } }
+fn planned(id: str, cases: Vec<str>, head: str) -> garden.core.Ticket { garden.core.Ticket { id: id.clone(), name: id.clone(), app: "shop", cases: cases.clone(), head: head.clone(), plan: garden.core.Plan { criteria: [garden.core.Criterion { id: "AC-1", text: "It works" }] } } }
+
+test "a ticket's gates come out the same from only the tests that can count for it" {
+    let g = garden.core.Board {}
+    g.apps.push(garden.core.App { id: "shop", name: "Shop", scenarios: [garden.core.Scenario { id: "buy", name: "Buy", cases: [case_of("pay"), case_of("send"), case_of("return")] }] })
+    let moved = planned("moved", ["shop/buy/send"], "bbbbbbb")
+    // At its commit this test named another use case than the files that were read last.
+    moved.listed = [ran_at("sends", ["case:shop/buy/send"], true, "", "")]
+    moved.listed_at = "bbbbbbb"
+    g.tickets = [planned("pays", ["shop/buy/pay"], ""), planned("both", ["shop/buy/pay", "shop/buy/return"], "aaaaaaa"), moved, planned("bare", [], ""), planned("untested", ["shop/buy/send"], "ccccccc")]
+    let tests: Vec<garden.core.Test> = [ran_at("pays", ["case:shop/buy/pay", "Case: shop/buy/return"], true, "aaaaaaa", "2026-01-01"), ran_at("pays late", ["case:shop/buy/pay"], false, "aaaaaaa", "2026-01-02"), ran_at("sends", ["case:shop/buy/return"], true, "bbbbbbb", "2026-01-03"), ran_at("works", ["ac-1"], true, "ddddddd", "2026-01-04")]
+    let m = Model.new(g, tests)
+    let gone = ran_at("returns", ["case:shop/buy/return"], true, "aaaaaaa", "2026-01-01")
+    gone.missing = true
+    m.away = [gone]
+    m.runs = [garden.core.Recording { id: "r", app: "shop", commit: "aaaaaaa", at: "2026-01-05", tests: [garden.core.Ran { test_id: "pays late", name: "pays late", passed: true }] }]
+    let known = m.tests.clone()
+    known.push(m.away[0].clone())
+    let green: u64 = 0
+    for t in m.board.tickets {
+        let all = garden.core.standings(m.board.apps[0], t, garden.core.own_tests(t, known, m.runs))
+        assert standing(m, t) == all
+        for x in all { if x.gate == "passed" && x.passed { green += 1 } }
+    }
+    // Not all alike, or this would say nothing.
+    assert green > 0 && green < m.board.tickets.len()
 }
