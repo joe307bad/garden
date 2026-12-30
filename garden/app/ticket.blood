@@ -27,14 +27,14 @@ pub fn Model.draft(m: Model, i: u64, plan: bool, other: bool) -> Option<Draft> {
     for d in m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && d.other == other { return .Some(d.clone()) } }
     .None
 }
-/// The tickets with something written on this device alone, by their titles, or "". That goes when the
-/// server's data does, so whoever asks about the one names the other.
+/// The tickets with something written on this device alone, by their titles as pages show them, or "".
+/// That goes when the server's data does, so whoever asks about the one names the other.
 pub fn unsaved(drafts: Vec<Draft>, board: garden.core.Board) -> str {
     let out: Vec<str> = []
     for d in drafts {
         // An editor that was only opened has nothing new.
         if !d.other && d.text == d.base { continue }
-        let title = if board.ticket(d.ticket) is .Some(i) { board.tickets[i].name.clone() } else { d.ticket.clone() }
+        let title = if board.ticket(d.ticket) is .Some(i) { titled(board.tickets[i].name) } else { d.ticket.clone() }
         let what = if d.other { "the other version of $title" } else { title }
         if !garden.core.among(out, what) { out.push(what) }
     }
