@@ -116,9 +116,7 @@ pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Boar
 
 /// Every test of every application, or of one, but for those whose files are missing.
 pub fn Book.tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let out: Vec<garden.core.Test> = []
-    for t in b.known_tests(app)? { if !t.missing { out.push(t.clone()) } }
-    out
+    garden.core.present(b.known_tests(app)?)
 }
 /// The same with those whose files are missing, for deciding what may be thrown away.
 pub fn Book.known_tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
