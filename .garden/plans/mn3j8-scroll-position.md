@@ -43,7 +43,7 @@ Scroll, open a page, go back, and note the position before and after, on the Mac
 
 ### 5. Garden
 
-`screen` in `garden/app/screens.blood` sets `at` to `m.path()`. Garden pins Plasma v0.0.12, the first release that has steps 2 to 4.
+`screen` in `garden/app/screens.blood` sets `at` to `m.path()`. Garden pins Plasma v0.0.13. Steps 2 to 4 came with v0.0.12, but there an iPhone page can stay half drawn.
 
 ## Together with srb47-fast-pages
 
