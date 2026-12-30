@@ -79,7 +79,7 @@ An empty list of `gates` brings the usual ones back.
 
 ## Checking a ticket
 
-Agents call `check_gates`. It asks GitHub for the pull request's newest commit, reads the tests' files again, and works out every gate. It needs the GitHub command line, `gh`, signed in.
+Agents call `check_gates`. It asks GitHub for the pull request's newest commit, reads the tests' files again, and works out every gate. Which tests a ticket has comes from that commit, whatever is checked out, so tickets on different branches don't change each other. It needs the GitHub command line, `gh`, signed in.
 
 ```sh
 garden ticket checkout

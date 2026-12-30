@@ -128,8 +128,9 @@ fn case_tests(a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case, 
     out
 }
 
-fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>, now: str) -> str {
+fn status(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>, now: str) -> str {
     let out: str = ""
+    let tests = garden.core.present(known)
     if g.apps.is_empty() { out.push("No applications yet: add one with save_app.\n") }
     for a in g.apps {
         let (cases, tested, passing, failing): (u64, u64, u64, u64) = (0, 0, 0, 0)
@@ -148,7 +149,7 @@ fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.
     if !g.tickets.is_empty() { out.push("\nTickets:\n") }
     for t in g.tickets {
         let i = g.app(t.app) ?? continue
-        let all = garden.core.standings(g.apps[i], t, tests)
+        let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
         let n: u64 = 0
         for s in all { if s.passed { n += 1 } }
         out.push("  ${t.name} (${t.id}): $n of ${all.len()} gates\n")
@@ -217,9 +218,10 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
     out
 }
 
-fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -> str requires i < g.tickets.len() {
+fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, i: u64) -> str requires i < g.tickets.len() {
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? 0]
+    let tests = garden.core.own_tests(t, known, runs)
     let all = garden.core.standings(a, t, tests)
     let out: str = "${t.name} (${t.id}), for ${a.name}: ${if garden.core.all_passed(all) { "through every gate" } else { "not through every gate" }}\n"
     if t.plan.goal != "" { out.push("goal: ${t.plan.goal}\n") }
@@ -266,12 +268,13 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
     let book = open(argv)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
-    let tests = book.tests() catch { e => fail sorry(e) }
+    let known = book.known_tests() catch { e => fail sorry(e) }
+    let runs = book.recordings() catch { e => fail sorry(e) }
     match call.name {
-        "status" => return .Some(status(g, tests, book.turns() catch { e => fail sorry(e) }, book.machines() catch { e => fail sorry(e) }, now()))
+        "status" => return .Some(status(g, known, runs, book.turns() catch { e => fail sorry(e) }, book.machines() catch { e => fail sorry(e) }, now()))
         "show" => {
             let p = garden.core.Path.parse(call.decode<Where>()?.path)?
-            let said = show(g, tests, p)?
+            let said = show(g, garden.core.present(known), p)?
             if g.app(p.app) is .Some(i) { if p.scenario == "" { said.push("\n${readiness(g.apps[i], book.machines() catch { e => fail sorry(e) })}") } }
             return .Some(said)
         }
@@ -281,7 +284,7 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
             for t in g.tickets {
                 let i = g.app(t.app) ?? continue
                 let left: Vec<str> = []
-                let all = garden.core.standings(g.apps[i], t, tests)
+                let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
                 for s in all { if !s.passed { left.push(s.name.clone()) } }
                 out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}\n")
             }
@@ -290,7 +293,7 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
         "show_ticket" => {
             let id = call.decode<Which>()?.ticket
             let i = g.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }
-            let said = describe_ticket(g, tests, i)
+            let said = describe_ticket(g, known, runs, i)
             if g.app(g.tickets[i].app) is .Some(k) { said.push(readiness(g.apps[k], book.machines() catch { e => fail sorry(e) })) }
             return .Some(said)
         }
@@ -724,15 +727,12 @@ test "a test is the same one, whichever machine it ran on" {
     assert file_of(forward("D:\\a\\tests\\deep\\server.robot"), "/r/tests", known) == "deep/server.robot"
 }
 
-/// Keeps the newest run of each test and every run a ticket relies on, and lets the rest go,
+/// Keeps the runs that are still needed, see `garden.core.kept_runs`, and lets the rest go,
 /// with the files only they had.
 fn prune(mut book: garden.records.Book, argv: Vec<str>) needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
-    let keep: Vec<str> = []
-    // A test whose file is missing may come back, and needs its pictures then.
-    for t in book.known_tests()? { if t.last is .Some(o) { keep.push(o.recording.clone()) } }
     let g = book.board()?
-    for t in g.tickets { for r in t.relied { keep.push(r.clone()) } }
     let all = book.recordings()?
+    let keep = garden.core.kept_runs(g.tickets, book.known_tests()?, all, now())
     let needed: Vec<str> = []
     for t in g.tickets { for m in t.plan.mockups { needed.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { needed.push(f.name.clone()) } } }
     for r in all { if garden.core.among(keep, r.id) { for x in r.tests { for s in x.shots { needed.push(s.file.name.clone()) }; if x.video is .Some(v) { needed.push(v.name.clone()) } } } }
@@ -798,20 +798,25 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
         if r.code != 0 { r = git(["rev-parse", "--verify", "-q", t.branch.clone()], where_.project) }
         if r.code == 0 { head = last_line(r.output) }
     }
-    let tests = book.tests() catch { e => fail sorry(e) }
+    let known = book.known_tests() catch { e => fail sorry(e) }
+    let runs = book.recordings() catch { e => fail sorry(e) }
     let after = g.clone()
-    after.tickets[i].head = head
+    after.tickets[i].head = head.clone()
+    // Which tests the commit itself has, for the checkout read here may be of another branch.
+    if head != "" && where_.tests != "" {
+        let there = tests_at(a, where_.tests, head)
+        if !there.is_empty() { after.tickets[i].listed = t.listing(there); after.tickets[i].listed_at = head }
+    }
     let now_t = after.tickets[i].clone()
-    after.tickets[i].standings = garden.core.standings(a, now_t, tests)
+    let own = garden.core.own_tests(now_t, known, runs)
+    after.tickets[i].standings = garden.core.standings(a, now_t, own)
     after.tickets[i].checked = now()
     // When it turned all green: kept while it stays so, and forgotten when a gate fails.
     let green = garden.core.all_passed(after.tickets[i].standings)
     if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }
-    let relied: Vec<str> = []
-    for c in now_t.plan.criteria { for x in garden.core.proving(now_t, c, tests) { if x.last is .Some(o) { if !garden.core.among(relied, o.recording) { relied.push(o.recording.clone()) } } } }
-    after.tickets[i].relied = relied
+    after.tickets[i].relied = garden.core.relied_on(own)
     book.keep(g, after) catch { e => fail sorry(e) }
-    "${describe_ticket(after, tests, i)}${note}"
+    "${describe_ticket(after, known, runs, i)}${note}"
 }
 
 // Signing in. A cloud machine has no screen, so the agent passes the link on.

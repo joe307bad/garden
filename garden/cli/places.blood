@@ -126,11 +126,14 @@ fn list_of(a: garden.core.App) -> str { if a.source is .Some(s) { if s.file != "
 /// Where its Robot tests are kept: beside that file.
 fn kept_in(list: str) -> str { let dir = std.path.parent(list) ?? ""; if dir == "" || dir == "." { "tests" } else { "$dir/tests" } }
 
+/// Files and folders that hold no tests of the application's own.
+fn passed_over(name: str) -> bool { name.starts_with(".") || name == "node_modules" || name == "target" || name == "results" }
+
 /// Every .robot file under a folder, from the top of it.
 fn robot_files(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } {
     let all = std.sys.Fs.list(if under == "" { dir.clone() } else { "$dir/$under" }) catch { _ => return }
     for e in all {
-        if e.name.starts_with(".") || e.name == "node_modules" || e.name == "target" || e.name == "results" { continue }
+        if passed_over(e.name) { continue }
         let rel = if under == "" { e.name.clone() } else { "$under/${e.name}" }
         match e.kind { .Dir => robot_files(dir, rel, mut out), _ => if e.name.ends_with(".robot") { out.push(rel) } }
     }
@@ -144,6 +147,26 @@ fn read_tests(a: garden.core.App, dir: str) -> Vec<garden.core.Test> needs { std
     for f in files {
         let text = std.sys.Fs.read_text("$dir/$f") catch { _ => continue }
         for t in garden.core.tests_in(a.id.clone(), f.clone(), text.clone()) { out.push(t.clone()) }
+    }
+    out
+}
+
+/// The tests that an application's folder held at a commit, whatever is checked out; none if this
+/// checkout doesn't have that commit.
+fn tests_at(a: garden.core.App, dir: str, commit: str) -> Vec<garden.core.Test> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<garden.core.Test> = []
+    let r = git(["-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", commit.clone()], dir)
+    if r.code != 0 { return out }
+    for l in r.output.split("\n") {
+        let f = l.trim()
+        if !f.ends_with(".robot") { continue }
+        let ours = true
+        for part in f.split("/") { if passed_over(part) { ours = false } }
+        if !ours { continue }
+        let text = git(["show", "$commit:./$f"], dir)
+        // Half an answer would leave tests out, and they would not be missed.
+        if text.code != 0 { return [] }
+        for t in garden.core.tests_in(a.id.clone(), f.clone(), text.output.clone()) { out.push(t.clone()) }
     }
     out
 }
