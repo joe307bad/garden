@@ -6,3 +6,7 @@ APP_VERSION=${APP_VERSION:-$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p'
 APP_ID=${APP_ID:-com.joebad.garden}
 # target/release.txt is made by garden/notes.sh.
 APP_FILES="target/release.txt $(ls docs/records/*.json | tr '\n' ' ')"
+# The iPhone app also brings the authorities it trusts, because iOS doesn't tell an app: those that
+# come with macOS. (/etc/ssl/cert.pem has fewer: some public sites can't be reached with it.)
+PHONE_FILES="$APP_FILES target/cert.pem"
+authorities() { security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > target/cert.pem; [ "$(grep -c BEGIN target/cert.pem)" -gt 100 ]; }

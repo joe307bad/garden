@@ -97,7 +97,7 @@ fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, 
 }
 
 @c_fn("garden_linked") pub fn linked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, _scene: plasma.phone.Obj, contexts: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } }
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } } }
 }
 
 /// The screen a message leads to, with the toast that is showing.
@@ -109,7 +109,7 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
 }
 
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let first: Vec<plasma.Screen> = []
         for i in 0..VIEWS { first.push(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
@@ -126,7 +126,7 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
         if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
         plasma.phone.act_as_asked(this)
         if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
-    }
+    } }
 }
 
 /// Checks one screen and says what is wrong with it, then asks to be told to check the next. One
@@ -164,14 +164,14 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
 
 /// Apps begins with a list of applications, the picks of its first choice, and Settings with one of its pages.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let row = plasma.phone.chosen_row(table, path)
         if plasma.phone.row_message(screen(this, plasma.phone.list_view(table)), row) is .Some(m) { shown(m); go(this, m, true) }
-    }
+    } }
 }
 
 @c_fn("garden_pressed") pub fn pressed(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, control: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let m = plasma.phone.message_of(this, control) ?? return
         match m.kind {
             // Kept with every change, before anything else is done.
@@ -268,7 +268,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 go(this, m, true)
             }
         }
-    }
+    } }
 }
 
 /// Where the app begins: the linker is told so with `-e`.

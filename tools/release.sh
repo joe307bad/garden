@@ -42,8 +42,8 @@ echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood 
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
 blood build garden.mac.main -o "$out/garden-mac"
 blood build garden.cli.main -o "$out/garden"
-sh garden/notes.sh "$APP_VERSION" target/release.txt
-sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
+sh garden/notes.sh "$APP_VERSION" target/release.txt; authorities || stop "macOS lists no certificate authorities"
+sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $PHONE_FILES
 sh target/plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
 
 failed=
