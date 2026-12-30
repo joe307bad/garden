@@ -7,17 +7,22 @@ pub struct News { pub joined: bool, pub sent: u64 = 0, pub received: u64 = 0, pu
 /// Sends what is waiting and fetches what is new, if this Garden has joined a team. Then keeps
 /// listening for `idle` milliseconds. Nothing is lost when the hub can't be reached: it stays queued.
 /// `patience` is how long, in milliseconds, one request may take.
-pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let _ = b.team()? ?? return News { joined: false }
     let stuck = try { renew(mut b, patience)?; "" } catch { garden.records.Error { why } => why }
     let t = b.team()? ?? return News { joined: false }
     if stuck != "" { if stuck != t.trouble { b.heard(stuck)? }; return News { joined: true, trouble: stuck } }
-    let s = sync.client.Service { url: t.team.url.clone(), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience }
+    let w = way(t.team.url, b.pin(t.team.url)?)?
+    let s = sync.client.Service { url: w.asked(t.team.url), token: t.team.token.clone(), insecure: t.team.url.starts_with("http://"), patience, device: b.device()? }
     let from = std.sys.Clock.now()
+    let again = false
     let news = loop { let n = try {
-        let r = provide { http.DnsLookup, http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
+        let r = provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } { sync.client.follow(mut b.db, garden.records.synced(), s, idle)? }
         News { joined: true, sent: r.sent, received: r.shown }
-    } catch { sync.local.Error { why } => News { joined: true, trouble: why } }
+    } catch { sync.local.Error { why } => News { joined: true, trouble: if why.contains("sign in again") { "this device was signed out; sign in again" } else { why.replace(s.url, t.team.url) } } }
+        // A server that was restored from a backup knows less than this device, which has just forgotten what
+        // didn't fit and fetches it again. Once is enough.
+        if n.trouble.contains("didn't add up") && !again { again = true; continue }
         // Another Garden on this machine is writing: that is over soon, and nothing is lost by asking again.
         if n.trouble != "Error.Busy" || std.sys.Clock.now() - from > 5_000_000_000 { break n }
         std.sys.Clock.sleep(std.time.millis(50))
@@ -28,6 +33,21 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
     news
 }
 
+/// Whether somebody has to sign in before this device is heard again.
+pub fn needs_login(trouble: str) -> bool { trouble.contains("sign in again") }
+
+/// Takes away what is beside the database at `db`, after the rows in it: pictures and what this
+/// device chose to show. Only files that Garden made, for the folder may hold others.
+pub fn wipe(db: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(view_file(db)) ?? ()
+    std.sys.Fs.remove("$db.plans.json") ?? ()
+    let folder = files_folder(db)
+    for e in std.sys.Fs.list(folder) ?? [] {
+        let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
+        if name.len() == 64 && garden.core.is_plain(name, "") { std.sys.Fs.remove("$folder/${e.name}") ?? () }
+    }
+}
+
 /// Where this device keeps what it chose to show. It is nobody else's business, so it isn't synced.
 fn view_file(db: str) -> str { "$db.view.json" }
 pub fn keep_view(db: str, x: garden.app.Tracked) needs { std.sys.Fs } { std.sys.write_text(view_file(db), std.json.encode(x)) ?? () }
@@ -35,7 +55,10 @@ pub fn keep_view(db: str, x: garden.app.Tracked) needs { std.sys.Fs } { std.sys.
 /// What the apps show from this device's database. `db` is where it is, so the files it has
 /// fetched can be found beside it.
 pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
-    let m = garden.app.Model.new(b.board()?, b.tests()?)
+    let known = b.known_tests()?
+    let m = garden.app.Model.new(b.board()?, garden.core.present(known))
+    for t in known { if t.missing { m.away.push(t.clone()) } }
+    m.runs = b.recordings()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
@@ -43,13 +66,21 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
+    let (unknown, pem) = b.unpinned()?
+    if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
+    m.team.moving = b.moving()?
+    m.team.unsent = unsent(mut b)?
+    m.team.devices = b.devices()?
+    if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
+    let mine = b.device()?
+    if mine != "" { m.team.device = std.enc.hex_32(sha(mine))[..16].clone() }
     if b.offer()? is .Some(t) { m.team.offer = t.host() }
     m
 }
 
 /// Fetches the pictures and videos that a screen shows and this device doesn't have yet. Answers
 /// whether any arrived, so the screen is worth drawing again.
-pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     let missing: Vec<garden.core.File> = []
     for f in files { if !(std.sys.Fs.exists("${files_folder(db)}/${f.name}") ?? false) { missing.push(f.clone()) } }
     if missing.is_empty() { return false }
@@ -69,22 +100,53 @@ pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sy
 /// What `act` did. `sent` and `received` count the changes a sync swapped with the hub.
 pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "", pub sent: u64 = 0, pub received: u64 = 0 }
 
-pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+fn same_place(mut b: garden.records.Book, url: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { if b.team()? is .Some(j) { j.team.url == url } else { false } }
+
+/// Signs another device of this person out.
+fn put_out(mut b: garden.records.Book, id: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    renew(mut b, 8000)?
+    let t = b.team()? ?? return
+    let pem = b.pin(t.team.url)?
+    let req = http.ClientRequest.new(.Post, way(t.team.url, pem)?.asked("${t.team.url}/devices/out")).with_json_body("{\"id\":${std.json.encode(id)}}").with_bearer(t.team.token).with_header("Garden-Device", b.device()?) catch { _ => fail garden.records.Error { why: "the login can't be sent" } }
+    let (status, text) = send_off(req.with_timeout(http.ClientTimeout { connect_ms: 8000, headers_ms: 8000, total_ms: 16000, idle_ms: 8000 }), t.team.url, pem)?
+    if status != 200 { let r = std.json.decode<Refused>(text) catch { _ => Refused {} }; fail garden.records.Error { why: if r.error == "" { "the server answered $status" } else { r.error } } }
+}
+
+pub fn act(path: str, kind: u32, what: str, about: Named = Named {}) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
         defer b.close()
-        let has_login = b.login()? is .Some(_)
         match kind {
             garden.app.LINK => { b.offered(garden.core.Team.parse(what)?)?; return Done { changed: true, reached: true } }
-            garden.app.DECLINE => { b.decline()?; b.begin_login(.None)?; return Done { changed: true, reached: true } }
-            garden.app.JOIN => if b.offer()? is .Some(t) { b.join(t)? }
+            garden.app.DECLINE => { b.decline()?; b.no_pins()?; b.move_to("")?; b.begin_login(.None)?; return Done { changed: true, reached: true } }
+            garden.app.JOIN => if b.offer()? is .Some(t) { if b.join(t)? { wipe(path) } }
             // `page` is for the browser. A login belongs to its hub, so another address needs a new one.
-            garden.app.SIGNIN if !garden.core.is_link(what) => return Done { changed: true, reached: true, page: sign_in(mut b, what)? }
-            garden.app.HUB if !garden.core.is_link(what) && has_login => return Done { changed: true, reached: true, page: sign_in(mut b, what)? }
+            garden.app.SIGNIN => {
+                // Somebody whose login has ended signs in where they were, whatever the field holds.
+                let (was, ended) = if b.team()? is .Some(j) { (j.team.url.clone(), needs_login(j.trouble)) } else { ("", false) }
+                let url = if ended && (what.trim() == "" || was.ends_with("//${what.trim()}")) { was.clone() } else { server_url(what)? }
+                if was != "" && was != url { b.move_to(url)?; return Done { changed: true, reached: true } }
+                return Done { changed: true, reached: true, page: sign_in(mut b, url)? }
+            }
+            // The person has read what is deleted, or has compared the fingerprint.
+            garden.app.MOVE => {
+                let url = b.moving()?
+                if url == "" { return Done { changed: true, reached: true } }
+                b.move_to("")?
+                return Done { changed: true, reached: true, page: sign_in(mut b, url, true)? }
+            }
+            garden.app.TRUST => {
+                let (url, _) = b.unpinned()?
+                if url == "" { return Done { changed: true, reached: true } }
+                b.trust(url)?
+                return Done { changed: true, reached: true, page: sign_in(mut b, url, true)? }
+            }
+            garden.app.OUT => { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return Done { changed: true, reached: true } }
             garden.app.PAGE => return Done { changed: false, reached: true, page: if b.signing_in()? is .Some(l) { l.page.clone() } else { "" } }
             garden.app.SIGNOUT => {
                 let _ = meet(mut b, 4000, 0)?
                 b.leave()?
+                wipe(path)
                 return Done { changed: true, reached: true }
             }
             // `what` is the ticket's id, a line break, and its acceptance criteria or its plan as markdown.
@@ -96,7 +158,7 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
                 b.keep(before, before.save_ticket(change, .None)?)?
             }
-            // `what` is `Model.marking`'s. The hub hears of it at the next look, so nobody waits for it.
+            // `what` is `Model.marking`'s. The server hears of it at the next look, so nobody waits for it.
             garden.app.MERGE => {
                 let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "none was chosen" }
                 let before = b.board()?
@@ -105,16 +167,18 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 b.keep(before, before.mark_merged(id, since)?)?
                 return Done { changed: true, reached: true }
             }
-            garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             _ => {}
         }
         if b.signing_in()? is .Some(_) {
             // An answer that is given up on is lost: the login can be fetched only once.
-            if finish(mut b, 8000)? { let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
+            let from = if b.team()? is .Some(j) { j.team.url.clone() } else { "" }
+            if finish(mut b, 8000, about)? { if from != "" && !same_place(mut b, from)? { wipe(path) }; let _ = meet(mut b, 8000, 0)?; return Done { changed: true, reached: true } }
             if kind == garden.app.TICK { return Done { changed: false, reached: true } }
         }
         // Someone who pressed can wait a little; nobody should wait for a look at the clock.
-        let news = meet(mut b, if kind == garden.app.JOIN || kind == garden.app.HUB { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
+        let news = meet(mut b, if kind == garden.app.JOIN { 8000 } else if kind == garden.app.TICK { 1500 } else { 4000 }, 0)?
         Done { changed: kind != garden.app.TICK || news.sent + news.received > 0, reached: news.trouble == "", why: news.trouble, sent: news.sent, received: news.received }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }
+
+fn sha(text: str) -> [u8; 32] { let h = std.crypto.Sha256.new(); h.update(text); h.finish() }

@@ -1,0 +1,172 @@
+/// `garden service`: the server in the background, started again by the system itself: by systemd on
+/// Linux, launchd on a Mac and the Task Scheduler on Windows.
+namespace garden.cli
+
+const SERVICE_USAGE: str = """
+usage: garden service install --login KEYCLOAK [what `garden serve` takes]
+       garden service restart | status | logs | remove
+Install it as root, or as an administrator on Windows, and it starts with the machine. Without that,
+Linux and a Mac start it when you log in. `remove` keeps the data and says where it is.
+"""
+
+const UNIT: str = """
+[Unit]
+Description=Garden, the server that a team's agents and apps share
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=@LINE@
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=@WANTED@
+"""
+
+const PLIST: str = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>garden.server</string>
+<key>ProgramArguments</key><array>@WORDS@</array>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+<key>StandardOutPath</key><string>@LOG@</string><key>StandardErrorPath</key><string>@LOG@</string>
+</dict></plist>
+"""
+
+/// Starts it, and starts it again whenever it ends.
+const LOOP: str = """
+@echo off
+:again
+@LINE@ >> "@LOG@" 2>&1
+timeout /t 2 /nobreak > nul
+goto again
+"""
+
+fn is_root() -> bool needs { std.sys.Process, std.sys.Clock } { last_line(start("id", ["-u"]).output) == "0" }
+
+/// In a unit's line, `%` and `$` mean something.
+fn for_unit(word: str) -> str { "\"${word.replace("\\", "\\\\").replace("\"", "\\\"").replace("%", "%%").replace("$$", "$$$$")}\"" }
+fn for_plist(word: str) -> str { word.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+fn joined_as(words: Vec<str>, how: |str| -> str) -> str { let out: Vec<str> = []; for w in words { out.push(how(w)) }; std.text.join(out, " ") }
+
+fn service(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let what: str = if argv.len() > 1 { argv[1].clone() } else { "" }
+    if what == "" || what == "install" && option(argv, "--login", "") == "" { std.sys.Stdio.eprintln(SERVICE_USAGE); return 2 }
+    let os = std.os.target()
+    let root = if os is .Windows { true } else { is_root() }
+    let data = option(argv, "--data", if root && os is .Linux { "/var/lib/garden" } else if root && os is .MacOs { "/usr/local/var/garden" } else if os is .Windows { "${forward(std.os.env("PROGRAMDATA") ?? home())}/Garden" } else { "${home()}/.garden/server" })
+    let words: Vec<str> = [own_path(), "serve", "--data", whole(data)]
+    let i: u64 = 2
+    while i < argv.len() { if argv[i] == "--data" { i += 2; continue }; words.push(argv[i].clone()); i += 1 }
+    let log = "${std.path.parent(whole(data)) ?? "."}/garden-server.log"
+    match os {
+        .Linux => {
+            let file = if root { "/etc/systemd/system/garden.service" } else { "${home()}/.config/systemd/user/garden.service" }
+            match what {
+                "install" => {
+                    if !put_file(file, UNIT.replace("@LINE@", joined_as(words, for_unit)).replace("@WANTED@", if root { "multi-user.target" } else { "default.target" })) { return complain("$file can't be written") }
+                    let _ = ctl(root, ["daemon-reload"])
+                    let r = ctl(root, ["enable", "garden.service"])
+                    if r.code == 0 { r = ctl(root, ["restart", "garden.service"]) }
+                    if r.code != 0 { return complain("systemd didn't take it: ${last_line("${r.output}${r.error}")}") }
+                    // Otherwise it ends when this person logs out.
+                    if !root { let _ = start("loginctl", ["enable-linger"]) }
+                    said_installed(data)
+                }
+                "restart" => said_started(ctl(root, ["restart", "garden.service"]))
+                "status" => { let r = ctl(root, ["is-active", "garden.service"]); said_status(last_line(r.output) == "active", file) }
+                "logs" => { let r = start("journalctl", [if root { "--unit" } else { "--user-unit" }, "garden.service", "-n", "100", "--no-pager", "-o", "cat"]); std.sys.Stdio.write_out(r.output) ?? (); 0 }
+                "remove" => { let _ = ctl(root, ["disable", "--now", "garden.service"]); std.sys.Fs.remove(file) ?? (); let _ = ctl(root, ["daemon-reload"]); said_removed(data) }
+                _ => { std.sys.Stdio.eprintln(SERVICE_USAGE); 2 }
+            }
+        }
+        .MacOs => {
+            let file = if root { "/Library/LaunchDaemons/garden.server.plist" } else { "${home()}/Library/LaunchAgents/garden.server.plist" }
+            let place = if root { "system" } else { "gui/${last_line(start("id", ["-u"]).output)}" }
+            match what {
+                "install" => {
+                    let list: str = ""
+                    for w in words { list.push("<string>${for_plist(w)}</string>") }
+                    if !put_file(file, PLIST.trim().replace("@WORDS@", list).replace("@LOG@", for_plist(log))) { return complain("$file can't be written") }
+                    let _ = start("launchctl", ["bootout", "$place/garden.server"])
+                    let r = start("launchctl", ["bootstrap", place.clone(), file.clone()])
+                    let n: u64 = 0
+                    // The old one may still be ending.
+                    while r.code != 0 && n < 20 { std.sys.Clock.sleep(std.time.millis(250)); r = start("launchctl", ["bootstrap", place.clone(), file.clone()]); n += 1 }
+                    if r.code != 0 { return complain("launchd didn't take it: ${last_line(r.error)}") }
+                    said_installed(data)
+                }
+                "restart" => said_started(start("launchctl", ["kickstart", "-k", "$place/garden.server"]))
+                "status" => { let r = start("launchctl", ["print", "$place/garden.server"]); said_status(r.output.contains("state = running"), file) }
+                "logs" => said_log(kept_log(file, "<key>StandardOutPath</key><string>", "</string>") ?? log)
+                "remove" => { let _ = start("launchctl", ["bootout", "$place/garden.server"]); std.sys.Fs.remove(file) ?? (); said_removed(data) }
+                _ => { std.sys.Stdio.eprintln(SERVICE_USAGE); 2 }
+            }
+        }
+        .Windows => {
+            // In one place, wherever the data is, so that the other words find it.
+            let file = "${forward(std.os.env("PROGRAMDATA") ?? home())}/garden-server.cmd"
+            match what {
+                "install" => {
+                    if !put_file(file, LOOP.replace("@LINE@", joined_as(words, |w: str| -> str { "\"${w.replace("%", "%%")}\"" })).replace("@LOG@", log).replace("\n", "\r\n")) { return complain("$file can't be written") }
+                    // Every user of this machine may read ProgramData, but not this: only the system and administrators.
+                    std.sys.Fs.make_dir_all(whole(data)) ?? ()
+                    let _ = start("icacls", [whole(data).replace("/", "\\"), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+                    let _ = start("schtasks", ["/End", "/TN", "Garden"])
+                    let r = start("schtasks", ["/Create", "/F", "/TN", "Garden", "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/TR", "\"${file.replace("/", "\\")}\""])
+                    if r.code != 0 { return complain("Windows didn't take it; run this as an administrator: ${last_line("${r.output}${r.error}")}") }
+                    let _ = start("netsh", ["advfirewall", "firewall", "delete", "rule", "name=Garden"])
+                    let _ = start("netsh", ["advfirewall", "firewall", "add", "rule", "name=Garden", "dir=in", "action=allow", "protocol=TCP", "localport=${option(argv, "--port", "8437")}"])
+                    let _ = start("schtasks", ["/Run", "/TN", "Garden"])
+                    said_installed(data)
+                }
+                "restart" => { let _ = start("schtasks", ["/End", "/TN", "Garden"]); said_started(start("schtasks", ["/Run", "/TN", "Garden"])) }
+                "status" => { let r = start("schtasks", ["/Query", "/TN", "Garden", "/FO", "CSV", "/NH"]); said_status(r.code == 0 && r.output.contains("Running"), file) }
+                "logs" => said_log(kept_log(file, ">> \"", "\" 2>&1") ?? log)
+                "remove" => {
+                    let _ = start("schtasks", ["/End", "/TN", "Garden"])
+                    let _ = start("schtasks", ["/Delete", "/F", "/TN", "Garden"])
+                    let _ = start("netsh", ["advfirewall", "firewall", "delete", "rule", "name=Garden"])
+                    std.sys.Fs.remove(file) ?? ()
+                    said_removed(data)
+                }
+                _ => { std.sys.Stdio.eprintln(SERVICE_USAGE); 2 }
+            }
+        }
+        _ => complain("there are no services here")
+    }
+}
+
+fn ctl(root: bool, args: Vec<str>) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let all: Vec<str> = [if root { "--system" } else { "--user" }]
+    for a in args { all.push(a.clone()) }
+    start("systemctl", all)
+}
+
+fn put_file(path: str, text: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?; std.sys.write_text(path, text)?; true } catch { _ => false } }
+fn said_installed(data: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.write_out("Garden's server runs in the background now, and the system starts it again by itself.\nIts data is in $data. See `garden service status` and `garden service logs`.\n") ?? (); 0 }
+fn said_started(r: Ran) -> u8 needs { std.sys.Stdio } { if r.code != 0 { return complain("it isn't restarted: ${last_line("${r.output}${r.error}")}") }; std.sys.Stdio.write_out("Garden's server was restarted.\n") ?? (); 0 }
+fn said_removed(data: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.write_out("Garden's server is stopped and won't start again. Its data is still in $data, or wherever --data said.\n") ?? (); 0 }
+fn said_status(up: bool, file: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let there = std.sys.Fs.exists(file) ?? false
+    std.sys.Stdio.write_out(if up { "running\n" } else if there { "installed, but not running: see `garden service logs`\n" } else { "not installed\n" }) ?? ()
+    if up { 0 } else { 1 }
+}
+/// Where the installed service writes its log: `--data` may have put it anywhere.
+fn kept_log(file: str, before: str, after: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file) catch { _ => return .None }
+    let at = (text.find(before) ?? return .None) + before.len()
+    let end = text[at..].find(after) ?? return .None
+    .Some(text[at..at + end].clone())
+}
+fn said_log(path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return complain("there is no log yet at $path") }
+    let from = if text.len() > 20000 { let rest = text.find("\n") ?? 0; std.num.max(rest, 0) } else { 0 }
+    let lines: Vec<str> = []
+    for l in text[from..].lines() { lines.push(l.clone()) }
+    for k in (if lines.len() > 100 { lines.len() - 100 } else { 0 })..lines.len() { std.sys.Stdio.write_out("${lines[k]}\n") ?? () }
+    0
+}

@@ -1,6 +1,8 @@
 # Run Garden on any server
 
-Anyone can download one program, `garden`, run it in the background on their own server, and follow the work of their agents in the Mac and iPhone apps. It runs on Linux, Windows and Mac.
+Anyone can download one program, `garden`, run it in the background on their own server, and follow the work of their agents in the Mac and iPhone apps.
+
+**What this ticket proves:** Linux and a Mac, over a private network. Windows, the internet, and agents on separate computers are built but not proven here; they are the ticket `dzeki-windows-and-internet`.
 
 ## The parts
 
@@ -54,16 +56,18 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - The apps already sign in through Keycloak, and somebody without a team gets one of their own.
 - The apps already show each machine's queue, the running step, results, pictures and gates.
 - The command line builds as one file for Linux in CI.
-- The code compiles for Windows. It was only linked on a Mac, which lacks Windows' linker, so it has never run there. Tried on 2026-12-29.
+- The code compiles for Windows. GitHub's Windows machine builds and runs it, and `garden mcp` answers there. Tried on 2026-12-29.
 
 ## What stands in the way
 
 - Today's hub is five services in one Linux container: Postgres, Sync, Keycloak, a migration and a backup.
 - Sync gets its news from Postgres's change stream, so it can't run without Postgres.
-- Blood's network library can't serve HTTPS, and can't go through a web proxy. Claude's cloud machines need the proxy.
+- Blood's network library can't go through a web proxy. Claude's cloud machines need the proxy.
+- Blood calls its encryption early and unaudited. It works, but on the open internet a well-known web server in front is safer.
+- It speaks TLS 1.3 only.
+- iOS doesn't tell an app which certificate authorities it trusts.
 - The MCP runs its commands through `/bin/sh`, and uses `kill`, `ps`, `uname` and `readlink`. Windows has none of these.
 - Garden has a list of private addresses, Tailscale's among them, where it allows plain HTTP.
-- Links with keys are still how a cloud agent joins.
 - Releases have only the Mac app.
 - Blood calls its own Windows support experimental.
 
@@ -81,6 +85,9 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Serve HTTPS from a small Blood program, and connect to it from an iPhone.
 - Build `garden` on a Windows machine, and run `garden mcp` there.
 - If either fails, change this plan before building the rest.
+- Done, and both work. With `SYNC_CERT` and `SYNC_CERT_KEY` today's server speaks HTTPS by itself. curl, `garden` and the iPhone app in a simulator connect to it. It hasn't been tried on a real iPhone.
+- The iPhone app now brings its own list of authorities, taken from macOS when it is built. One that somebody added to their iPhone themselves isn't on it.
+- `SSL_CERT_FILE` names another list, on every system. Step 7 needs that too.
 
 ### 3. Make the command line cross-platform
 
@@ -121,7 +128,7 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 ### 8. Run in the background
 
 - `garden service install`, `status`, `logs` and `remove`.
-- Use systemd on Linux, a Windows service on Windows, and launchd on a Mac.
+- Use systemd on Linux, a task that starts with the machine on Windows, and launchd on a Mac. A real Windows service must answer Windows' own calls, which a Blood program can't do yet.
 - `garden serve` alone runs in the foreground, for containers and other systems.
 - `garden update` works on all three, and checks the download before using it.
 
@@ -160,16 +167,17 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 
 ### 13. Move our own hub
 
+- This waits until the pull request is merged and released. Links with keys, `garden join` and `GARDEN_HUB` go away right after it, because our own devices still use them.
 - Copy the tickets, results and pictures from jbhs into `garden serve`, and check that nothing is missing. Its Keycloak stays, with the same people.
 - Move the Mac and iPhone over, keep the old hub stopped for a month, then remove it.
 
 ## How we prove it
 
 - Run the install script on a clean Linux machine with Docker, and sign in from the iPhone within ten minutes of starting.
-- Start the server without the script on a clean Linux machine and a clean Windows machine, with nothing installed but `garden`, and a Keycloak elsewhere.
-- Run an agent on Linux and one on Windows at the same time, and follow both on the iPhone and the Mac.
+- Start the server without the script on a clean Linux machine, with nothing installed but `garden`, and a Keycloak elsewhere.
+- Run an agent on Linux and one on a Mac at the same time, against one server on a Mac. The Linux machine is a container.
 - Sign in as two people on one server, and see that neither finds anything of the other's.
-- Do it once over the internet and once over a private network, with the same steps.
+- Do it over a private network. No test uses a public tunnel.
 - Start a Claude cloud session with the Mac asleep, and see its results arrive.
 
 ## Proposed acceptance criteria
@@ -177,16 +185,16 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in.
 - Running the script again updates the server and keeps its data.
 - The site explains how to host Garden, and a person who follows it needs nothing else.
-- Without the script, one downloaded file runs the server on clean Linux and Windows machines, with only a Keycloak address to give it.
-- The server starts again by itself after a restart, with nothing lost.
+- Without the script, one downloaded file runs the server on a clean Linux machine, with only a Keycloak address to give it.
+- On Linux, the server starts again by itself after a restart, with nothing lost.
 - The Mac and iPhone apps connect with the server's address and a sign-in, and no key.
 - On a new cloud machine, `garden mcp` gives a link. Once somebody opens it in a browser and signs in through Keycloak, the agent goes on without a restart.
 - A person's first sign-in gives them a team of their own, and other teams can't see into it.
 - Changing the server asks first, then leaves nothing of the old one on the device.
-- `garden mcp` works on Linux, Windows and Mac against the same server.
+- `garden mcp` works on Linux and a Mac against the same server, over a private network.
 - What an agent does shows in both apps within 10 seconds, including the running step.
-- An agent on Linux and one on Windows can each hand in a test result with a screenshot.
-- The same setup works over the internet and over a private network.
+- An agent on Linux and one on a Mac can each hand in a test result with a screenshot.
+- The same setup works over a private network.
 - A machine that was signed out is refused, and the others keep working.
 - With the server down, work goes on and is sent later.
 
@@ -196,3 +204,4 @@ The MCP and the apps connect out to the server. Nothing connects in to them, so 
 - Start agents. People start them, and Garden shows what they do.
 - Manage teams and organizations. That is its own ticket.
 - Set up the production server.
+- Prove Windows, the internet, or agents on separate computers. That is `dzeki-windows-and-internet`.

@@ -3,6 +3,8 @@
 # pins like any other package. Its scripts (bundle.sh, photograph.sh, testflight.sh, memory.sh) and
 # its window timer aren't packages, so this fetches the same release into target/plasma and builds
 # target/bin/plasma-window from it. A tag that no longer leads to the pinned commit is refused.
+# While a change to Plasma waits for its release, package.lock may pin a commit alone;
+# tools/release.sh doesn't release Garden like that.
 # usage: sh garden/plasma.sh   (prints the folder; does nothing if it already has that release)
 set -eu
 repo=https://github.com/joe307bad/plasma.git

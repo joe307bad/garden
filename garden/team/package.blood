@@ -7,6 +7,7 @@ Package {
         Dep { name: "garden.app" }
         Dep { name: "garden.core" }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sync.core" }
         Dep { name: "sync.local", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "sync.client", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

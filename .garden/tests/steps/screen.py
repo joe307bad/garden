@@ -220,9 +220,13 @@ class screen:
     def open_iphone_at(self, place):
         """Starts the app at a place, and gives its process id."""
         subprocess.run(['xcrun', 'simctl', 'terminate', self.phone, self.app], capture_output=True)
+        # The simulator adds to a log that is there.
+        log = os.path.join(self.home, 'tmp', 'app.log')
+        if os.path.exists(log):
+            os.remove(log)
         for left in range(5, -1, -1):  # one that has just started can refuse at first
             try:
-                pid = run('xcrun', 'simctl', 'launch', self.phone, self.app, '-PlasmaOpen', place).split()[-1]
+                pid = run('xcrun', 'simctl', 'launch', f'--stderr={log}', self.phone, self.app, '-PlasmaOpen', place).split()[-1]
                 break
             except AssertionError:
                 if not left:
@@ -230,6 +234,12 @@ class screen:
                 time.sleep(3)
         time.sleep(2)
         return pid
+
+    @keyword
+    def iphone_log(self):
+        """What the app has written since `Open iPhone At`."""
+        with open(os.path.join(self.home, 'tmp', 'app.log'), errors='replace') as f:
+            return f.read()
 
     @keyword
     def iphone_should_say(self, name, *words, without=''):

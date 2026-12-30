@@ -15,8 +15,8 @@ pub fn Team.parse(link: str) -> Team fails { Invalid } {
     let url = rest[..cut].clone()
     let token = rest[cut + (if rest[cut..].starts_with("/#") { 2 } else { 1 })..].clone()
     let host = if url.starts_with("https://") { url[8..].clone() } else if url.starts_with("http://") { url[7..].clone() } else { fail bad("this link", "doesn't lead to a hub") }
-    if host == "" || !plain(host, ":.-") { fail bad("this link", "has an odd address in it") }
-    if token.len() < 20 || token.len() > 2000 || !plain(token, "._-") { fail bad("this link", "has an odd key in it") }
+    if host == "" || !is_plain(host, ":.-") { fail bad("this link", "has an odd address in it") }
+    if token.len() < 20 || token.len() > 2000 || !is_plain(token, "._-") { fail bad("this link", "has an odd key in it") }
     if url.starts_with("http://") && !is_private(host) { fail bad(host, "isn't on a private network, so its address must start with https") }
     Team { url, token }
 }
@@ -32,6 +32,10 @@ pub fn Team.choose(typed: str, now: Option<Team>) -> Team fails { Invalid } {
     Team.parse("${if url.contains("://") { url } else { "http://$url" }}/#${old.token}")?
 }
 
+/// A Mac, an iPhone or an agent's machine that is signed in.
+@derive(Eq, Show, std.Json)
+pub struct Device { pub id: str, pub name: str = "", pub system: str = "", pub who: str = "", pub user: str = "", pub since: str = "", pub seen: str = "" }
+
 /// What a key or a login says about itself. Only the hub can check it; here it decides what to show,
 /// and whether two of them are for the same team.
 @derive(Eq, Show, std.Json)
@@ -46,17 +50,12 @@ pub fn Team.holder(t: Team) -> Holder {
     std.json.decode_bytes<Holder>(raw.view_of()) catch { _ => Holder {} }
 }
 
-/// The address somebody typed, as the start of a URL, if it is one a key may travel to.
-pub fn hub_url(typed: str) -> str fails { Invalid } {
-    // Any key will do: this only borrows the checks.
-    Team.choose(typed, .Some(Team { url: "", token: "aaaaaaaaaaaaaaaaaaaaaaaa" }))?.url
-}
 pub fn is_link(typed: str) -> bool { typed.contains("#") || typed.contains("://join?") }
 
 /// What people call the hub: its address without the rest.
 pub fn Team.host(t: Team) -> str { let at = t.url.find("://") ?? return t.url.clone(); t.url[at + 3..].clone() }
 
-fn plain(text: str, also: str) -> bool {
+pub fn is_plain(text: str, also: str) -> bool {
     for i in 0..text.len() {
         let b = text.byte(i)
         let good = b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57
@@ -67,7 +66,7 @@ fn plain(text: str, also: str) -> bool {
 }
 
 /// This machine, a home network, or a Tailscale network (100.64.0.0/10).
-fn is_private(host: str) -> bool {
+pub fn is_private(host: str) -> bool {
     let name = host[..host.find(":") ?? host.len()].clone()
     if name == "localhost" { return true }
     let parts: Vec<u64> = []

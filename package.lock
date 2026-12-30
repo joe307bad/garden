@@ -102,18 +102,18 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.10"
-      commit: "ee8b412a995ae53a8a671ba91290ffb506c10f09"
-      hash: "blake3:c51e2cfd321f313066519e3e6ca8107c30d14b00454b031569d2cbf9ed1b84f3"
+      ref: "refs/tags/v0.0.11"
+      commit: "8ab88dc7aaf6cd9d321c1f005a2106693b143058"
+      hash: "blake3:2e381e97635854c8310a709ec47de8ffb71af099c2559a034021cd48daae43d3"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.10"
-      commit: "ee8b412a995ae53a8a671ba91290ffb506c10f09"
-      hash: "blake3:1760fef2469ef47814a308fa190763289afe01f470974fb1969e77fe61571023"
+      ref: "refs/tags/v0.0.11"
+      commit: "8ab88dc7aaf6cd9d321c1f005a2106693b143058"
+      hash: "blake3:a8e9f00f786bb54c1b9bc7ed774e510bc4900beaed6725b4241f1decf5dbdc2f"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
@@ -123,9 +123,9 @@ Lock {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.10"
-      commit: "ee8b412a995ae53a8a671ba91290ffb506c10f09"
-      hash: "blake3:9c5b4bc9a0f7efb55447a021b5d7ad39ac2e850420f1eba3eca9152d36079a08"
+      ref: "refs/tags/v0.0.11"
+      commit: "8ab88dc7aaf6cd9d321c1f005a2106693b143058"
+      hash: "blake3:433ab0e9b6603f126867f442a2c91954820433c2bd610f8d71788168570a9954"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
@@ -153,6 +153,7 @@ Lock {
       name: "tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.23"
       commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
       hash: "blake3:0fc3519b29a4a027a03da5eaa22d50248e6969b880cc2a98cc9ad513e634369e"
       path: "pkg/tls"
@@ -162,6 +163,7 @@ Lock {
       name: "tls.io"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.23"
       commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
       hash: "blake3:3fcfe5968dffca7ee721e4322cd84e04cbe50f74a805190272bb7936d453d69c"
       path: "pkg/tls/io"

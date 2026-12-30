@@ -26,5 +26,4 @@ test "a key says which team it is for" {
     assert t.holder() == Holder { team: .Some("home"), preferred_username: .Some("dev"), sub: .Some("x") }
     assert t.holder().team_id() == "home" && Holder { sub: .Some("x") }.team_id() == "x"
     assert Team { url: "", token: "nonsense" }.holder() == Holder {} && Team { url: "", token: "a.!.c" }.holder() == Holder {}
-    assert (hub_url("100.64.0.1:8447/") ?? "") == "http://100.64.0.1:8447" && (try hub_url("example.org")).is_err()
 }

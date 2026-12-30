@@ -129,6 +129,10 @@ id = "newest"
 name = "Gates count only results from the pull request's newest commit"
 
 [[scenario.case]]
+id = "branches"
+name = "A ticket keeps its gates while other branches run the same tests, or don't have them"
+
+[[scenario.case]]
 id = "number"
 name = "A benchmark is a gate with a number and a limit"
 
@@ -139,6 +143,18 @@ name = "Machines take turns"
 [[scenario.case]]
 id = "turns"
 name = "One version of an application runs at a time, and a turn ends with its agent"
+
+[[scenario.case]]
+id = "told"
+name = "Agents hear when to give a turn up, and who waits for it"
+
+[[scenario.case]]
+id = "unused"
+name = "A turn that nobody uses passes to the next agent, and its holder hears it"
+
+[[scenario.case]]
+id = "silent"
+name = "An agent that stops asking holds nobody up, and keeps its place"
 
 [[scenario]]
 id = "team"
@@ -173,6 +189,112 @@ id = "source"
 name = "A renamed application's code still builds"
 
 [[scenario]]
+id = "server"
+name = "A server anywhere"
+about = "What .garden/plans/kyu94-cloud-mcp.md builds: a Linux machine or a Mac runs the server, and agents and apps reach it over a private network."
+
+[[scenario.case]]
+id = "https"
+name = "Agents reach the server over HTTPS, and refuse one that nobody vouches for"
+
+[[scenario.case]]
+id = "phone"
+name = "The iPhone app reaches the server over HTTPS"
+
+[[scenario.case]]
+id = "script"
+name = "One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in"
+
+[[scenario.case]]
+id = "again"
+name = "Running the script again updates the server and keeps its data"
+
+[[scenario.case]]
+id = "guide"
+name = "The site's instructions are enough to host Garden"
+
+[[scenario.case]]
+id = "file"
+name = "One downloaded file runs the server on a clean Linux machine"
+
+[[scenario.case]]
+id = "restart"
+name = "On Linux, the server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "sign-in"
+name = "The apps connect with an address and a sign-in, and no key"
+
+[[scenario.case]]
+id = "link"
+name = "A new cloud machine gives a link, and goes on once somebody has signed in with it"
+
+[[scenario.case]]
+id = "first"
+name = "A first sign-in gives a person a team of their own, which others can't see into"
+
+[[scenario.case]]
+id = "change"
+name = "Changing the server asks first, then leaves nothing of the old one"
+
+[[scenario.case]]
+id = "systems"
+name = "Agents on Linux and a Mac work with the same server, over a private network"
+
+[[scenario.case]]
+id = "news"
+name = "What an agent does shows in both apps within 10 seconds"
+
+[[scenario.case]]
+id = "results"
+name = "An agent on Linux and one on a Mac each hand in a result with a screenshot"
+
+[[scenario.case]]
+id = "networks"
+name = "The same setup works over a private network"
+
+[[scenario.case]]
+id = "signed-out"
+name = "A machine that was signed out is refused, and the others keep working"
+
+[[scenario.case]]
+id = "away"
+name = "With the server down, work goes on and is sent later"
+
+[[scenario]]
+id = "elsewhere"
+name = "A server and agents on Windows, and over the internet"
+about = "Not proven at this version: .garden/plans/dzeki-windows-and-internet.md. It needs a Windows machine, and computers on networks of their own."
+
+[[scenario.case]]
+id = "windows"
+name = "An agent on Windows plans work with garden mcp"
+
+[[scenario.case]]
+id = "windows-file"
+name = "One downloaded file runs the server on a clean Windows machine"
+
+[[scenario.case]]
+id = "windows-restart"
+name = "On Windows, the server starts again by itself, with nothing lost"
+
+[[scenario.case]]
+id = "windows-systems"
+name = "An agent on Windows works with the same server as agents on Linux and a Mac"
+
+[[scenario.case]]
+id = "windows-results"
+name = "An agent on Windows hands in a result with a screenshot"
+
+[[scenario.case]]
+id = "internet"
+name = "The same setup works over the internet"
+
+[[scenario.case]]
+id = "computers"
+name = "Agents on separate computers, each on a network of its own, work with the same server"
+
+[[scenario]]
 id = "apps"
 name = "People can see it"
 
@@ -197,6 +319,11 @@ verify = ["Each page opens on a Mac and an iPhone, and says what it should", "Ch
 [[scenario.case]]
 id = "phone"
 name = "The iPhone app shows the team's newest results"
+
+[[scenario.case]]
+id = "pull-request"
+name = "On Track, the dot of a gate about the pull request opens it"
+about = "In the browser, on a Mac and an iPhone. A ticket without a pull request keeps what its dot did."
 
 [[scenario.case]]
 id = "merged"

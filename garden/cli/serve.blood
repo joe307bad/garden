@@ -1,0 +1,71 @@
+/// `garden serve`: the server that a team's machines and apps share. One process, one folder.
+namespace garden.cli
+
+const SERVE_USAGE: str = """
+usage: garden serve --login KEYCLOAK [--data FOLDER] [--port 8437] [--listen IP]
+                    [--name NAME] [--cert FILE --key FILE] [--behind-proxy] [--plain] [--login-inside URL]
+KEYCLOAK is the address of the realm where people sign in, such as https://login.example.com/realms/garden.
+It serves HTTPS, with your certificate or one of its own for NAME. With --behind-proxy it speaks plain
+HTTP to a web server or cloud host in front, which does the encrypting. --plain lets devices themselves
+sign in without encryption, for a network you trust.
+"""
+
+/// Everyone sees and changes their own team's rows, and nobody else's.
+const RULES: str = """
+bucket_definitions:
+  team:
+    parameters: SELECT request.jwt() ->> 'team' AS team
+    data:
+      - SELECT * FROM apps WHERE team = bucket.team
+      - SELECT * FROM tickets WHERE team = bucket.team
+      - SELECT * FROM tests WHERE team = bucket.team
+      - SELECT * FROM recordings WHERE team = bucket.team
+      - SELECT * FROM turns WHERE team = bucket.team
+      - SELECT * FROM machines WHERE team = bucket.team
+writes:
+  apps: team = request.jwt() ->> 'team'
+  tickets: team = request.jwt() ->> 'team'
+  tests: team = request.jwt() ->> 'team'
+  recordings: team = request.jwt() ->> 'team'
+  turns: team = request.jwt() ->> 'team'
+  machines: team = request.jwt() ->> 'team'
+"""
+
+const PAGE: str = """
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Garden</title>
+<style>body{font:17px/1.5 system-ui;max-width:34em;margin:15vh auto;padding:0 1.5em;color-scheme:light dark}code{font:15px ui-monospace,monospace}</style>
+<h1>This is a Garden server</h1>
+<p>In Garden on a Mac or iPhone, open Settings, then Server. Type this page's address and press Sign In.</p>
+<p>On an agent's machine, run <code>garden mcp --server ADDRESS</code> with this page's address.</p>
+"""
+
+fn serve_team(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let issuer = option(argv, "--login", std.os.env("GARDEN_LOGIN") ?? "")
+    while issuer.ends_with("/") { issuer = issuer[..issuer.len() - 1].clone() }
+    let plain = has(argv, "--plain")
+    if issuer == "" { std.sys.Stdio.eprintln(SERVE_USAGE); return 2 }
+    if !issuer.starts_with("https://") && !(issuer.starts_with("http://") && (plain || is_here(issuer))) { return complain("$issuer must start with https://. With --plain, http:// will do, and everyone on the network can read the passwords.") }
+    if !issuer.contains("/realms/") { issuer = "$issuer/realms/garden" }
+    let (cert, key) = (option(argv, "--cert", ""), option(argv, "--key", ""))
+    if (cert == "") != (key == "") { return complain("--cert and --key go together") }
+    let listen = option(argv, "--listen", "")
+    let inside = option(argv, "--login-inside", "")
+    let x = sync.service.Alone {
+        behind: has(argv, "--behind-proxy")
+        folder: option(argv, "--data", std.os.env("GARDEN_DATA") ?? "${home()}/.garden/server"), rules: RULES, page: PAGE, issuer, cert, key, plain
+        keys_at: if inside == "" { "" } else { "$inside/protocol/openid-connect/certs" }
+        port: std.num.parse_u16(option(argv, "--port", "8437")) catch { _ => return complain("--port is a number up to 65535") }
+        host: if listen == "" { .None } else { .Some(std.sys.Ipv4Addr.parse(listen) catch { _ => return complain("--listen is this machine's address on one network, such as 192.168.1.5") }) }
+        name: option(argv, "--name", host_name())
+    }
+    provide { http.DnsLookup, http.tls.Live } { sync.service.serve_alone(x) catch { e => return complain(e.why) } }
+    0
+}
+
+/// Whether an address means this very machine: nobody on a network can read what goes there.
+fn is_here(url: str) -> bool { for x in ["http://127.0.0.1:", "http://localhost:"] { if url.starts_with(x) { return true } }; false }
+
+test "a login without encryption is only for this machine" {
+    assert is_here("http://127.0.0.1:8080/realms/garden") && is_here("http://localhost:8080/realms/garden")
+    assert !is_here("http://localhost.example.com/realms/garden") && !is_here("http://192.168.1.5:8080/")
+}
