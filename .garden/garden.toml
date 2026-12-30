@@ -165,6 +165,10 @@ id = "early"
 name = "The hub comes back after its machine restarts"
 
 [[scenario.case]]
+id = "merged"
+name = "A ticket marked as merged in one app leaves the list in the others"
+
+[[scenario.case]]
 id = "source"
 name = "A renamed application's code still builds"
 
@@ -193,6 +197,11 @@ verify = ["Each page opens on a Mac and an iPhone, and says what it should", "Ch
 [[scenario.case]]
 id = "phone"
 name = "The iPhone app shows the team's newest results"
+
+[[scenario.case]]
+id = "merged"
+name = "A ticket is marked as merged from its line on Track, and a filter shows it"
+about = "A Mac has it in the menu for the right button. An iPhone uncovers it when the line is dragged to the left."
 
 [[scenario.case]]
 id = "levels"

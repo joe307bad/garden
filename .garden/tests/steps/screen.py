@@ -21,6 +21,12 @@ def is_locked():
     return (Quartz.CGSessionCopyCurrentDictionary() or {}).get('CGSSessionScreenIsLocked')
 
 
+def is_whole(b):
+    """Whether these are the bounds of an app's window, not of something small beside it. While Mission Control
+    shows, macOS gives every window smaller, in the shape it has; its picture is still taken at its full size."""
+    return b['Height'] > 300 or b['Height'] > 100 and abs(b['Width'] / b['Height'] - 980 / 660) < 0.03
+
+
 def window_picture(pid, path):
     """Photographs the window of a process, and nothing else on the screen. While the screen is locked,
     as with the lid closed, it takes the picture the app draws of itself for Garden's listener. Fails
@@ -35,7 +41,7 @@ def window_picture(pid, path):
         raise SkipExecution("the screen is locked: only with Garden's listener can a window be seen then")
     for _ in range(40):
         for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID):
-            if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or w['kCGWindowBounds']['Height'] <= 300:
+            if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or not is_whole(w['kCGWindowBounds']):
                 continue
             number = w['kCGWindowNumber']
             if not locked:
@@ -51,7 +57,9 @@ def window_picture(pid, path):
                 shutil.copyfile(os.path.join(own, made[-1]), path)
                 return
         time.sleep(0.5)
-    raise refused or AssertionError('no window opened within 20 seconds')
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    seen = [(w['kCGWindowLayer'], int(w['kCGWindowBounds']['Width']), int(w['kCGWindowBounds']['Height'])) for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) if w['kCGWindowOwnerPID'] == pid]
+    raise refused or AssertionError(f'no window within 20 seconds; the app is {state or "gone"}, with windows (layer, width, height) {seen}')
 
 
 def picture(of, path):
@@ -135,11 +143,13 @@ class screen:
         lacking = [w for w in words if w not in flat]
         return lacking, flat
 
-    def _until(self, take, name, words):
+    def _until(self, take, name, words, without=''):
         path = self._picture(name)
         for _ in range(6):
             take(path)
             lacking, flat = self._reads(path, words)
+            if without and without.replace(' ', '') in flat.replace(' ', ''):  # it can miss a space
+                lacking = lacking + ['nothing of ' + without]
             if not lacking:
                 break
             time.sleep(1)
@@ -149,9 +159,9 @@ class screen:
             raise AssertionError(f'{name} doesn\'t say {lacking}. It says: {flat}')
 
     @keyword
-    def mac_window_should_say(self, pid, name, *words):
+    def mac_window_should_say(self, pid, name, *words, without=''):
         """Photographs the window of a process, wherever it is on the screen, and reads it."""
-        self._until(lambda path: window_picture(int(pid), path), name, words)
+        self._until(lambda path: window_picture(int(pid), path), name, words, without)
 
     def _of(self, what):
         return self.phone if what == 'iphone' else what
@@ -222,8 +232,8 @@ class screen:
         return pid
 
     @keyword
-    def iphone_should_say(self, name, *words):
-        self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words)
+    def iphone_should_say(self, name, *words, without=''):
+        self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words, without)
 
     @keyword
     def choose_iphone_row(self, pid, row):
@@ -281,5 +291,15 @@ if __name__ == '__main__':
     if sys.argv[1] in ('turning', 'quiet'):
         where, took = wait_until(sys.argv[1] == 'turning', *sys.argv[2:5])
         print(f'after {took:.1f} seconds')
+    elif sys.argv[1] == 'says':  # says OF PATH WORDS WITHOUT
+        of, path, words, without = sys.argv[2:6]
+        for _ in range(6):
+            picture(of, path)
+            flat = run('swift', os.path.join(HERE, 'words.swift'), path).replace('\n', '').replace(' ', '')
+            if words.replace(' ', '') in flat and without.replace(' ', '') not in flat:
+                break
+            time.sleep(1)
+        else:
+            raise SystemExit(f'{path} should say "{words}" and not "{without}". It says: {flat}')
     else:
         window_picture(int(sys.argv[1]), sys.argv[2])
