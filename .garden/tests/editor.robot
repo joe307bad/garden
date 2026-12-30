@@ -75,6 +75,7 @@ Lists go on with Return, end on an empty item, and Tab moves an item
 
 A preview shows what the saved page will, beside the text or in its place
     [Tags]    case:garden/editor/preview    AC-7
+    Make The Ticket
     ${pid}=    Write    Mac    Edit Plan    press Preview
     Mac Window Should Say    ${pid}    preview-mac    Selling at the till    People pay quickly    Card    2 s
     ${pid}=    Write    Mac    Edit Plan    press Side by Side    select 0 0    type Now\\n\\n
@@ -90,6 +91,7 @@ A preview shows what the saved page will, beside the text or in its place
 
 It fills the window or the screen, and leaves again
     [Tags]    case:garden/editor/full    AC-8
+    Make The Ticket
     ${pid}=    Write    Mac    Edit Plan    press Full Screen
     Mac Window Should Say    ${pid}    full-mac    **quickly**    words:
     ${pid}=    Write    Mac    Edit Plan    press Full Screen    key esc
@@ -166,13 +168,21 @@ The ID, and the ID with the title, are copied with one click
 The page shows all that Markdown can say
     [Tags]    case:garden/editor/shown    AC-11    AC-19
     Make The Ticket
-    ${pid}=    Write    Mac    message 1000 0
-    Mac Window Should Say    ${pid}    shown-mac    coins    The drawer is counted    Card    Nobody waits longer    till open --drawer 1
+    ${pid}=    Write    Mac
+    Mac Window Should Say    ${pid}    shown-mac    coins    The drawer is counted    Card    9 s
     Write    iPhone
     iPhone Should Say    shown-iphone    coins    The drawer is counted
+    # The rest of it, which a window has no room for.
+    ${rest}=    Evaluate    '>' + open($ROOT + '/target/writing/plan.md').read().split('>', 1)[1]
+    FOR    ${device}    IN    Mac    iPhone
+        An Agent Saves The Plan    ${device}    ${rest}
+        ${pid}=    Write    ${device}
+        Should Show    ${device}    ${pid}    shown-rest-${device}    Nobody waits longer    till open --drawer 1    Controls
+    END
 
 Every button has a name, and nothing is cut at any text size
     [Tags]    case:garden/editor/names    AC-18
+    Make The Ticket
     Every iPhone Screen Should Follow The Guidelines    at_least=15
 
 *** Keywords ***

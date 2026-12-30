@@ -118,7 +118,7 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
             m.go(path)
             plasma.phone.turn(this, m.view)
             // `apps` and `settings` are the lists themselves, not the first thing on them.
-            if path != "apps" && path != "settings" && m.here().kind != garden.app.VIEW { go(this, m.here(), false) }
+            if path != "apps" && path != "settings" && m.here().kind != garden.app.VIEW { shown(m.here()); go(this, m.here(), false) }
         } else {
             // Where Garden opens: Track.
             plasma.phone.turn(this, load().view)
