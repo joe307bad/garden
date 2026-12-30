@@ -13,6 +13,7 @@ PRESS = {'Edit': f'message {EDIT} 0', 'Save': f'message {SAVE} 0', 'Close': f'me
          'Save Plan': f'message {SAVE_PLAN} 0', 'Discard Plan': f'message {DISCARD} 1', 'Use This Instead': f'message {TAKE_OTHER} 1'}
 
 # Each tool, what it is used on (between the marks), and what that becomes.
+# A text that has dashes for its lists gets more of them.
 TOOLS = [
     ('Bold', 'some «bold» words', 'some **bold** words', True),
     ('Italic', 'some «slanted» words', 'some *slanted* words', True),
@@ -21,7 +22,7 @@ TOOLS = [
     ('Heading', '«Title»', '# Title', False),
     ('Bigger Heading', '## «Second»', '# Second', False),
     ('Quote', '«Somebody said so»', '> Somebody said so', True),
-    ('Bulleted List', '«one\ntwo»', '* one\n* two', True),
+    ('Bulleted List', '«one\ntwo»', '- one\n- two', True),
     ('Numbered List', '«first\nsecond»', '1. first\n2. second', True),
     ('Checklist', '«wash\ndry»', '- [ ] wash\n- [ ] dry', True),
     ('Link', 'see «here» for more', 'see [here](https://) for more', True),
@@ -35,7 +36,7 @@ KEYS = [
     ('cmd+h', '«Title»', '# Title'),
     ('cmd+shift+h', '## «Second»', '# Second'),
     ("cmd+'", '«Somebody said so»', '> Somebody said so'),
-    ('cmd+l', '«one\ntwo»', '* one\n* two'),
+    ('cmd+l', '«one\ntwo»', '- one\n- two'),
     ('cmd+alt+l', '«first\nsecond»', '1. first\n2. second'),
     ('cmd+shift+l', '«wash\ndry»', '- [ ] wash\n- [ ] dry'),
     ('cmd+k', 'see «here» for more', 'see [here](https://) for more'),

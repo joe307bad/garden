@@ -93,7 +93,7 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
             .Row { space: .Regular, items: [
                 .Press { button: plasma.Button.new(if plan { "Save Plan" } else { "Save" }, plasma.Msg { kind: if plan { SAVE_PLAN } else { SAVE }, arg: i }) }
                 .Press { button: plasma.Button.new("Close", plasma.Msg { kind: CANCEL, arg: i }) }
-                .Press { button: plasma.Button.new("Discard Changes", plasma.Msg { kind: DISCARD, arg: which }) }
+                .Press { button: plasma.Button.new("Discard", plasma.Msg { kind: DISCARD, arg: which }) }
             ] }
         ] })
         return
@@ -132,13 +132,15 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let (symbol, color) = mark(if good { State.Passing } else { State.Untested })
     let first: Vec<plasma.Words> = [plasma.Words { text: app_name(m, t.app), bold: true }, plasma.Words { text: "  ·  $through of ${all.len()} gates passed" }]
     if t.pr != "" { first.push(plasma.Words { text: "  ·  " }); first.push(plasma.Words { text: pr_name(t.pr), link: t.pr.clone() }) }
-    s.body.push(.Column { space: .Snug, items: [
-        .Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }
-        .Links { label: "Copy", items: [
+    let top: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }]
+    // Not while somebody writes: on an iPhone the editor and its buttons need the room.
+    if !m.editing {
+        top.push(.Links { label: "Copy", items: [
             plasma.Toggle { title: "Copy ID", on: false, message: plasma.Msg { kind: COPY_ID, arg: i } }
             plasma.Toggle { title: "Copy ID and Title", on: false, apart: true, message: plasma.Msg { kind: COPY_TITLE, arg: i } }
-        ] }
-    ] })
+        ] })
+    }
+    s.body.push(.Column { space: .Snug, items: top })
     // What is being written comes first: nobody should have to look for it.
     if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
     if all.len() > 0 {

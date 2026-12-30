@@ -22,7 +22,11 @@ An agent writes it with `save_ticket`:
 | `cases` | The use cases it adds or changes, as `app/scenario/case` |
 | `pr`, `branch` | The pull request, and the branch it is on |
 
-People write the plan and the acceptance criteria too: open the ticket in the app and press **Write a Plan**, **Edit Plan** or **Edit**. The last one to save acceptance criteria wins.
+People write the plan and the acceptance criteria too: open the ticket in the app and press **Write a Plan**, **Edit Plan** or **Edit**. The page writes Markdown the way [EasyMDE](https://github.com/ionaru/easy-markdown-editor) does, of which this editor is a port: the same tools, the same keys on a Mac, a preview, side by side and full screen.
+
+- **Nothing typed is lost.** Every change is kept on this device. Close the page or the app, and the ticket says that something isn't saved: continue, or discard it.
+- **Two at once.** If somebody else saved the same text while you wrote, yours is saved and theirs stands beside it until you choose.
+- **Pictures** from the web show on the page. Each device fetches them itself, over https only, so whoever keeps a picture can see that it was fetched.
 
 A plan is also a file in the project, `.garden/plans/TICKET.md`, named after the ticket's id. Edit it with anything: Garden keeps the file and the ticket the same while `garden mcp` runs in the project, or `garden plans --watch`. If both were edited at once, the file counts, and the other text is kept beside it as `TICKET.garden.md`. Checking out an older branch doesn't bring its old plan back.
 

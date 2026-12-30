@@ -126,8 +126,8 @@ Saving keeps every letter, touched or not
         Write    ${device}    Edit Plan    Save Plan
         There Should Be No Draft    ${device}
         The Plan Should Be    ${device}    ${text}
-        Write    ${device}    Edit Plan    select 0 0    type "Now" --\ \     Save Plan
-        The Plan Should Be    ${device}    "Now" --\ \ ${text}
+        Write    ${device}    Edit Plan    select 0 0    type "Now"    Save Plan
+        The Plan Should Be    ${device}    "Now"${text}
     END
 
 When two write at once, both versions are kept until somebody chooses

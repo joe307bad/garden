@@ -1472,7 +1472,7 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: EDIT, arg: 0 })
     on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
     let open = "${draw(m).body}"
-    assert open.split("Editor").len() == 2 && open.contains("- Build the piston") && open.contains("Save Plan") && plasma.audit(draw(m)) == []
+    assert open.split("Editor").len() == 2 && open.contains("- Build the piston") && open.contains("Save Plan") && !open.contains("Copy ID") && plasma.audit(draw(m)) == []
     on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
     assert !m.editing && m.path() == "track/go"
     // An application read from its repository says from where, and a result says its commit's message.
