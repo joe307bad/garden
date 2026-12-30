@@ -71,8 +71,8 @@ pub fn main() {
             if msg.kind == garden.app.TICK && m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }
             if done.changed || local || done.reached != (m.team.trouble == "") || m.team.page != "" && done.why != "" {
                 let (at, sort, rising, scenario, past, future, toast) = (m.path(), m.sort, m.rising, m.scenario, m.past.clone(), m.future.clone(), m.toast.clone())
-                // A save that didn't take keeps what was written open.
-                let (editing, planning) = (m.editing && (!saves || done.why != ""), m.planning)
+                // A save that didn't take keeps what was written open. A hub that is away is no reason: it gets this later.
+                let (editing, planning) = (m.editing && (!saves || !done.changed), m.planning)
                 m = load(path)
                 m.sort = sort
                 m.rising = rising
