@@ -1,9 +1,10 @@
 #!/bin/sh
 # The real apps in a team: links open them, nothing is joined unasked, and news arrives by itself.
 # A Mac and a simulated iPhone against a real Sync and Postgres, all on this Mac.
-# usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR   (needs garden and sync-service on PATH, Postgres and Java)
+# With `working`, only that what an agent works on shows in both within ten seconds.
+# usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR [working]   (needs garden and sync-service on PATH, Postgres and Java)
 set -eu
-id=$3; mkdir -p "$4"; out=$(cd "$4" && pwd)
+id=$3 only=${5:-}; mkdir -p "$4"; out=$(cd "$4" && pwd)
 # `open` takes a path without a / at the start for the name of an app.
 mac=$(cd "$1" && pwd) app=$(cd "$2" && pwd); root=$(cd "$(dirname "$0")/../../.." && pwd)
 name=$(basename "$mac" .app) work=$(mktemp -d) phone= service= macdb="$work/mac.db" macpid=; here=$(cd "$(dirname "$0")" && pwd); umask 077
@@ -43,10 +44,38 @@ mac_open() {
   ( export GARDEN_DB="$1" ${2:+PLASMA_TYPE="$2" PLASMA_PRESS="$3"}
     # macOS takes this away from what a shell starts; without it a locked Mac's windows can't be seen.
     [ -z "${GARDEN_OWN:-}" ] || export DYLD_INSERT_LIBRARIES="$(dirname "$GARDEN_OWN")/stub.dylib"
-    exec "$mac/Contents/MacOS/$name" --show team ) >> "$work/mac.log" 2>&1 & macpid=$!
+    exec "$mac/Contents/MacOS/$name" --show "${place:-team}" ) >> "$work/mac.log" 2>&1 3>&- & macpid=$!
 }
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
 mac_shot() { python3 "$here/screen.py" "$macpid" "$out/$1.png" || fail "no picture of the Mac app"; }
+
+if [ "$only" = working ]; then
+  runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
+  phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
+  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"
+  mkfifo "$work/ask"; desk mcp < "$work/ask" > "$work/said" 2>&1 & exec 3> "$work/ask"
+  tell() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" >&3; }
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; } >&3
+  tell 1 save_app '{"id":"shop","name":"Shop"}'; tell 2 save_ticket '{"id":"go","name":"It sells","app":"shop","criteria":["People can pay"]}'; added=$(date +%s)
+  GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; GARDEN_DB=$phonedb garden join "http://127.0.0.1:18437/#$(key phone)"
+  for d in "$macdb" "$phonedb"; do n=0; until GARDEN_DB=$d garden tickets | grep -q "It sells"; do n=$((n+1)); [ $n -lt 20 ] || fail "the ticket doesn't arrive: $(cat "$work/said")"; sleep 1; done; done
+  # A ticket's age is counted in seconds at first, and nothing but the outline may move.
+  young=$((added + 62 - $(date +%s))); [ $young -le 0 ] || sleep $young
+  place=track mac_open "$macdb"; xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" -PlasmaOpen track >/dev/null || fail "the iPhone app doesn't start"; sleep 6
+  # Both at once, for each has ten seconds.
+  both() { # both turning|quiet NAME
+    python3 "$here/screen.py" "$1" "$macpid" "$out/mac-$2.png" 10 > "$work/m" 2>&1 & m=$!
+    python3 "$here/screen.py" "$1" "$phone" "$out/iphone-$2.png" 10 > "$work/p" 2>&1 & p=$!
+    wait $m || { wait $p || true; ! grep -q 'the screen is locked' "$work/m" || { echo "devices: skipped, the screen is locked"; exit 0; }; fail "the Mac app, $2: $(tail -1 "$work/m")"; }; wait $p || fail "the iPhone app, $2: $(tail -1 "$work/p")"; echo "$2: the Mac $(cat "$work/m"), the iPhone $(cat "$work/p")"
+  }
+  both quiet team-before
+  tell 3 start_work '{"ticket":"go","gate":"scenario","agent":"Claude"}'; both turning team-working
+  tell 4 end_work '{}'; both quiet team-stopped
+  tell 5 start_work '{"ticket":"go","gate":"passed","agent":"Claude"}'; both turning team-again
+  # The agent's session ends without a word.
+  exec 3>&-; both quiet team-gone
+  echo "devices: ok"; exit 0
+fi
 HUB=12 SIGNIN=13 # garden/app/screens.blood
 
 # People sign in with a real Keycloak, set up as on the hub.

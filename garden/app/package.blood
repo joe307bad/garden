@@ -3,5 +3,5 @@ Package {
     name: "garden.app"
     src: "."
     caps: []
-    deps: [Dep { name: "garden.core" }, Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", tag: "v0.0.8", path: "core" } }]
+    deps: [Dep { name: "garden.core" }, Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "e46d1030ad144c1673b9abcad48891bf59d55586", path: "core" } }]
 }

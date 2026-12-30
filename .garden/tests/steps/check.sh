@@ -115,6 +115,30 @@ case $1 in
     call 2 'end_run {"app":"shop"}' >&3; n=0; until ! garden status | grep -q 'running: shop'; do n=$((n+1)); [ $n -lt 50 ] || fail "the turn doesn't end"; sleep 0.1; done
     n=0; while [ -n "$(find . -name "$kept")" ]; do n=$((n+1)); [ $n -lt 50 ] || fail "the picture stays"; sleep 0.1; done
     exec 3>&-; wait; hasnt "$(garden status)" "running: shop" ;;
+  working) # An agent says which gate of which ticket it is at; others see it until it goes on, stops or is gone.
+    shop; agent 'start_run {"app":"shop"}' >/dev/null; before=$(garden ticket go || true); hasnt "$before" "in progress"
+    see() { n=0; until garden tickets | grep -q "$1"; do n=$((n+1)); [ $n -lt 50 ] || fail "nobody sees \"$1\": $(garden tickets; cat a.said b.said)"; sleep 0.2; done; }
+    gone() { n=0; while garden tickets | grep -q "$1"; do n=$((n+1)); [ $n -lt 50 ] || fail "\"$1\" stays: $(garden tickets)"; sleep 0.2; done; }
+    mkfifo a.ask b.ask; garden mcp < a.ask > a.said 2>&1 & a=$!; exec 3> a.ask; garden mcp < b.ask > b.said 2>&1 & b=$!; exec 4> b.ask; hello >&3; hello >&4
+    call 1 'start_work {"ticket":"go","gate":"criteria","agent":"Claude"}' >&3; see "AC written in progress by Claude"
+    has "$(garden ticket go || true)" "passed: AC written (criteria), 1 written; in progress by Claude"
+    # On to the next one, and somebody else at work on the same ticket, and on the same gate.
+    call 2 'start_work {"ticket":"go","gate":"passed"}' >&3; see "Scenario passed in progress by Claude"; gone "AC written in progress"
+    call 1 'start_work {"ticket":"go","gate":"shots","agent":"Helper"}' >&4; see "Screenshots in the PR in progress by Helper"; see "Scenario passed in progress by Claude"
+    call 2 'start_work {"ticket":"go","gate":"passed","agent":"Helper"}' >&4; see "Scenario passed in progress by Claude and Helper"
+    # What isn't there is refused, and changes nothing.
+    call 3 'start_work {"ticket":"nope","gate":"passed"}' >&3; call 4 'start_work {"ticket":"go","gate":"nope"}' >&3
+    n=0; until grep -q "nope: isn't one of the ticket's gates, which are criteria, scenario, passed, shots" a.said && grep -q "nope: there is no such ticket" a.said; do n=$((n+1)); [ $n -lt 50 ] || fail "it isn't refused: $(cat a.said)"; sleep 0.2; done
+    see "Scenario passed in progress by Claude and Helper"
+    # Other things that are noted of this machine leave it alone, and no gate stands differently for it.
+    agent 'start_run {"app":"shop"}' >/dev/null; see "Scenario passed in progress by Claude and Helper"
+    [ "$(garden ticket go | sed 's/; in progress by.*//' || true)" = "$before" ] || fail "a gate changed: $(garden ticket go)"
+    # Every now and then it is said again, so that a machine that is turned off isn't believed for ever.
+    first=$(sqlite3 garden.db "select max(value ->> 'at') from machines, json_each(report, '$.working')")
+    n=0; while [ "$(sqlite3 -cmd '.timeout 3000' garden.db "select min(value ->> 'at') > '$first' from machines, json_each(report, '$.working')")" != 1 ]; do n=$((n+1)); [ $n -lt 80 ] || fail "nobody hears that they still work"; sleep 0.5; done
+    # One stops, and the other stays. One that is cut off without a word goes too.
+    call 5 'end_work {}' >&3; see "Scenario passed in progress by Helper"; gone Claude
+    kill -9 $b; gone "in progress"; exec 3>&- 4>&-; wait $a || true ;;
   locked) # With the screen locked, as when the lid is closed, a Mac application's window is still recorded.
     [ "$(uname)" = Darwin ] && command -v robot >/dev/null && command -v ffmpeg >/dev/null || { echo "locked: skipped, it needs a Mac with Robot Framework and ffmpeg"; exit 0; }
     cat > w.m <<'M'

@@ -29,6 +29,10 @@ While tests run, everybody sees which step they are at
     [Tags]    case:garden/agents/live
     Check    check.sh    live
 
+An agent says which gate of which ticket it is working on, and everybody sees it
+    [Tags]    case:garden/agents/working    AC-1    AC-5    AC-6    AC-7    AC-8    AC-9
+    Check    check.sh    working
+
 The Mac app replaces itself with a newer release, and with nothing else
     [Tags]    case:garden/agents/update
     Check    check.sh    update

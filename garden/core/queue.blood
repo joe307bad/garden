@@ -37,7 +37,10 @@ pub fn Live.test(l: Live) -> Option<u64> {
 
 /// A machine as the team last heard of it, and how it stood with what applications need.
 @derive(Eq, Show, std.Json)
-pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = [] }
+pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = []
+    /// What the agents on it say they are working on.
+    pub working: Vec<Working> = []
+}
 
 /// Two turns that can't run side by side: the same application's. Different ones never wait for each other.
 pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app }

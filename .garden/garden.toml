@@ -81,6 +81,10 @@ id = "live"
 name = "While tests run, everybody sees which step they are at"
 
 [[scenario.case]]
+id = "working"
+name = "An agent says which gate of which ticket it is working on, and everybody sees it"
+
+[[scenario.case]]
 id = "update"
 name = "The Mac app replaces itself with a newer release, and with nothing else"
 
@@ -175,6 +179,10 @@ name = "Every screen follows the guidelines on an iPhone, at any text size"
 [[scenario.case]]
 id = "mac"
 name = "The Mac app shows Apps and Track, with each test's pictures and video"
+
+[[scenario.case]]
+id = "working"
+name = "In Track, an outline turns around the dot of a gate that an agent is working on"
 
 [[scenario.case]]
 id = "settings"

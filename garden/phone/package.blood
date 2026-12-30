@@ -9,7 +9,7 @@ Package {
         Dep { name: "garden.core" }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", tag: "v0.0.8", path: "core" } }
-        Dep { name: "plasma.phone", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", tag: "v0.0.8", path: "phone" }, allow_callbacks: ["plasma_phone_awake", "plasma_phone_ready", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab"] }
+        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "e46d1030ad144c1673b9abcad48891bf59d55586", path: "core" } }
+        Dep { name: "plasma.phone", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "e46d1030ad144c1673b9abcad48891bf59d55586", path: "phone" }, allow_callbacks: ["plasma_phone_awake", "plasma_phone_ready", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab"] }
     ]
 }

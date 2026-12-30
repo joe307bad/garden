@@ -38,6 +38,16 @@ A renamed application's code still builds
     [Tags]    case:garden/team/source
     In The Checkout    sh    tools/rename.sh    --check
 
+An agent's step shows in the open apps of its team within ten seconds, and goes away as soon
+    [Documentation]    A Mac app and an iPhone app are open at Track, and an agent on another device speaks to its own
+    ...                Garden. Needs Postgres and Java.
+    [Tags]    case:garden/agents/working    AC-4    AC-6
+    Needs A Mac
+    Stay Behind
+    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    ${STEPS}/apps.sh
+    Check    devices.sh    target/open/Garden.app    target/phone/Garden.app    com.joebad.garden    target/shots    working
+
 The real apps join a team, sign in, and show what others add
     [Documentation]    The Mac app stays behind everything else, and no key is pressed. Needs Postgres and Java.
     [Tags]    case:garden/apps/phone    case:garden/team/login

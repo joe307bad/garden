@@ -339,23 +339,7 @@ fn last_run(tests: Vec<garden.core.Test>) -> str {
     out
 }
 
-/// Seconds since 1970 from a time such as `2026-12-27T13:00:00Z`, read as UTC; 0 for one that
-/// can't be read.
-fn digits(t: str, from: u64, to: u64) -> u64 { std.num.parse_u64(t[from..to]) ?? 0 }
-fn unix(t: str) -> u64 {
-    if t.len() < 19 { return 0 }
-    let (y, mo, d) = (digits(t, 0, 4), digits(t, 5, 7), digits(t, 8, 10))
-    if y < 1970 || mo < 1 || mo > 12 || d < 1 { return 0 }
-    // Days from the civil date, counting years from March so that February comes last.
-    let yy = if mo <= 2 { y - 1 } else { y }
-    let era = yy / 400
-    let yoe = yy - era * 400
-    let mp = if mo > 2 { mo - 3 } else { mo + 9 }
-    let doy = (153 * mp + 2) / 5 + d - 1
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-    let days = era * 146097 + doe - 719468
-    days * 86400 + digits(t, 11, 13) * 3600 + digits(t, 14, 16) * 60 + digits(t, 17, 19)
-}
+fn unix(t: str) -> u64 { garden.core.unix(t) }
 
 /// How long ago, in two or three characters: `5m`, `3h`, `2d`, `6w`, `1y`. Empty without a time.
 fn ago(now: str, then: str) -> str {
@@ -701,8 +685,15 @@ fn queues(m: Model, mut s: plasma.Screen) {
 /// whatever it said last.
 const SILENT: u64 = 60
 fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + SILENT) }
-/// Whether a run went silent in the last `seconds`: then its dot turns grey, though nothing arrived.
+/// Whether agents test, or say what they work on: then the apps ask for news often.
+pub fn Model.lively(m: Model) -> bool {
+    for x in m.machines { for w in x.working { if w.goes_on(m.now) { return true } } }
+    !m.turns.is_empty()
+}
+/// Whether a run or an agent at work went silent in the last `seconds`: then its dot changes, though
+/// nothing arrived.
 pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
+    for x in m.machines { for w in x.working { let end = unix(w.at) + garden.core.GONE; if unix(m.now) >= end && unix(m.now) < end + seconds { return true } } }
     for t in m.turns { let end = unix(t.live.at) + SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
     false
 }
@@ -893,9 +884,13 @@ fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
             let stood: Option<garden.core.Standing> = .None
             for x in t.standings { if x.gate == id { stood = .Some(x.clone()) } }
             let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else { to_case })
+            // Whoever works on it says nothing about how it stands, so the dot keeps its colour.
+            let who = t.workers(id, m.machines, m.now)
+            let busy = !who.is_empty()
+            let also = if busy { ", in progress by ${garden.core.joined(who, " and ")}" } else { "" }
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed", message } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}", message } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet", message }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$also", message, busy } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$also", message, busy } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also", message, busy }
             } })
         }
         cells.push(.Words { text: ago(m.now, t.created) })
@@ -1495,6 +1490,26 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     on(mut m, to(lines[0].cells[2]) ?? plasma.Msg { kind: 0 })
     assert m.path() == "engine/start/later" && to(lines[1].cells[4]) is .None
     assert plasma.audit(draw(m)) == []
+}
+
+fn busy(c: plasma.Cell) -> str { if c is .Dot { busy, spoken, .. } { if busy { spoken.clone() } else { "" } } else { "" } }
+
+test "Track says which steps agents are at, and the dots keep their colours" {
+    let (g, tests) = sample()
+    g.tickets[0].standings = [garden.core.Standing { gate: "criteria", name: "AC written", passed: true, why: "2 written" }]
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    m.go("track")
+    let quiet = table(m).1[0].cells.clone()
+    let w = garden.core.Working { ticket: "go", gate: "criteria", agent: "Claude", pid: 1, at: "2026-12-27T13:00:20Z" }
+    m.machines = [garden.core.Machine { name: "mac", working: [w.clone()] }, garden.core.Machine { name: "box", working: [garden.core.Working { ticket: "go", gate: "criteria", agent: "Helper", pid: 1, at: w.at.clone() }, garden.core.Working { ticket: "go", gate: "passed", agent: "Claude", pid: 2, at: w.at.clone() }] }]
+    let cells = table(m).1[0].cells.clone()
+    assert busy(cells[0]) == "passed, in progress by Claude and Helper" && busy(cells[1]) == "" && busy(cells[2]) == "not checked yet, in progress by Claude" && m.lively()
+    for i in 0..cells.len() { assert colour(cells[i]) == colour(quiet[i]) && to(cells[i]) == to(quiet[i]) }
+    assert plasma.audit(draw(m)) == [] && !m.fell_silent(5)
+    // Agents that were cut off are gone after a while, and the page is drawn again then.
+    m.now = "2026-12-27T13:01:36Z"
+    assert busy(table(m).1[0].cells[0]) == "" && m.fell_silent(5) && !m.fell_silent(1) && !m.lively()
 }
 
 test "Back and Forward go through what was shown, and the AC opens to be edited" {

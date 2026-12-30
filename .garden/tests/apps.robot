@@ -3,6 +3,7 @@ Documentation     The Mac and iPhone apps, on a database made for the test. Each
 ...               really show what it should. Needs a Mac with Xcode 26.
 Resource          steps/garden.resource
 Library           steps/screen.py
+Library           steps/agent.py
 Suite Setup       Build The Apps
 Suite Teardown    Delete iPhone
 
@@ -27,6 +28,33 @@ The Mac app shows applications and tickets
     [Tags]    case:garden/apps/mac
     The Mac App Shows    track    mac-track    Track    It sells
     The Mac App Shows    shop    mac-app    Shop    Diagnostics: workbench    A till
+
+An outline turns around the dot of a gate that an agent is working on, in the open Mac app
+    [Tags]    case:garden/apps/working    AC-2    AC-4
+    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track    env:GARDEN_DB=${DB}
+    Mac Window Should Say    ${app.pid}    mac-track-quiet    Track    It sells
+    Nothing Should Turn    ${app.pid}
+    Agent Works On    ${DB}    go    scenario
+    A Dot Should Turn    ${app.pid}    mac-track-working    within=10
+    Agent Works On    ${DB}    go    passed
+    A Dot Should Turn    ${app.pid}    mac-track-next-gate    within=10    elsewhere=yes
+    Agent Stops
+    Nothing Should Turn    ${app.pid}    within=10
+    [Teardown]    Run Keywords    Agent Leaves    AND    Terminate Process    ${app}
+
+An outline turns around the dot on an iPhone too, and stands still for people who reduce motion
+    [Tags]    case:garden/apps/working    AC-3    AC-10
+    Open iPhone At    track
+    iPhone Should Say    iphone-track-quiet    Track    It sells
+    Nothing Should Turn    iphone
+    Agent Works On    ${IPHONE DB}    go    passed
+    Open iPhone At    track
+    A Dot Should Turn    iphone    iphone-track-working    within=10
+    Reduce Motion On iPhone    yes
+    Open iPhone At    track
+    Nothing Should Turn    iphone    within=10
+    An Outline Should Stand Still    iphone-track-quiet    iphone-track-still
+    [Teardown]    Run Keywords    Reduce Motion On iPhone    no    AND    Agent Leaves
 
 Settings opens on a Mac, with its pages in a sidebar
     [Tags]    case:garden/apps/settings

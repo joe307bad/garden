@@ -143,16 +143,24 @@ pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.
 pub fn Book.put_turn(mut b: Book, t: garden.core.Turn) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("turns", t.id, std.json.encode(t))? }
 pub fn Book.end_turn(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.gone("turns", id)? }
 
-/// Notes that a machine is about, and what it is. What it was found to have stays.
+/// Notes that a machine is about, and what it is. What it was found to have stays, and so does what
+/// its agents work on.
 pub fn Book.seen(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let now = m.clone()
+    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone(); now.working = x.working.clone() } }
+    b.put_machine(now)?
+}
+/// The same, and what its agents work on now.
+pub fn Book.working(mut b: Book, m: garden.core.Machine, all: Vec<garden.core.Working>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let now = m.clone()
     for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone() } }
+    now.working = all.clone()
     b.put_machine(now)?
 }
 /// The same, once what an application needs was looked at there.
 pub fn Book.diagnosed(mut b: Book, m: garden.core.Machine, app: str, ready: Vec<garden.core.Readiness>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let now = m.clone()
-    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone() } }
+    for x in b.machines()? { if x.name == m.name { now.ready = x.ready.clone(); now.working = x.working.clone() } }
     b.put_machine(now.diagnosed(app, ready))?
 }
 fn Book.put_machine(mut b: Book, m: garden.core.Machine) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
