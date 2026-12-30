@@ -100,7 +100,7 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
     }
     let items: Vec<plasma.View> = []
     let edit = plasma.Msg { kind: if plan { EDIT_PLAN } else { EDIT }, arg: i }
-    let about = if plan { if text.trim() == "" { "How it will be done" } else { count(plasma.counts(plasma.Typing { text: text.clone(), from: 0, to: 0 }).words, "word", "words") } } else { count(t.plan.criteria.len(), "criterion", "criteria") }
+    let about = if plan { if text.trim() == "" { "How it will be done" } else { count(plasma.counts(plasma.Written { text: text.clone(), from: 0, to: 0 }).words, "word", "words") } } else { count(t.plan.criteria.len(), "criterion", "criteria") }
     items.push(row(plasma.note(about), plasma.Button.new(if plan { if text.trim() == "" { "Write a Plan" } else { "Edit Plan" } } else { "Edit" }, edit)))
     if mine is .Some(d) { if d.text != d.base {
         items.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Not saved" } }, plasma.text("What you wrote here isn't saved yet", .Body)] })
@@ -121,7 +121,7 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
-    let all = standing(m, i)
+    let all = standing(m, t)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }
@@ -131,7 +131,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     // All that says where it stands, on one line: its application, its gates and its pull request.
     let (symbol, color) = mark(if good { State.Passing } else { State.Untested })
     let first: Vec<plasma.Words> = [plasma.Words { text: app_name(m, t.app), bold: true }, plasma.Words { text: "  ·  $through of ${all.len()} gates passed" }]
-    if t.pr != "" { first.push(plasma.Words { text: "  ·  " }); first.push(plasma.Words { text: pr_name(t.pr), link: t.pr.clone() }) }
+    if t.pr != "" { first.push(plasma.Words { text: "  ·  " }); first.push(plasma.Words { text: pr_name(t.pr), link: if garden.core.is_address(t.pr) { t.pr.clone() } else { "" } }) }
     let top: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }]
     // Not while somebody writes: on an iPhone the editor and its buttons need the room.
     if !m.editing {

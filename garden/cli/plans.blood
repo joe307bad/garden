@@ -1,5 +1,6 @@
 /// Keeps `.garden/plans` in this checkout and the tickets' plans the same. `garden mcp` has one of
-/// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps.
+/// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps. It
+/// also says every now and then that the agents there still work, and takes that away when they end.
 namespace garden.cli
 
 const PLANS: str = ".garden/plans"
@@ -19,7 +20,7 @@ fn plan_files(top: str) -> Vec<(str, str)> needs { std.sys.Fs } {
 }
 
 /// Whether a file is just as git's newest commit here has it.
-fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Clock } { run("git ls-files --error-unmatch -- ${quote(path)} >/dev/null 2>&1 && git diff --quiet HEAD -- ${quote(path)}", top).code == 0 }
+fn is_committed(top: str, path: str) -> bool needs { std.sys.Process, std.sys.Clock } { git(["ls-files", "--error-unmatch", "--", path.clone()], top).code == 0 && git(["diff", "--quiet", "HEAD", "--", path.clone()], top).code == 0 }
 
 /// Looks once, and answers whether a ticket changed. Only when there is something to do does it
 /// take the lock, and then it looks again.
@@ -46,14 +47,14 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         if garden.core.among(filed, t.id) { continue }
         filed.push(t.id.clone())
         let a = g.app(t.app) ?? continue
-        let git = g.apps[a].project.git.clone()
-        if git != "" && !same_repo(at.origin, git) { continue }
+        let address = g.apps[a].project.git.clone()
+        if address != "" && !same_repo(at.origin, address) { continue }
         let path = "$PLANS/$name"
         if garden.core.same_plan(text, t.plan.text) { known.agree(at.top, t.id, text); continue }
         let committed = is_committed(at.top, path)
         // A new checkout begins with what git has, so an edit there is measured against that.
         if !committed && known.last(at.top, t.id) is .None {
-            let had = run("git show ${quote("HEAD:$path")}", at.top)
+            let had = git(["show", "HEAD:$path"], at.top)
             if had.code == 0 { known.agree(at.top, t.id, had.output) }
         }
         let what = known.decide(at.top, t.id, text, t.plan.text, committed)
@@ -78,7 +79,7 @@ fn plans_pass(argv: Vec<str>, at: Here, act: bool) -> (bool, bool) needs { std.s
         todo = true
         if !act { continue }
         let path = "$PLANS/${t.id}.md"
-        if run("git log --all --format=%H -1 -- ${quote(path)}", at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
+        if git(["log", "--all", "--format=%H", "-1", "--", path.clone()], at.top).output.trim() == "" { write_plan("${at.top}/$path", t.plan.text)? }
         known.agree(at.top, t.id, t.plan.text)
     }
     if known != was {
@@ -95,18 +96,53 @@ fn write_plan(path: str, text: str) needs { std.sys.Fs } fails { garden.core.Inv
     std.sys.Fs.write_atomic(path, std.bytes.of_str("${text.trim()}\n").view_of()) catch { e => fail garden.core.Invalid { at: path.clone(), why: "$e" } }
 }
 
+/// Beside `garden mcp`, until that ends: keeps the plans the same, and notices within seconds when
+/// somebody has signed in, so the link doesn't run out while the agent waits.
+fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let (said, turn): (str, u64) = ("", 0)
+    let of = std.num.parse_u64(option(argv, "--of", "0")) ?? 0
+    let beat = std.sys.Clock.now()
+    loop {
+        if at.top != "" {
+            let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
+            if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
+            said = now
+        }
+        turn += 1
+        if turn % 5 == 0 {
+            let _ = try {
+                let book = open(argv)?
+                defer book.close()
+                if book.signing_in()? is .Some(l) { if go_on(argv, mut book, l.url)? { let _ = garden.team.meet(mut book, 10000, 0)? } }
+            } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
+        }
+        let over = if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) }
+        if over {
+            // However it ended, also when it was cut off.
+            if of > 0 { if stop_work(argv, of) catch { _ => false } { let _ = tell(argv) } }
+            if at.top != "" { let _ = try plans_once(argv, at) }
+            return 0
+        }
+        if of > 0 && std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000 {
+            beat = std.sys.Clock.now()
+            if still_work(argv, of) catch { _ => false } { let _ = tell(argv) }
+        }
+    }
+}
+
 /// `plans`: once, with --watch until stopped, or with --beside until whoever started it ends,
-/// which closes its input.
+/// which closes its input. `--of` is the process that did.
 fn plans(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let at = here()
     let (watch, beside) = (has(argv, "--watch"), has(argv, "--beside"))
-    if at.top == "" { return if beside { 0 } else { complain("this folder isn't a git checkout") } }
+    if beside { return watch_beside(argv, at) }
+    if at.top == "" { return complain("this folder isn't a git checkout") }
     let said = ""
     loop {
         let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
         if now != said && now != "" { std.sys.Stdio.eprintln("garden: plans: $now") }
         said = now
-        if beside { if ended(1_000_000_000) { let _ = try plans_once(argv, at); return 0 } } else if watch { std.sys.Clock.sleep(std.time.millis(1000)) } else { return if said == "" { 0 } else { 1 } }
+        if watch { std.sys.Clock.sleep(std.time.millis(1000)) } else { return if said == "" { 0 } else { 1 } }
     }
 }
 

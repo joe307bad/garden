@@ -21,6 +21,84 @@ pub fn of_case(t: Ticket, k: str, tests: Vec<Test>) -> Vec<Test> {
     out
 }
 
+/// Whether a test can count for a ticket: it is tagged with one of its use cases or, if it names
+/// none, with a criterion.
+fn concerns(t: Ticket, x: Test) -> bool {
+    if x.app != t.app { return false }
+    if t.cases.is_empty() { for g in x.tags { if g.upper().starts_with("AC-") { return true } }; return false }
+    for k in x.cases() { if among(t.cases, k) { return true } }
+    false
+}
+
+/// The tests that count for a ticket, each with its newest result at the ticket's own commit, or
+/// else how it last went anywhere. `known` is every test Garden knows, also those whose files were
+/// missing when somebody last looked, and `runs` every recording. Tickets are worked on side by side
+/// on branches of their own: which tests one has is what its commit has, and neither a run on another
+/// branch nor a look at another branch's files changes how it stands.
+pub fn own_tests(t: Ticket, known: Vec<Test>, runs: Vec<Recording>) -> Vec<Test> {
+    let mine: Vec<Test> = []
+    for x in known { if concerns(t, x) { mine.push(x.clone()) } }
+    let head = head_of(t, mine)
+    let listed = same(t.listed_at, head)
+    if listed {
+        mine = []
+        for x in t.listed {
+            if !concerns(t, x) { continue }
+            let y = x.clone()
+            for o in known { if o.id == x.id { y.last = o.last.clone(); y.steps = o.steps.clone() } }
+            mine.push(y)
+        }
+    }
+    let out: Vec<Test> = []
+    for x in mine {
+        let y = x.clone()
+        let best: Option<Outcome> = .None
+        if x.last is .Some(o) { if same(o.commit, head) { best = .Some(o.clone()) } }
+        for r in runs {
+            if r.app != t.app || !same(r.commit, head) { continue }
+            if best is .Some(b) { if r.at <= b.at { continue } }
+            for z in r.tests { if z.test_id == x.id { best = .Some(r.outcome(z)) } }
+        }
+        // Without a list, one that isn't there now is this commit's only if it ran at it.
+        if !listed && x.missing && best is .None { continue }
+        if best is .Some(b) { y.last = .Some(b.clone()) }
+        y.missing = false
+        out.push(y)
+    }
+    out
+}
+
+/// The recordings that these tests' results are from.
+pub fn relied_on(tests: Vec<Test>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in tests { if x.last is .Some(o) { if o.recording != "" && !among(out, o.recording) { out.push(o.recording.clone()) } } }
+    out
+}
+
+/// Those of a commit's tests that a ticket keeps, to know them again whichever branch is looked at.
+pub fn Ticket.listing(t: Ticket, found: Vec<Test>) -> Vec<Test> {
+    let out: Vec<Test> = []
+    for x in found { if concerns(t, x) { out.push(Test { id: x.id.clone(), app: x.app.clone(), name: x.name.clone(), file: x.file.clone(), tags: x.tags.clone() }) } }
+    out
+}
+
+/// How long the newest run of each test on each branch is kept, though no ticket relies on it yet.
+const KEPT: u64 = 14 * 86400
+
+/// The recordings to keep, of `runs` with the newest first: the last of every test, also of one whose
+/// file is missing, for it may come back; those that tickets rely on; and each branch's newest, because
+/// its ticket's gates may not have been checked since.
+pub fn kept_runs(tickets: Vec<Ticket>, known: Vec<Test>, runs: Vec<Recording>, now: str) -> Vec<str> {
+    let keep = relied_on(known)
+    for t in tickets { for r in t.relied { keep.push(r.clone()) }; for r in relied_on(own_tests(t, known, runs)) { keep.push(r.clone()) } }
+    let seen: Vec<str> = []
+    for r in runs {
+        if since(r.at, now) > KEPT { continue }
+        for x in r.tests { let k = "${x.test_id} ${r.branch}"; if !among(seen, k) { seen.push(k); if !among(keep, r.id) { keep.push(r.id.clone()) } } }
+    }
+    keep
+}
+
 /// The commit results must be about: the pull request's newest, or else the newest any of the
 /// ticket's tests ran on.
 pub fn head_of(t: Ticket, tests: Vec<Test>) -> str {
@@ -154,6 +232,61 @@ test "a ticket passes the usual steps one by one, from evidence alone" {
     assert marks(standings(a, t, tests)) == "++--"
     t.cases = []
     assert marks(standings(a, t, tests)) == "+---"
+}
+
+fn run(id: str, commit: str, branch: str, at: str, passed: bool) -> Recording {
+    Recording { id: id.clone(), app: "shop", commit: commit.clone(), branch: branch.clone(), at: at.clone(), tests: [Ran { test_id: "x", name: "Pays", tags: ["AC-1", "case:shop/buy/pay"], passed, shots: [Shot { file: File { name: "$id.png" } }] }] }
+}
+fn stood(a: App, t: Ticket, known: Vec<Test>, runs: Vec<Recording>) -> str { marks(standings(a, t, own_tests(t, known, runs))) }
+
+test "a ticket keeps its gates while other branches run the same tests, or don't have them" {
+    let (a, t, tests) = sample()
+    t.head = "aaaaaaa1"
+    let runs: Vec<Recording> = [run("r1", "aaaaaaa1", "one", "1", true)]
+    tests[0].last = .Some(runs[0].outcome(runs[0].tests[0]))
+    assert stood(a, t, tests, runs) == "+++-"
+    // Another branch runs it later, and it fails there.
+    runs.push(run("r2", "bbbbbbb2", "two", "2", false))
+    tests[0].last = .Some(runs[1].outcome(runs[1].tests[0]))
+    assert stood(a, t, tests, runs) == "+++-" && relied_on(own_tests(t, tests, runs)) == ["r1"]
+    // A branch without the test is looked at: its result still counts, with the recording or without.
+    tests[0].missing = true
+    assert stood(a, t, tests, runs) == "+++-"
+    tests[0].last = .Some(runs[0].outcome(runs[0].tests[0]))
+    assert stood(a, t, tests, []) == "+++-"
+    // It fails at the ticket's own commit after it passed there.
+    runs.push(run("r3", "aaaaaaa1", "one", "3", false))
+    assert stood(a, t, tests, runs) == "++--"
+    // An older commit's result doesn't count.
+    t.head = "ccccccc3"
+    tests[0].missing = false
+    assert stood(a, t, tests, runs) == "++--"
+}
+
+test "which tests a ticket has is what its own commit has" {
+    let (a, t, tests) = sample()
+    t.head = "aaaaaaa1"
+    let runs: Vec<Recording> = [run("r1", "aaaaaaa1", "one", "1", true)]
+    // Another branch has one more test of the same use case, which this commit doesn't have.
+    tests.push(Test { id: "y", app: "shop", name: "Refunds", file: "pay.robot", tags: ["case:shop/buy/pay"] })
+    assert stood(a, t, tests, runs) == "++--"
+    t.listed = t.listing([tests[0].clone()]); t.listed_at = "aaaaaaa1"
+    assert stood(a, t, tests, runs) == "+++-"
+    // And one that this commit has counts, though nobody else has it, and it never ran.
+    t.listed = t.listing(tests)
+    assert standings(a, t, own_tests(t, [tests[0].clone()], runs))[2].why == "“Refunds” never ran"
+    // What an older commit had says nothing of a newer one.
+    t.listed = []; t.listed_at = "0000000"
+    assert own_tests(t, tests, runs).len() == 2
+}
+
+test "runs that tickets or branches still need are kept" {
+    let (_, t, tests) = sample()
+    t.head = "aaaaaaa1"
+    let runs: Vec<Recording> = [run("r5", "ddd", "three", "2026-12-30T00:00:00Z", true), run("r4", "eee", "two", "2026-12-29T00:00:00Z", true), run("r3", "fff", "two", "2026-12-28T00:00:00Z", true), run("r2", "abc", "old", "2026-11-01T00:00:00Z", true), run("r1", "aaaaaaa1", "one", "2026-10-01T00:00:00Z", true)]
+    tests[0].last = .Some(runs[0].outcome(runs[0].tests[0]))
+    let kept = kept_runs([t], tests, runs, "2026-12-30T01:00:00Z")
+    assert among(kept, "r5") && among(kept, "r4") && among(kept, "r1") && !among(kept, "r3") && !among(kept, "r2")
 }
 
 test "the acceptance criteria are markdown, and its list items are the criteria" {

@@ -1,0 +1,36 @@
+/// Times as Garden keeps them, and how long ago they were.
+namespace garden.core
+
+fn digits(t: str, from: u64, to: u64) -> u64 { std.num.parse_u64(t[from..to]) ?? 0 }
+/// Seconds since 1970 from a time such as `2026-12-27T13:00:00Z`, read as UTC; 0 for one that
+/// can't be read.
+pub fn unix(t: str) -> u64 {
+    if t.len() < 19 { return 0 }
+    let (y, mo, d) = (digits(t, 0, 4), digits(t, 5, 7), digits(t, 8, 10))
+    if y < 1970 || mo < 1 || mo > 12 || d < 1 { return 0 }
+    // Days from the civil date, counting years from March so that February comes last.
+    let yy = if mo <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let mp = if mo > 2 { mo - 3 } else { mo + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    days * 86400 + digits(t, 11, 13) * 3600 + digits(t, 14, 16) * 60 + digits(t, 17, 19)
+}
+
+/// Seconds from `then` to `now`; 0 if either can't be read, or `then` is later.
+pub fn since(then: str, now: str) -> u64 { let (a, b) = (unix(then), unix(now)); if a == 0 || b < a { 0 } else { b - a } }
+
+/// A length of time in words: `40 seconds`, `1 minute`, `3 hours`.
+pub fn span(seconds: u64) -> str {
+    let (n, one): (u64, str) = if seconds < 60 { (seconds, "second") } else if seconds < 3600 { (seconds / 60, "minute") } else if seconds < 86400 { (seconds / 3600, "hour") } else { (seconds / 86400, "day") }
+    "$n $one${if n == 1 { "" } else { "s" }}"
+}
+
+test "how long ago something was, in words" {
+    assert since("2026-12-27T13:00:00.5Z", "2026-12-27T13:12:00Z") == 720
+    assert since("2026-12-31T23:59:30Z", "2027-01-01T00:00:10Z") == 40
+    assert since("", "2026-12-27T13:12:00Z") == 0 && since("2026-12-27T13:12:00Z", "2026-12-27T13:00:00Z") == 0
+    assert span(40) == "40 seconds" && span(60) == "1 minute" && span(720) == "12 minutes" && span(7200) == "2 hours" && span(90000) == "1 day"
+}

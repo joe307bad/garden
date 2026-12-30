@@ -57,8 +57,8 @@ fn own_app() -> Option<str> needs { std.sys.Process, std.sys.Clock } {
 /// Puts the newest release in the place of the app this came in, if it is newer, and says what it
 /// did. The old one stays until the new one is whole: its sum is what GitHub says, its seal isn't
 /// broken, it is the same app, and it can update itself again.
-fn update() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    let app = own_app() ?? return complain("this isn't the `garden` that comes with the Mac app, so it can't update itself")
+fn update() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let app = own_app() ?? return update_file()
     let began = std.sys.Clock.now()
     let have = last_line(run("plutil -extract CFBundleShortVersionString raw ${quote("$app/Contents/Info.plist")}").output)
     let from = std.os.env("GARDEN_RELEASES") ?? RELEASES
@@ -72,6 +72,61 @@ fn update() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.S
     // The one that is open is still the old one.
     if std.sys.Clock.now() - began < PATIENCE * 1_000_000_000 { let _ = run(REOPEN.replace("@APP@", quote(app)).replace("@NAME@", quote(garden.app.NAME))) }
     0
+}
+
+/// What a release calls the file for this kind of machine.
+fn file_name() -> str needs { std.sys.Process, std.sys.Clock } {
+    match std.os.target() {
+        .Windows => "garden-windows-x86_64.exe"
+        .MacOs => "garden-macos-arm64"
+        _ => { let arch = last_line(start("uname", ["-m"]).output); if arch == "arm64" || arch == "aarch64" { "garden-linux-arm64" } else { "garden-linux-x86_64" } }
+    }
+}
+
+/// The file `name` of a release that is newer than `have`: its version, address and sum.
+fn offered_file(r: Release, name: str, have: str) -> Option<(str, str, str)> {
+    if !r.tag_name.starts_with("v") { return .None }
+    let version = r.tag_name[1..].clone()
+    if !is_newer(version, have) { return .None }
+    for a in r.assets {
+        if a.name != name { continue }
+        let sum = a.digest ?? return .None
+        if sum.starts_with("sha256:") && sum.len() == 71 { return .Some((version, a.browser_download_url.clone(), sum[7..].clone())) }
+    }
+    .None
+}
+
+/// Puts the newest release's file in this one's place. The new one is written beside it, has the sum
+/// GitHub says and starts, before it takes the name; Windows lets a program that runs be renamed.
+fn update_file() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let have = garden.app.VERSION
+    if have == "0.0.0" { return complain("this `garden` was built by hand and has no version, so it can't tell what is newer") }
+    let own = own_path()
+    let from = std.os.env("GARDEN_RELEASES") ?? RELEASES
+    let here = from.starts_with("http://127.0.0.1:")
+    try {
+        let said = std.text.from_utf8(garden.team.download(from, 4_000_000, here)?) ?? ""
+        let r = std.json.decode<Release>(said) catch { _ => return complain("the newest release can't be read") }
+        let (version, address, sum) = offered_file(r, file_name(), have) ?? { std.sys.Stdio.write_out("garden $have is the newest\n") ?? (); return 0 }
+        let bytes = garden.team.download(address, 200_000_000, here)?
+        let h = std.crypto.Sha256.new()
+        h.update(bytes.view_of())
+        if std.enc.hex_32(h.finish()) != sum { return complain("the download isn't what GitHub says it is") }
+        let (new, old) = if on_windows() { ("$own.new.exe", "$own.old.exe") } else { ("$own.new", "$own.old") }
+        std.sys.Fs.write(new, bytes)?
+        let ran = try { let fd = std.sys.Fs.open(new, .Read)?; defer std.sys.Fs.close(move fd) ?? (); std.sys.set_file_mode(fd, 0o755)?; true } catch { _ => false }
+        if !ran || last_line(start(new, ["version"]).output) != version { std.sys.Fs.remove(new) ?? (); return complain("$version doesn't start here") }
+        std.sys.Fs.remove(old) ?? ()
+        std.sys.Fs.rename(own, old)?
+        std.sys.Fs.rename(new, own) catch { e => { std.sys.Fs.rename(old, own) ?? (); return complain("it can't take this one's place: $e") } }
+        // Windows keeps a program's file while it runs; the next update takes it away.
+        std.sys.Fs.remove(old) ?? ()
+        std.sys.Stdio.write_out("garden $have is now $version. If the server runs here in the background: garden service restart\n") ?? ()
+        0
+    } catch {
+        garden.records.Error { why } => complain(why)
+        std.sys.IoError { path, kind } => complain("$path can't be written: $kind")
+    }
 }
 
 /// The new app is unpacked beside the old one, so that taking its place is two renames.
@@ -122,4 +177,12 @@ test "only a newer release's own Mac app, with its sum, is offered" {
     assert offered(r, "Garden", "0.0.4") is .None && offered(r, "Garden", "0.0.5") is .None && offered(r, "Other", "0.0.3") is .None
     r.assets[1].digest = .None
     assert offered(r, "Garden", "0.0.3") is .None
+}
+
+test "a file is offered only for its own kind of machine, and only when newer" {
+    let sum = "ab".repeat(32)
+    let r = Release { tag_name: "v0.0.9", assets: [Asset { name: "garden-linux-arm64", browser_download_url: "https://x/a", digest: .Some("sha256:$sum") }, Asset { name: "garden-linux-x86_64", browser_download_url: "https://x/x" }] }
+    assert offered_file(r, "garden-linux-arm64", "0.0.8") == .Some(("0.0.9", "https://x/a", sum))
+    // Without a sum it isn't taken.
+    assert offered_file(r, "garden-linux-x86_64", "0.0.8") is .None && offered_file(r, "garden-linux-arm64", "0.0.9") is .None
 }

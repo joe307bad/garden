@@ -61,6 +61,13 @@ pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub comm
 @derive(Eq, Show, std.Json)
 pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "" }
 
+/// How one of its tests went.
+pub fn Recording.outcome(r: Recording, x: Ran) -> Outcome {
+    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone() }
+}
+/// Those whose files were there when they were last read.
+pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t in known { if !t.missing { out.push(t.clone()) } }; out }
+
 // Reading .robot files.
 
 /// Cells are split by two or more spaces, or a tab.

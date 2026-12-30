@@ -16,7 +16,7 @@ Why the name: a garden is many different plants tended into one healthy whole, a
 2. **Gates.** Each application has its own, and a ticket may add more. Without any, an application gets the usual five, below.
 3. **Build and test.** The agent writes the code and the Robot tests, and runs them with `robot`.
 4. **Evidence.** The agent hands in Robot's `output.xml` with `add_evidence`. Garden reads every test, tag, screenshot and video from it.
-5. **Stale results.** Each result names the commit it tested. Only results from the pull request's newest commit count, so new commits reopen the test and screenshot gates.
+5. **Stale results.** Each result names the commit it tested. Only results from the pull request's newest commit count, so new commits reopen the test and screenshot gates. Tests run on another branch change nothing: a ticket has the tests its own commit has, and the newest results at that commit.
 
 What must work has three levels, in the apps and in the data:
 
@@ -99,7 +99,10 @@ Two versions of one application tested at once on one machine would collide over
 
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
 - One version of an application runs at a time. Different applications run side by side.
-- The agent keeps its turn while it edits and reruns, and `end_run` lets the next one go.
+- An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing; that lets the next one go.
+- While it waits, it calls `start_run` again every few minutes. One that hasn't for 10 minutes holds nobody up, and has its place again when it asks.
+- The agent that has the turn is told who waits for it, whenever it calls `start_run` or `add_evidence`.
+- A turn without test activity for 10 minutes passes to an agent that asks for it, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
 - A turn ends by itself when the Garden MCP that holds it stops.
 
 Machines never wait for each other. The queue works without the hub, and is synced so every device can show it.
@@ -119,6 +122,7 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `rename`, `remove` | Gives anything another name or id, or takes it away |
 | `tickets`, `show_ticket`, `save_ticket` | Tickets with their plans, and how far each is through its gates |
 | `diagnose` | Checks what an application needs on this machine, and installs what is missing |
+| `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
 | `add_evidence` | Hands in `output.xml`, or a number, a picture or a link for one gate |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |
@@ -145,7 +149,7 @@ garden sync --watch                # sends and fetches until stopped
 The apps have two sections, the same on Mac and iPhone:
 
 - **Apps**: a sidebar of applications, their scenarios and use cases. A use case shows its newest result with its video and screenshots, its Robot test, and the tickets that touch it.
-- **Track**: every ticket and how many gates it has passed, grouped by application. One line of links chooses the applications, only tickets that aren't all green, and the sort. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot.
+- **Track**: every ticket and how many gates it has passed, grouped by application. One line of links chooses the applications, only tickets that aren't all green, only the merged ones, and the sort. To mark a ticket as merged, click it with the right button on a Mac, or drag it to the left on an iPhone; it leaves the list for the whole team, and the same option brings it back. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot. The dot of a gate about the pull request opens it in the browser.
 - **A run as it goes on**: a dot sits beside the views, grey while nothing runs. While tests run it is green and ripples. It leads to the results of the use case being tested, with the test's steps as the `.robot` file has them and the one it is on, and the screenshots and video as they are made.
 - **Queues**: one line for each agent that is testing. Only agents testing the same application on the same machine ever wait.
 
@@ -153,7 +157,9 @@ There is nothing to press but Refresh and the team. Every change comes from an a
 
 ### With a team
 
-`marrow up` with [`hub/hub.toml`](hub/hub.toml) runs a hub: [Sync](../sync/README.md), Postgres, Keycloak for signing in, and a store for pictures and videos. [`hub/hub.sh`](hub/hub.sh) starts a smaller one in Docker, without Marrow. `hub/link.sh NAME` prints a link that lets one more device in. Then every device has the same applications, tickets, results and queues, and offline ones catch up. A headless machine, such as a cloud agent, sets `GARDEN_HUB` to its link and `GARDEN_MACHINE` to its name, and runs `garden mcp` as usual. `e2e/hub.sh` tests this against a hub of its own.
+`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/docs/garden/host.mdx) has it all. This version is tested on Linux and a Mac over a private network; [Windows and the internet](../.garden/plans/dzeki-windows-and-internet.md) are not. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. `server.robot` tests this, and `systems.robot` tests three systems at once.
+
+The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
 
 ### Changing names
 
@@ -195,7 +201,7 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
+A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. GitHub then adds `garden` for Linux and Windows, the server's image and the install scripts to it: `.github/workflows/release.yml`. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
 
 ```sh
 ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8
