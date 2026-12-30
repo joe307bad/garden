@@ -50,6 +50,33 @@ pub fn Book.move_to(mut b: Book, url: str) needs { std.sys.Fs, std.sys.Clock } f
     let _ = if url == "" { b.change("DELETE FROM moving", [], "", "", false)? } else { b.change("INSERT OR REPLACE INTO moving VALUES (1, ?)", [bsqlite.OwnedVal.text(url)], "", "", false)? }
 }
 
+/// The team this device shows, of those the person is in, or "" for a server that knows only one each.
+pub fn Book.place(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT team FROM place WHERE id = 1", [])? }
+/// The person's organizations, as the server last told them.
+pub fn Book.orgs(mut b: Book) -> garden.core.Orgs needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    std.json.decode<garden.core.Orgs>(b.text_of("SELECT known FROM place WHERE id = 1", [])?) catch { _ => garden.core.Orgs {} }
+}
+/// When that was, in seconds since 1970; 0 for never.
+pub fn Book.orgs_at(mut b: Book) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { Error } { std.num.parse_i64(b.text_of("SELECT CAST(at AS TEXT) FROM place WHERE id = 1", [])?) ?? 0 }
+/// Keeps what the server told. A device that shows no team by name yet shows the usual one, as it did.
+/// Answers whether it is news.
+pub fn Book.know(mut b: Book, o: garden.core.Orgs) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let (now, was) = (o.clone(), b.orgs()?)
+    now.made = ""
+    let team = b.place()?
+    let _ = b.change("INSERT OR REPLACE INTO place VALUES (1, ?, ?, ?)", [bsqlite.OwnedVal.text(if team == "" { now.team } else { team }), bsqlite.OwnedVal.text(std.json.encode(now)), bsqlite.OwnedVal.Int(std.sys.Clock.wall().ns / 1_000_000_000)], "", "", false)?
+    now != was
+}
+/// Shows another team of the same server and person: forgets everything of the one before. Refuses
+/// while something hasn't been sent, unless told `anyway`.
+pub fn Book.choose(mut b: Book, team: str, anyway: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let j = b.team()? ?? fail Error { why: "nobody is signed in on this device" }
+    if b.place()? == team { return }
+    if !anyway { b.all_sent()? }
+    let (login, device, known) = (b.login()?, b.device()?, b.orgs()?)
+    b.replace_team(.Some(j.team.clone()), login, device, true, true, team, known)?
+}
+
 /// What this device proves itself with at a server that keeps a list of them, or "".
 pub fn Book.device(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT secret FROM device WHERE id = 1", [])? }
 
@@ -76,36 +103,38 @@ pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.s
 /// server and one team: with another, it forgets everything it has. Whoever changes the server agreed
 /// to that before; for another team on the same server it refuses while something hasn't been sent.
 /// Answers whether it forgot everything.
-pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None, device: str = "") -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None, device: str = "", place: str = "", known: garden.core.Orgs = garden.core.Orgs {}) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let old = b.team()?
+    let shown = b.place()?
     let (same_server, other_team) = match old {
-        .Some(o) => { let (was, now) = (o.team.holder().team_id(), t.holder().team_id()); (o.team.url == t.url, was != "" && now != "" && was != now) }
+        .Some(o) => { let (was, now) = (if shown != "" { shown.clone() } else { o.team.holder().team_id() }, if place != "" { place.clone() } else { t.holder().team_id() }); (o.team.url == t.url, was != "" && now != "" && was != now) }
         .None => (false, false)
     }
     let moves = old is .Some(_) && !same_server
     if other_team && !moves { b.all_sent()? }
-    b.replace_team(.Some(t.clone()), login.clone(), device, !same_server, other_team || moves)?
+    b.replace_team(.Some(t.clone()), login.clone(), device, !same_server, other_team || moves, place, known)?
     other_team || moves
 }
 /// Leaves the team, and takes what it shared off this device.
 pub fn Book.leave(mut b: Book, anyway: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     if !anyway { b.all_sent()? }
-    b.replace_team(.None, .None, "", true, true)?
+    b.replace_team(.None, .None, "", true, true, "", garden.core.Orgs {})?
 }
 fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let n = b.waiting()?
     if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
 }
-fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, device: str, restart: bool, forget: bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Login>, device: str, restart: bool, forget: bool, place: str, known: garden.core.Orgs) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     b.begin()?
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
     if forget { for x in OURS { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
     if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
-    for x in ["team", "login", "device"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
+    for x in ["team", "login", "device", "place"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }
     if login is .Some(l) { let _ = b.db.exec_params("INSERT INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(1, l)) catch { e => fail from_db(e) } }
     if device != "" { let _ = b.db.exec_params("INSERT INTO device VALUES (1, ?)", [bsqlite.OwnedVal.text(device)]) catch { e => fail from_db(e) } }
+    if place != "" { let _ = b.db.exec_params("INSERT INTO place VALUES (1, ?, ?, 0)", [bsqlite.OwnedVal.text(place), bsqlite.OwnedVal.text(std.json.encode(known))]) catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("DELETE FROM trusted WHERE url <> ?", [bsqlite.OwnedVal.text(x.url)]) catch { e => fail from_db(e) } }
     let _ = b.db.exec("COMMIT") catch { e => fail from_db(e) }
     done = true
@@ -129,6 +158,10 @@ pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs, std.sys.Clock } fail
     let from = std.sys.Clock.now()
     loop { break sync.local.waiting(mut b.db) catch { e => { wait(from, from_sync(e))?; continue } } }
 }
+
+/// What this device calls itself to the server. It gets another name when it begins anew, so whoever is
+/// in the middle of a sync then can tell.
+pub fn Book.client(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT value FROM ps_meta WHERE name = 'client'", [])? }
 
 /// What waits to be sent: what kind of thing, and its name if people know it by one.
 pub fn Book.waiting_rows(mut b: Book) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Clock } fails { Error } {

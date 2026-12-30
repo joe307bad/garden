@@ -1,0 +1,52 @@
+/// The organizations a person is in, as the server tells it: each with its people and its teams.
+namespace garden.core
+
+@derive(Eq, Show, std.Json)
+pub struct OrgPerson { pub user: str, pub name: str = "", pub owner: bool = false }
+/// Somebody who was invited and hasn't answered yet.
+@derive(Eq, Show, std.Json)
+pub struct Invited { pub id: str, pub name: str = "" }
+/// `mine`: whether the person who looks is in it. `people` are ids, which the organization has names for.
+@derive(Eq, Show, std.Json)
+pub struct OrgTeam { pub id: str, pub name: str = "", pub mine: bool = false, pub people: Vec<str> = [], pub invited: Vec<Invited> = [] }
+/// `owner`: whether the person who looks owns it.
+@derive(Eq, Show, std.Json)
+pub struct Org { pub id: str, pub name: str = "", pub owner: bool = false, pub people: Vec<OrgPerson> = [], pub teams: Vec<OrgTeam> = [] }
+@derive(Eq, Show, std.Json)
+pub struct Invitation { pub id: str, pub team: str = "", pub org: str = "", pub by: str = "" }
+/// `team` is the one a device shows that hasn't chosen; `made` is what a change has just made.
+@derive(Eq, Show, std.Json)
+pub struct Orgs { pub user: str = "", pub team: str = "", pub orgs: Vec<Org> = [], pub invitations: Vec<Invitation> = [], pub made: str = "" }
+
+/// Where a team is, as places in the lists.
+pub fn Orgs.find(o: Orgs, team: str) -> Option<(u64, u64)> { for i in 0..o.orgs.len() { for k in 0..o.orgs[i].teams.len() { if o.orgs[i].teams[k].id == team { return .Some((i, k)) } } }; .None }
+pub fn Orgs.org(o: Orgs, id: str) -> Option<u64> { for i in 0..o.orgs.len() { if o.orgs[i].id == id { return .Some(i) } }; .None }
+pub fn Orgs.team_name(o: Orgs, team: str) -> str { let (i, k) = o.find(team) ?? return ""; o.orgs[i].teams[k].name.clone() }
+pub fn Orgs.org_name(o: Orgs, team: str) -> str { let (i, _) = o.find(team) ?? return ""; o.orgs[i].name.clone() }
+pub fn Org.person(o: Org, user: str) -> Option<u64> { for i in 0..o.people.len() { if o.people[i].user == user { return .Some(i) } }; .None }
+pub fn OrgPerson.called(p: OrgPerson) -> str { if p.name == "" { "Somebody" } else { p.name.clone() } }
+
+/// The team that somebody typed: its id, its name, or, where two have that name, `ORGANIZATION/TEAM`.
+/// Only one that they are in.
+pub fn Orgs.choose(o: Orgs, typed: str) -> str fails { Invalid } {
+    let (want, found, mine): (str, Vec<str>, Vec<str>) = (typed.trim().lower(), [], [])
+    for g in o.orgs { for x in g.teams {
+        if !x.mine { continue }
+        if x.id == typed.trim() { return x.id.clone() }
+        mine.push(x.name.clone())
+        if x.name.lower() == want || "${g.name}/${x.name}".lower() == want { found.push(x.id.clone()) }
+    } }
+    if found.len() == 1 { return found[0].clone() }
+    if found.len() > 1 { fail bad("team", "there are ${found.len()} teams called ${typed.trim()}; say ORGANIZATION/TEAM") }
+    fail bad("team", "you aren't in a team called ${typed.trim()}${if mine.is_empty() { "" } else { "; you are in ${joined(mine, ", ")}" }}")
+}
+
+fn team(id: str, name: str, mine: bool) -> OrgTeam { OrgTeam { id: id.clone(), name: name.clone(), mine } }
+fn named(o: Orgs, typed: str) -> str { o.choose(typed) catch { e => e.why.clone() } }
+test "a team is chosen by its name, and only one that the person is in" {
+    let o = Orgs { orgs: [Org { id: "o", name: "Shop", teams: [team("a", "Tills", true), team("b", "Web", true), team("c", "Secret", false)] }, Org { id: "p", name: "Bank", teams: [team("d", "Web", true)] }] }
+    assert named(o, "tills") == "a" && named(o, " a ") == "a" && named(o, "bank/web") == "d"
+    assert named(o, "Web").contains("ORGANIZATION/TEAM")
+    assert named(o, "Secret") == "you aren't in a team called Secret; you are in Tills, Web, Web" && named(o, "c").contains("aren't in")
+    assert o.team_name("d") == "Web" && o.org_name("d") == "Bank" && o.team_name("x") == ""
+}

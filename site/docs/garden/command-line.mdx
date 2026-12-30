@@ -15,6 +15,8 @@ garden tickets                     every ticket, and how many gates it has passe
 garden ticket ID                   one ticket: its plan, gates and evidence
 garden login ADDRESS               signs in at a server, on a page in the browser
 garden logout                      signs out, and takes the team's data off this machine
+garden teams                       your organizations and teams, and which one this machine shows
+garden teams use TEAM              shows another team here; TEAM is its name or its id
 garden sync [--watch]              sends and fetches now, or until stopped
 garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
 garden listener FILE               writes the Robot listener that records runs
@@ -40,6 +42,7 @@ Garden runs nothing. An agent runs the tests and hands in the evidence, through 
 |---|---|
 | `GARDEN_DB` | The database file |
 | `GARDEN_SERVER` | The server's address, for a machine with nobody at it. Until somebody has signed in there, every tool answers with the link to do that |
+| `GARDEN_TEAM` | The [team](/docs/garden/organizations/) this machine works in, by name, when somebody signs in there |
 | `GARDEN_TRUST` | The fingerprint of a server that made its own certificate |
 | `HTTPS_PROXY`, `NO_PROXY` | A web proxy to go through, and what to reach without it |
 | `GARDEN_HUB` | The link to an [older hub](/docs/garden/team/). It goes away once nothing uses one |
