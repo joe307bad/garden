@@ -38,6 +38,9 @@ pub struct Model {
     pub tracked: Tracked = Tracked {}
     /// Which page of Settings is showing: one of `SETTINGS_PAGES`, by number.
     pub settings: u64 = TEAM_PAGE
+    /// The person's organizations, which team this device shows, and which page of Teams is showing: what
+    /// follows `settings/teams` in its path.
+    pub orgs: garden.core.Orgs = garden.core.Orgs {}, pub place: str = "", pub sub: str = ""
     /// What this build is, for About: see `Release.read`.
     pub release: Release = Release {}
 }
@@ -66,7 +69,7 @@ pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub u
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
 @derive(Eq, Show)
-pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = ""
+pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub org: str = "", pub who: str = "", pub page: str = ""
     /// Of the server: its whole address, one that made its own certificate and waits to be trusted, and
     /// the devices that are signed in. `me` is who is signed in here, and `device` is this one.
     pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
@@ -100,6 +103,9 @@ pub const SIGNOUT: u32 = 15
 pub const MOVE: u32 = 41
 pub const TRUST: u32 = 42
 pub const OUT: u32 = 43
+/// Leads to a page of Teams, and does what a button there says: see `garden/app/teams.blood`.
+pub const PLACE: u32 = 46
+pub const DEED: u32 = 47
 /// Syncs now, once the toast that says so shows: Refresh's work. The app does it itself.
 pub const SYNC: u32 = 25
 /// Takes the toast away.
@@ -156,9 +162,11 @@ pub const PULL: u32 = 60
 pub const PART: u32 = 24
 
 /// The pages of Settings, as titled in its sidebar, and their paths.
-const SETTINGS_PAGES: [(str, str); 3] = [("Server", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
+const SETTINGS_PAGES: [(str, str); 4] = [("Server", "team"), ("Teams", "settings/teams"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
 const TEAM_PAGE: u64 = 0
-const DIAGNOSTICS: u64 = 1
+const TEAMS_PAGE: u64 = 1
+pub const TEAMS: u64 = TEAMS_PAGE
+const DIAGNOSTICS: u64 = 2
 
 /// The parts of a use case, as named in a path after `#`, and how they are titled.
 const PARTS: [str; 7] = ["details", "scenario", "tickets", "dependencies", "setup", "verification", "results"]
@@ -196,7 +204,7 @@ pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == T
 
 /// The path of what is showing, to find it again after a refresh or by name.
 pub fn Model.path(m: Model) -> str {
-    if m.view == SETTINGS { return SETTINGS_PAGES[m.settings].1.clone() }
+    if m.view == SETTINGS { return "${SETTINGS_PAGES[m.settings].1}${if m.settings == TEAMS_PAGE { m.sub } else { "" }}" }
     if m.view == TRACK { return if m.ticket is .Some(i) { "track/${m.board.tickets[i].id}" } else { "track" } }
     if m.view == QUEUES { return "queues" }
     if m.spots.is_empty() { return "apps" }
@@ -211,7 +219,14 @@ pub fn Model.go(mut m: Model, path: str) {
         return
     }
     if path == "settings" { turn(mut m, SETTINGS); return }
-    for i in 0..SETTINGS_PAGES.len() { if path == SETTINGS_PAGES[i].1 { turn(mut m, SETTINGS); m.settings = i; return } }
+    for i in 0..SETTINGS_PAGES.len() { if path == SETTINGS_PAGES[i].1 { turn(mut m, SETTINGS); m.settings = i; m.sub = ""; return } }
+    if path.starts_with("$TEAMS_ROOT/") {
+        // A page that is gone leads to all of them.
+        turn(mut m, SETTINGS)
+        m.settings = TEAMS_PAGE
+        m.sub = if garden.core.among(team_pages(m), path[TEAMS_ROOT.len()..]) { path[TEAMS_ROOT.len()..].clone() } else { "" }
+        return
+    }
     if path == "apps" { turn(mut m, APPS); return }
     if path == "queues" { turn(mut m, QUEUES); return }
     // A use case's part, after `#`.
@@ -240,6 +255,7 @@ fn turn(mut m: Model, view: u64) { m.view = view; m.ticket = .None; m.all = fals
 /// The message that leads to what is showing.
 pub fn Model.here(m: Model) -> plasma.Msg {
     if m.ticket is .Some(i) { return plasma.Msg { kind: TICKET, arg: i } }
+    if m.view == SETTINGS && m.settings == TEAMS_PAGE { return to_page(m.sub) }
     if m.view == SETTINGS { return plasma.Msg { kind: SETTING, arg: m.settings } }
     if m.view == APPS && !m.all && m.part != DETAILS && m.spots.len() > 0 && m.spots[m.showing].case is .Some(_) { return part_of(m, m.showing, m.part) }
     if m.view == APPS && m.spots.len() > 0 { plasma.Msg { kind: if m.all { ALL } else { SHOW }, arg: m.showing } } else { plasma.Msg { kind: VIEW, arg: m.view } }
@@ -249,6 +265,7 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     let out: Vec<plasma.Msg> = []
     for i in 0..VIEWS { out.push(plasma.Msg { kind: VIEW, arg: i }) }
     for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
+    for x in team_pages(m) { out.push(to_page(x)) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
     // One ticket's editors.
     if m.board.tickets.len() > 0 { out.push(plasma.Msg { kind: EDIT, arg: 0 }); out.push(plasma.Msg { kind: EDIT_PLAN, arg: 0 }) }
@@ -1026,10 +1043,10 @@ fn screen(m: Model, title: str) -> plasma.Screen {
 }
 
 fn settings_page(m: Model, mut s: plasma.Screen) {
-    let symbols = [plasma.Symbol.People, plasma.Symbol.Wrench, plasma.Symbol.Info]
+    let symbols = [plasma.Symbol.Server, plasma.Symbol.People, plasma.Symbol.Wrench, plasma.Symbol.Info]
     for i in 0..SETTINGS_PAGES.len() { s.places.push(plasma.Place { title: SETTINGS_PAGES[i].0.clone(), symbol: symbols[i], message: plasma.Msg { kind: SETTING, arg: i } }) }
     s.selected = m.settings
-    if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
+    if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == TEAMS_PAGE { let _ = teams_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
 }
 
 /// The server this device belongs to: whether it is reached, who is signed in and where, and what
@@ -1100,7 +1117,10 @@ fn team_page(m: Model, mut s: plasma.Screen) {
     if ended { about.push(.Press { button: plasma.Button.new("Sign In Again", plasma.Msg { kind: SIGNIN }) }) }
     s.body.push(.Group { title: "Server", items: about })
     if t.team != "" {
-        let who: Vec<plasma.View> = [plasma.text(t.team, .Headline), plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" })]
+        let who: Vec<plasma.View> = [plasma.text(t.team, .Headline)]
+        if t.org != "" { who.push(plasma.note("In ${t.org}")) }
+        who.push(plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" }))
+        if m.orgs.user != "" { who.push(.Link { title: "Teams", note: if m.orgs.invitations.is_empty() { "Change teams, and manage them" } else { count(m.orgs.invitations.len(), "invitation waits", "invitations wait") }, symbol: .People, color: .Accent, spoken: .Decorative, message: to_page("") }) }
         who.push(.Press { button: plasma.Button.new("Sign Out", plasma.Msg { kind: SIGNOUT }) })
         who.push(plasma.note("This takes the team's applications and tickets off this device. The server keeps them."))
         s.body.push(.Group { title: "Team", items: who })
@@ -1121,12 +1141,16 @@ fn team_page(m: Model, mut s: plasma.Screen) {
     server_setting(t, mut s)
 }
 
+/// Names what is written and not saved, if anything is: it goes with the data of the team that shows.
+fn not_saved(m: Model, mut items: Vec<plasma.View>) {
+    let left = unsaved(m.drafts, m.board)
+    if left != "" { items.push(.Text { text: "Written but not saved, and lost for good: $left.", style: .Body, color: .Bad }) }
+}
 /// What would be lost for good, by name: what the server doesn't have yet, and what isn't even saved.
 fn losses(m: Model, mut items: Vec<plasma.View>) {
-    let written_ = unsaved(m.drafts, m.board)
     if m.team.unsent != "" { items.push(.Text { text: "Not sent yet, and lost for good: ${m.team.unsent}.", style: .Body, color: .Bad }) }
-    if written_ != "" { items.push(.Text { text: "Written but not saved, and lost for good: $written_.", style: .Body, color: .Bad }) }
-    if m.team.unsent == "" && written_ == "" { items.push(plasma.note("Everything has been saved and sent, so nothing is lost.")) }
+    not_saved(m, mut items)
+    if m.team.unsent == "" && unsaved(m.drafts, m.board) == "" { items.push(plasma.note("Everything has been saved and sent, so nothing is lost.")) }
 }
 
 fn system_name(system: str) -> str { match system { "mac" => "Mac · ", "linux" => "Linux · ", "windows" => "Windows · ", "iphone" => "iPhone · ", _ => "" } }
@@ -1185,7 +1209,7 @@ pub fn draw(m: Model) -> plasma.Screen {
 }
 
 fn draw_view(m: Model) -> plasma.Screen {
-    if m.view == SETTINGS { let s = screen(m, SETTINGS_PAGES[m.settings].0); settings_page(m, mut s); return s }
+    if m.view == SETTINGS { let s = screen(m, if m.settings == TEAMS_PAGE { teams_title(m) } else { SETTINGS_PAGES[m.settings].0.clone() }); settings_page(m, mut s); return s }
     if m.view == TRACK {
         let s = screen(m, if m.ticket is .Some(i) { m.board.tickets[i].name } else { "Track" })
         if m.ticket is .Some(i) { ticket_page(m, i, mut s) } else { track_page(m, mut s) }
@@ -1216,7 +1240,8 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SHOW => if msg.arg < m.spots.len() { turn(mut m, APPS); place(mut m, msg.arg) }
         VIEW => if msg.arg < VIEWS { turn(mut m, msg.arg) }
         TICKET => if msg.arg < m.board.tickets.len() { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }
-        SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg }
+        SETTING => if msg.arg < SETTINGS_PAGES.len() { turn(mut m, SETTINGS); m.settings = msg.arg; m.sub = "" }
+        PLACE => for x in team_pages(m) { if mark_of(x) == msg.arg { turn(mut m, SETTINGS); m.settings = TEAMS_PAGE; m.sub = x.clone(); break } }
         REFRESH => m.syncing()
         HIDE => m.toast = .None
         COPY_ID | COPY_TITLE => if copied(m, msg) is .Some(_) { m.toast = .Some(.Done { text: if msg.kind == COPY_ID { "Copied the ID" } else { "Copied the ID and title" }, hide: plasma.Msg { kind: HIDE } }) }
@@ -1249,7 +1274,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         KEEP_MINE => if msg.arg / 2 < m.board.tickets.len() { on(mut m, plasma.Msg { kind: CANCEL, arg: msg.arg / 2 }); m.drop(msg.arg / 2, msg.arg % 2 == 1, true) }
         _ => {}
     }
-    if m.path() != was { m.past.push(was); m.future.clear() }
+    if m.path() != was { m.past.push(was); m.future.clear(); m.team.refused = ""; m.team.typed = "" }
 }
 
 /// Refresh was pressed. A toast says what is happening, and once it shows Plasma sends `SYNC`, for
@@ -1277,6 +1302,7 @@ pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str,
 /// Why a sync failed, in a few words for a toast.
 fn reason(why: str) -> str {
     let w = why.lower()
+    if w.contains("aren't in this team") { return "you aren't in this team any more" }
     if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again in Settings" }
     if w.contains("403") { return "the server refused this device's changes" }
     if w.contains("timed out") || w.contains("timeout") { return "the server took too long" }
@@ -1328,6 +1354,8 @@ test "every screen Garden can show passes Plasma's audit" {
             if here {
                 m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", moving: "", devices: [garden.core.Device { id: "a", name: "box", system: "linux", who: "dev", user: "u", seen: "2026-12-26T14:05:06Z" }], me: "u", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
+                m.orgs = some_orgs()
+                m.place = "home"
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits", tags: ["case:engine/start/later"] }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
@@ -1747,8 +1775,8 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)
     assert m.team_open() && m.path() == "team" && draw(m).tab == 3
-    assert rows(m) == ["Server", "Diagnostics", "About"]
-    for (i, path) in [(1u64, "settings/diagnostics"), (2, "settings/about"), (0, "team")] {
+    assert rows(m) == ["Server", "Teams", "Diagnostics", "About"]
+    for (i, path) in [(1u64, "settings/teams"), (2, "settings/diagnostics"), (3, "settings/about"), (0, "team")] {
         on(mut m, draw(m).places[i].message)
         assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
     }

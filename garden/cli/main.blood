@@ -11,6 +11,9 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
        garden ticket ID                   one ticket: its plan, gates and evidence
        garden login ADDRESS               signs in at a server, on a page in the browser
        garden logout                      signs out, and takes the team's data off this machine
+       garden teams                       your organizations and teams, and which one this machine shows
+       garden teams use TEAM              shows another team here; TEAM is its name or its id. Text that
+                                          the app hasn't saved is only lost with --delete-unsaved
        garden sync [--watch]              sends and fetches now, or until stopped
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
        garden listener FILE               writes the Robot listener that records runs
@@ -21,7 +24,7 @@ all:   --db FILE, or $$GARDEN_DB, or ~/.garden/garden.db
 Garden runs nothing: an agent runs the tests and hands in the evidence, through `garden mcp`.
 An agent's machine is given its server with $$GARDEN_SERVER or --server. Until somebody has signed in
 there, every tool answers with the link to do that. The machine is called $$GARDEN_MACHINE, or its
-host name. `ticket` exits 0 only if the ticket is through every gate.
+host name. $$GARDEN_TEAM names the team it works in, of those that the person who signs in has. `ticket` exits 0 only if the ticket is through every gate.
 """
 
 fn option(argv: Vec<str>, name: str, usual: str) -> str {
@@ -59,13 +62,15 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         let h = book.team()? ?? return complain("it didn't sign in")
         if from != "" && h.team.url != from { garden.team.wipe(book_path(argv)) }
         let news = garden.team.meet(mut book, 10000, 0)?
-        std.sys.Stdio.write_out("${signed_in(h.team)}: sent ${news.sent}, received ${news.received}\n") ?? ()
+        std.sys.Stdio.write_out("${signed_in(h.team, book.place()?, book.orgs()?)}: sent ${news.sent}, received ${news.received}\n") ?? ()
         if news.trouble != "" { return complain(news.trouble) }
         0
     } catch { garden.core.Invalid { at, why } => complain("$at $why"), garden.records.Error { why } => complain(why) }
 }
-fn signed_in(t: garden.core.Team) -> str {
+fn signed_in(t: garden.core.Team, place: str, all: garden.core.Orgs) -> str {
     let h = t.holder()
+    // One's own first team has one's own id.
+    if all.team_name(place) != "" && place != (h.sub ?? "") { return "signed in at ${t.host()} as ${h.preferred_username ?? "?"}, in the team ${all.team_name(place)}" }
     "signed in at ${t.host()} as ${h.preferred_username ?? "?"}, in ${if h.team is .Some(x) { "the team $x" } else { "a team of your own" }}"
 }
 
@@ -86,6 +91,39 @@ fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, 
     if left != "" { return complain("${left.trim()} Save it in the app first, or leave it behind: garden logout --anyway") }
     let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
     if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
+}
+
+/// Lists the person's organizations and teams, or, with `use TEAM`, shows another of them on this machine.
+fn teams(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    try {
+        let book = open(argv)?
+        defer book.close()
+        if book.login()? is .None { return complain("nobody is signed in on this machine: garden login ADDRESS") }
+        let _ = garden.team.look_at_teams(mut book, 10000)?
+        let all = book.orgs()?
+        if all.user == "" { return complain("this server knows no organizations") }
+        if argv.len() >= 3 && argv[1] == "use" {
+            let to = all.choose(argv[2])?
+            garden.team.show_team(mut book, book_path(argv), to, has(argv, "--delete-unsaved")) catch { e => return complain("${e.why}${if e.why.contains("lost for good") { ", or leave it behind: garden teams use '${argv[2]}' --delete-unsaved" } else { "" }}") }
+            let news = garden.team.meet(mut book, 10000, 0)?
+            if news.trouble != "" { return complain("this machine shows ${all.team_name(to)}, but ${news.trouble}") }
+        } else if argv.len() > 1 && !argv[1].starts_with("--") { return complain("usage: garden teams [use TEAM [--delete-unsaved]]") }
+        std.sys.Stdio.write_out(teams_text(all, book.place()?)) ?? ()
+        0
+    } catch { garden.core.Invalid { at, why } => complain("$at: $why"), garden.records.Error { why } => complain(why) }
+}
+fn teams_text(all: garden.core.Orgs, place: str) -> str {
+    let out: str = ""
+    for o in all.orgs {
+        out.push("${o.name}${if o.owner { ", which you own" } else { "" }}\n")
+        for x in o.teams {
+            let names: Vec<str> = []
+            for u in x.people { if o.person(u) is .Some(i) { names.push(o.people[i].called()) } }
+            out.push("  ${if x.id == place { "*" } else { " " }} ${x.name} (${x.id}): ${if names.is_empty() { "nobody" } else { garden.core.joined(names, ", ") }}${if x.mine { "" } else { "; you aren't in it" }}\n")
+        }
+    }
+    for i in all.invitations { out.push("${if i.by == "" { "Somebody" } else { i.by.clone() }} invites you to ${i.team} of ${i.org}: answer in the app, under Settings, Teams\n") }
+    out
 }
 
 fn join(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
@@ -178,6 +216,7 @@ pub fn main() -> u8 {
             "plans" => return plans(argv)
             "login" => return login(argv)
             "logout" => return logout(argv)
+            "teams" => return teams(argv)
             "listener" => {
                 if argv.len() < 2 { return complain("usage: garden listener FILE") }
                 std.sys.write_text(argv[1], LISTENER) catch { e => return complain("$e") }

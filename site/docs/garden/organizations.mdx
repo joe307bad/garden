@@ -1,0 +1,65 @@
+---
+title: "Organizations and teams"
+order: 8
+description: "Make teams, invite people, and change between teams, in Garden's settings."
+---
+
+A [server](/docs/garden/host/) holds **organizations**. Each has its people and its **teams**. A team has its own applications, tickets, results and queues, and nobody outside it sees them.
+
+Your first sign-in makes an organization with one team in it. You own both, and can be in several.
+
+Everything is on one page: open Settings, then Teams.
+
+## Make a team
+
+1. Choose **New Organization**, unless you want the team in one you own already.
+2. In the organization, choose **New Team** and type its name.
+3. In the team, choose **Invite Somebody** and type the name that person signs in with.
+
+They see the invitation on their own Teams page, and are in the team once they accept. Somebody who is in the organization already is added at once.
+
+Garden doesn't say whether a name exists. Somebody who has never signed in finds the invitation when they first do.
+
+## Change the team a device shows
+
+A device shows one team at a time. Open another team and press **Show This Team**. What the device has of the old team goes off it, and the server keeps that.
+
+Garden refuses while something hasn't been sent to the server yet. Sync, then try again. If a ticket has text you haven't saved, Garden names it and asks first, also before you leave or delete the team that shows.
+
+Agents on a machine work in the team that the machine shows. On a Mac that is the one you chose in the app. In a terminal:
+
+```sh
+garden teams            # your organizations and teams, and which one shows here
+garden teams use Web    # shows another; add --delete-unsaved to lose text you haven't saved
+```
+
+For an agent's machine, set `GARDEN_TEAM` to the team's name before somebody signs in there. If two of your teams have that name, write `ORGANIZATION/TEAM`.
+
+## Who can do what
+
+| | Owner | Member |
+|---|---|---|
+| See the organization's teams and people | Yes | Yes |
+| Work in a team | If they are in it | If they are in it |
+| Leave | If somebody else owns it too | Yes |
+| Make, rename and delete teams | Yes | No |
+| Invite people, and take them out | Yes | No |
+| Make somebody an owner | Yes | No |
+
+An organization always has an owner. To make somebody one, open the organization, then the person.
+
+Everybody needs a team, so you can't leave or delete your only one. Make or join another first.
+
+## Take somebody out
+
+Open the team, then the person, and press **Take Out of Team**. The server refuses their devices from then on. What was on a device before stays there until they choose another team. They stay in the organization's other teams; **Take Out of Organization** ends all of them.
+
+## Delete a team
+
+Open the team and choose **Delete**. Garden asks first. Its tickets, results, pictures and videos go off the server, and this can't be undone. The server's daily backups keep them for up to 14 days.
+
+An organization can be deleted once it has no teams.
+
+## Teams given in Keycloak
+
+An administrator can also give somebody a **Team** in Keycloak, in the realm **garden** under **Users**. Everybody with the same one is in that team when they sign in. The first of them to come owns its organization. When the administrator changes it, they are out of the old team.

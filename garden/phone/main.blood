@@ -36,6 +36,8 @@ fn redraw(this: plasma.phone.Obj, at: str, toast: Option<plasma.Toast>, typed: s
     m.team.typed = typed.clone()
     m.team.refused = refused.clone()
     m.go(at)
+    // A form keeps what was typed in it, also when something else draws it again.
+    if typed == "" && m.teams_form() { m.team.typed = plasma.phone.typed(this) }
     // What was showing may be gone; then its last state stays until the person goes back.
     if m.path() == at { plasma.phone.update(this, m.here(), garden.app.draw(m)) }
 }
@@ -191,7 +193,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK {
                     plasma.phone.later(this, m, often(load()).to_f64())
                     // Drawing again would take away what somebody is writing.
-                    if plasma.phone.here(this) is .Some(x) { if x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN { return } }
+                    if plasma.phone.here(this) is .Some(x) { if x.kind == garden.app.EDIT || x.kind == garden.app.EDIT_PLAN { return }; let model = load(); garden.app.on(mut model, x); if model.teams_form() { return } }
                 }
                 let at = place(this)
                 let before = load()
@@ -260,6 +262,23 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.page != "" { plasma.phone.browse(done.page) }
                 let toast = plasma.phone.showing_toast(this)
                 if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, typed, done.why) }
+            }
+            garden.app.DEED => {
+                let at = place(this)
+                let model = load()
+                model.go(at)
+                let typed = if model.teams_form() { plasma.phone.typed(this) } else { "" }
+                let done = garden.team.act(book_path(), m.kind, "${model.deed(m.arg)}\n$typed", IPHONE)
+                let toast = plasma.phone.showing_toast(this)
+                if !done.changed { redraw(this, at, toast, typed, done.why); return }
+                redraw(this, "", toast)
+                // The pages below this one show what was before, so it goes on from the first.
+                let next = load()
+                next.go(done.go)
+                next.toast = toast.clone()
+                plasma.phone.home(this)
+                if done.go != "settings/teams" { go(this, plasma.Msg { kind: garden.app.SETTING, arg: garden.app.TEAMS }, false) }
+                go(this, next.here(), false)
             }
             AUDIT => audit(this, m.arg)
             // A main view is a tab, not a page over this one.

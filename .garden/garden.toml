@@ -299,6 +299,47 @@ id = "computers"
 name = "Agents on separate computers, each on a network of its own, work with the same server"
 
 [[scenario]]
+id = "organizations"
+name = "Organizations hold teams"
+about = "What .garden/plans/kkhu9-organizations.md builds: people manage their organizations and teams in the app, and the server keeps each team apart."
+
+[[scenario.case]]
+id = "first"
+name = "A first sign-in gives a person an organization with a team in it, and older teams keep everything"
+
+[[scenario.case]]
+id = "make"
+name = "People make organizations and teams in the app, and rename them"
+
+[[scenario.case]]
+id = "invite"
+name = "Somebody invited by name is in the team once they accept"
+
+[[scenario.case]]
+id = "change"
+name = "A device changes from team to team, and nothing of one is left in the other"
+
+[[scenario.case]]
+id = "out"
+name = "Somebody taken out of a team is refused at once, and stays in their others"
+
+[[scenario.case]]
+id = "rights"
+name = "Only owners manage an organization, and it always has one"
+
+[[scenario.case]]
+id = "delete"
+name = "A deleted team is gone from the server"
+
+[[scenario.case]]
+id = "agent"
+name = "An agent's machine works in the team it was given"
+
+[[scenario.case]]
+id = "pages"
+name = "The Teams page works on a Mac and an iPhone"
+
+[[scenario]]
 id = "apps"
 name = "People can see it"
 

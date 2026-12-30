@@ -178,6 +178,32 @@ test "changing the server names what isn't saved, and deletes it only when someb
     } }
 }
 
+test "showing another team names what isn't saved, and deletes it only when somebody agreed and it worked" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let db = "/tmp/garden-show-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let typed = drafts(db)
+        let teams: Vec<garden.core.OrgTeam> = [garden.core.OrgTeam { id: "home", name: "Tills", mine: true, people: ["u"] }, garden.core.OrgTeam { id: "web", name: "Web", mine: true, people: ["u"] }]
+        let _ = b.know(garden.core.Orgs { user: "u", team: "home", orgs: [garden.core.Org { id: "shop", name: "Shop", owner: true, people: [garden.core.OrgPerson { user: "u", name: "ann", owner: true }], teams }] })?
+        assert b.place()? == "home"
+        // A button or a command that didn't ask is refused, and says why.
+        let failed = act(db, garden.app.DEED, "show\nweb\n\n")
+        assert !failed.changed && failed.why.contains("not saved, and lost for good: Go Faster") && b.place()? == "home" && drafts(db) == typed
+        // Somebody agreed, but something never reached the server; or the server can't take them out.
+        let now = b.board()?
+        b.keep(now, now.save_ticket(garden.core.TicketChange { id: typed[0].ticket.clone(), plan: .Some("two") }, .None)?)?
+        failed = act(db, garden.app.DEED, "show-anyway\nweb\n\n")
+        assert !failed.changed && failed.why.contains("sync first") && b.place()? == "home" && drafts(db) == typed
+        all_went(mut b)?
+        for x in ["out-team\nhome\nu\n", "delete-team\nhome\n\n", "out-org\nshop\nu\n"] { assert !act(db, garden.app.DEED, x).changed && b.place()? == "home" && drafts(db) == typed }
+        let done = act(db, garden.app.DEED, "show-anyway\nweb\n\n")
+        assert done.changed && done.go == "settings/teams/t/web" && b.place()? == "web" && b.board()?.tickets.is_empty() && drafts(db).is_empty() && !(std.sys.Fs.exists(drafts_file(db)) ?? true)
+        for x in ["", "-wal", "-shm", ".lock"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}
+
 test "joining a first team keeps what isn't saved" {
     provide { std.sys.Host } { provide { Trust("") } {
         let db = "/tmp/garden-join-${std.sys.Clock.wall().ns}.db"

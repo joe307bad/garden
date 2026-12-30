@@ -131,6 +131,13 @@ class teamwork:
             self.keycloak.stop()
             shutil.rmtree(self.root, ignore_errors=True)
 
+    def _writes(self, m):
+        """Leaves text in a machine's one ticket that isn't saved, as the app does. Answers the file it is in."""
+        drafts = m.db + '.drafts.json'
+        with open(drafts, 'w') as f:
+            json.dump({'drafts': [{'ticket': one(m.db, 'select id from tickets'), 'plan': True, 'text': 'Never Saved', 'base': 'one', 'other': False}]}, f)
+        return drafts
+
     def _page(self, db, user):
         page = until('a page to sign in on', lambda: one(db, 'select page from login where id = 2'), 30)
         sign_in_page(page, user, user)
@@ -306,9 +313,7 @@ class teamwork:
         ann.agent(('save_app', {'id': 'unsent', 'name': 'Never Sent'}))
         # And one text was written in the app and not saved.
         ann.agent(('save_ticket', {'id': 'go', 'name': 'Go Faster', 'app': 'older', 'plan': 'one'}))
-        drafts = ann.db + '.drafts.json'
-        with open(drafts, 'w') as f:
-            json.dump({'drafts': [{'ticket': one(ann.db, 'select id from tickets'), 'plan': True, 'text': 'Never Saved', 'base': 'one', 'other': False}]}, f)
+        drafts = self._writes(ann)
         refused = ann.garden('login', new.url, ok=False)
         says(refused, 'will be deleted', 'not saved, and lost for good: Go Faster', '--delete-old')
         old.start()
