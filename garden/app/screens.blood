@@ -351,23 +351,7 @@ fn last_run(tests: Vec<garden.core.Test>) -> str {
     out
 }
 
-/// Seconds since 1970 from a time such as `2026-12-27T13:00:00Z`, read as UTC; 0 for one that
-/// can't be read.
-fn digits(t: str, from: u64, to: u64) -> u64 { std.num.parse_u64(t[from..to]) ?? 0 }
-fn unix(t: str) -> u64 {
-    if t.len() < 19 { return 0 }
-    let (y, mo, d) = (digits(t, 0, 4), digits(t, 5, 7), digits(t, 8, 10))
-    if y < 1970 || mo < 1 || mo > 12 || d < 1 { return 0 }
-    // Days from the civil date, counting years from March so that February comes last.
-    let yy = if mo <= 2 { y - 1 } else { y }
-    let era = yy / 400
-    let yoe = yy - era * 400
-    let mp = if mo > 2 { mo - 3 } else { mo + 9 }
-    let doy = (153 * mp + 2) / 5 + d - 1
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-    let days = era * 146097 + doe - 719468
-    days * 86400 + digits(t, 11, 13) * 3600 + digits(t, 14, 16) * 60 + digits(t, 17, 19)
-}
+fn unix(t: str) -> u64 { garden.core.unix(t) }
 
 /// How long ago, in two or three characters: `5m`, `3h`, `2d`, `6w`, `1y`. Empty without a time.
 fn ago(now: str, then: str) -> str {
@@ -709,13 +693,10 @@ fn queues(m: Model, mut s: plasma.Screen) {
     s.body.push(.Table { first: "Agent", columns: [plasma.Column { title: "Test" }, plasma.Column { title: "Step" }, plasma.Column { title: "For", about: "How long it has tested or waited" }], lines })
 }
 
-/// A run says something every quarter of a minute: one that has been silent this long is over,
-/// whatever it said last.
-const SILENT: u64 = 60
-fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + SILENT) }
+fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + garden.core.SILENT) }
 /// Whether a run went silent in the last `seconds`: then its dot turns grey, though nothing arrived.
 pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
-    for t in m.turns { let end = unix(t.live.at) + SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
+    for t in m.turns { let end = unix(t.live.at) + garden.core.SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
     false
 }
 fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.len() { if runs(m, m.turns[i]) { out.push(i) } }; out }
