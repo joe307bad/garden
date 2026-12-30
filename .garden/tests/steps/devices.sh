@@ -4,16 +4,20 @@
 # With `working`, only that what an agent works on shows in both within ten seconds.
 # With `merged`, only that a ticket marked as merged in one leaves the list in the other as soon, and later when the hub was away.
 # usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR [working|merged]   (needs garden and sync-service on PATH, Postgres and Java)
+# What the iPhone app says is in OUT_DIR/team-phone.log afterwards, also when a check fails.
 set -eu
 id=$3 only=${5:-}; mkdir -p "$4"; out=$(cd "$4" && pwd)
 # `open` takes a path without a / at the start for the name of an app.
 mac=$(cd "$1" && pwd) app=$(cd "$2" && pwd); root=$(cd "$(dirname "$0")/../../.." && pwd)
-name=$(basename "$mac" .app) work=$(mktemp -d) phone= service= macdb="$work/mac.db" macpid=; here=$(cd "$(dirname "$0")" && pwd); umask 077
+name=$(basename "$mac" .app) work=$(mktemp -d) phone= phonelog= service= macdb="$work/mac.db" macpid=; here=$(cd "$(dirname "$0")" && pwd); umask 077
 pg=$(brew --prefix postgresql@17 2>/dev/null)/bin; [ -x "$pg/initdb" ] || { echo "devices: skipped, it needs: brew install postgresql@17"; exit 0; }
 JAVA_HOME=$(/usr/libexec/java_home -v 21+ 2>/dev/null) || { echo "devices: skipped, it needs: brew install openjdk@21"; exit 0; }; export JAVA_HOME
-stop() { mac_quit; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
+# The simulator opens the app's log itself. In some folders, such as /private/tmp and $TMPDIR, it can't, and
+# says nothing. So the log is written in the app's own storage and copied from there.
+keep_log() { [ -z "$phonelog" ] || cp "$phonelog" "$out/team-phone.log" 2>/dev/null || echo "the simulator didn't write the iPhone app's log; it should be at $phonelog"; }
+stop() { mac_quit; keep_log; [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
 trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
-fail() { echo "FAILED: $1"; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
+fail() { echo "FAILED: $1"; keep_log; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
 wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1) $(sqlite3 "$2" "${state:-select 1}" 2>&1)"; sleep 1; done; echo "$1: ok"; }
 
 openssl rand -hex 24 > "$work/password"; "$pg/initdb" -D "$work/pg" -U postgres -A scram-sha-256 --pwfile "$work/password" >/dev/null
@@ -159,7 +163,8 @@ sleep 2; mac_shot garden-mac-signed-in; mac_quit
 # --- the iPhone app
 runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
 phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
-launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
+phonelog="$(xcrun simctl get_app_container "$phone" "$id" data)/tmp/team-phone.log"; mkdir -p "$(dirname "$phonelog")"; rm -f "$out/team-phone.log"
+launch() { for _ in 1 2 3 4 5 6; do xcrun simctl launch --stderr="$phonelog" "$phone" "$id" "$@" && return 0; sleep 5; done; fail "the iPhone app doesn't start"; }
 # iOS asks whether to open a link in the app; this simulator is told yes beforehand.
 xcrun simctl spawn "$phone" defaults write com.apple.launchservices.schemeapproval "com.apple.CoreSimulator.CoreSimulatorBridge-->${id##*.}" -string "$id"
 launch; sleep 4; phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"
@@ -178,4 +183,4 @@ launch -PlasmaOpen team -PlasmaType http://127.0.0.1:18439 -PlasmaPress 13
 allow "$phonedb" "the iPhone app"; xcrun simctl io "$phone" screenshot "$out/garden-phone-browser.png"
 launch   # the browser is in front; this is somebody returning to the app
 wait_for "somebody signed in on the iPhone" "$phonedb" "$signed_in" 1 40; sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-signed-in.png"
-echo "devices: ok"
+keep_log; echo "devices: ok"
