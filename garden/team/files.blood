@@ -26,6 +26,8 @@ fn ask(mut b: garden.records.Book, method: http.Method, path: str, body: Vec<u8>
     let req = http.ClientRequest.new(method, w.asked("${t.team.url}/files/$path")).with_bearer(t.team.token) catch { _ => fail garden.records.Error { why: "the key can't be sent" } }
     if !body.is_empty() { req = req.with_bytes_body(body.clone()).with_header("Content-Type", "application/octet-stream") catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     req = req.with_timeout(http.ClientTimeout { connect_ms: patience, headers_ms: patience, total_ms: patience * 4, idle_ms: patience })
+    let place = b.place()?
+    if place != "" { req = req.with_header("Garden-Team", place) catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     let secret = b.device()?
     if secret != "" { req = req.with_header("Garden-Device", secret) catch { _ => fail garden.records.Error { why: "the file can't be sent" } } }
     provide { Detour(w), Lookup(w), Pinned(w), http.tls.Live } {

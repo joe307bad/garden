@@ -161,7 +161,12 @@ pub fn finish(mut b: garden.records.Book, patience: u64, about: Named = Named {}
     let t = std.json.decode<Tokens>(text) catch { _ => fail garden.records.Error { why: "the login can't be read" } }
     let team = garden.core.Team { url: l.url.clone(), token: t.access_token }
     let device = introduce(l.url, team.token, b.pin(l.url)?, if about.name == "" { device_name() } else { about.name.clone() }, if about.system == "" { device_system() } else { about.system.clone() }) catch { e => { b.begin_login(.None)?; fail e } }
-    b.join(team, .Some(garden.records.Login { url: l.url, issuer: l.issuer, client: l.client, secret: t.refresh_token, until: wall() + t.expires_in }), device)?
+    // Which team: the one this machine was given, or the one it showed before, or the person's usual one.
+    let given = std.os.env("GARDEN_TEAM") ?? ""
+    let known = teams_at(l.url, team.token, device, b.pin(l.url)?, "", ANSWER) catch { e => { if given != "" { b.begin_login(.None)?; fail e }; .None } }
+    let (all, before) = (known ?? garden.core.Orgs {}, b.place()?)
+    let place = if given != "" { all.choose(given) catch { e => { b.begin_login(.None)?; fail garden.records.Error { why: "GARDEN_TEAM: ${e.why}" } } } } else if all.find(before) is .Some((i, k)) { if all.orgs[i].teams[k].mine { before } else { all.team.clone() } } else { all.team.clone() }
+    b.join(team, .Some(garden.records.Login { url: l.url, issuer: l.issuer, client: l.client, secret: t.refresh_token, until: wall() + t.expires_in }), device, place, all)?
     true
 }
 
@@ -177,5 +182,6 @@ fn renew(mut b: garden.records.Book, patience: u64) needs { std.sys.Net, std.sys
     let team = garden.core.Team { url: l.url.clone(), token: t.access_token }
     let next = garden.records.Login { url: l.url, issuer: l.issuer, client: l.client, secret: t.refresh_token, until: wall() + t.expires_in }
     let old = b.team()? ?? return
-    if team.holder().team_id() == old.team.holder().team_id() { b.renewed(team.token, next)? } else { let had = b.device()?; let _ = b.join(team, .Some(next), had)? }
+    // Where the server keeps who is in which team, the login doesn't say it.
+    if b.place()? != "" || team.holder().team_id() == old.team.holder().team_id() { b.renewed(team.token, next)? } else { let had = b.device()?; let _ = b.join(team, .Some(next), had)? }
 }

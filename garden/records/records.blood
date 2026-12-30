@@ -18,7 +18,8 @@ pub fn synced() -> Vec<sync.local.Table> {
     out
 }
 
-const LOCAL: [str; 5] = [
+const LOCAL: [str; 6] = [
+    "CREATE TABLE IF NOT EXISTS place (id INTEGER PRIMARY KEY, team TEXT NOT NULL, known TEXT NOT NULL, at INTEGER NOT NULL)"
     "CREATE TABLE IF NOT EXISTS moving (id INTEGER PRIMARY KEY, url TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS device (id INTEGER PRIMARY KEY, secret TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS trusted (url TEXT PRIMARY KEY, pem TEXT NOT NULL, ok INTEGER NOT NULL)"

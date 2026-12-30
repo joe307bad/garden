@@ -1,0 +1,359 @@
+/// The Teams page of Settings: the person's organizations, their teams and people, and a page for each.
+/// A screen has one field, so each form is a page of its own, and so is what can't be undone.
+///
+///   settings/teams                 which team shows here, invitations, every organization
+///   settings/teams/new             a new organization
+///   settings/teams/o/ORG           one, with /new for a team, /name, /leave and /p/USER for somebody in it
+///   settings/teams/t/TEAM          a team, with /invite, /name, /leave, /delete and /p/USER
+namespace garden.app
+
+const TEAMS_ROOT: str = "settings/teams"
+
+/// What a button of these pages does: a `verb` that the server knows, or `show`, which is this device's
+/// own business; the organization, team or invitation it is about; and who.
+@derive(Eq, Show)
+struct Deed { verb: str, at: str, who: str = "" }
+fn Deed.key(d: Deed) -> str { "${d.verb}\n${d.at}\n${d.who}" }
+
+/// What a page has besides its looks: what can be done there, in the order of its buttons, and whether
+/// something is typed.
+struct Teams { deeds: Vec<Deed> = [], form: bool = false }
+fn Teams.press(mut t: Teams, title: str, move d: Deed) -> plasma.View {
+    let message = plasma.Msg { kind: DEED, arg: mark_of(d.key()) }
+    t.deeds.push(d)
+    .Press { button: plasma.Button.new(title, message) }
+}
+
+/// A number for a text, in the 32 bits that an iPhone has room for. Lists change while somebody looks at
+/// them, so a button says whom it is about, not which place in a list. It is never 0.
+fn mark_of(text: str) -> u64 {
+    let h: u64 = 2166136261
+    for i in 0..text.len() { h = ((h ^ text.byte(i).to_u64()) * 16777619) & 0xffffffff }
+    if h == 0 { 1 } else { h }
+}
+fn to_page(sub: str) -> plasma.Msg { if sub == "" { plasma.Msg { kind: SETTING, arg: TEAMS_PAGE } } else { plasma.Msg { kind: PLACE, arg: mark_of(sub) } } }
+
+/// Every page there is now, by what follows `settings/teams`.
+fn team_pages(m: Model) -> Vec<str> {
+    if m.orgs.user == "" { return [] }
+    let out: Vec<str> = ["/new"]
+    for o in m.orgs.orgs {
+        out.push("/o/${o.id}")
+        for x in ["new", "name"] { if o.owner { out.push("/o/${o.id}/$x") } }
+        out.push("/o/${o.id}/leave")
+        for p in o.people { out.push("/o/${o.id}/p/${p.user}") }
+        for t in o.teams {
+            out.push("/t/${t.id}")
+            for x in ["invite", "name", "delete"] { if o.owner { out.push("/t/${t.id}/$x") } }
+            if t.mine { out.push("/t/${t.id}/leave") }
+            for u in t.people { out.push("/t/${t.id}/p/$u") }
+        }
+    }
+    out
+}
+
+/// What the button with this number does, on the page that is showing, as text for `garden.team.act`.
+/// 0 is the page's first, for tests, which can press only that.
+pub fn Model.deed(m: Model, arg: u64) -> str {
+    if m.view != SETTINGS || m.settings != TEAMS_PAGE { return "" }
+    let s = plasma.Screen.new(NAME, plasma.Primary.none())
+    for d in teams_page(m, mut s).deeds { if arg == 0 || mark_of(d.key()) == arg { return d.key() } }
+    ""
+}
+/// Whether something can be typed on the page that is showing. It isn't drawn again meanwhile.
+pub fn Model.teams_form(m: Model) -> bool {
+    m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
+}
+
+fn teams_title(m: Model) -> str {
+    let p = m.sub.split("/")
+    if p.len() == 2 { return "New Organization" }
+    if p.len() < 3 { return "Teams" }
+    let last = if p.len() > 3 { p[3].clone() } else { "" }
+    let (i, k) = spot_of(m) ?? return "Teams"
+    let o = m.orgs.orgs[i]
+    let name = if k is .Some(n) { o.teams[n].name.clone() } else { o.name.clone() }
+    match last {
+        "new" => "New Team"
+        "name" => "Rename $name"
+        "invite" => "Invite to $name"
+        "leave" => "Leave $name"
+        "delete" => "Delete $name"
+        "p" => if o.person(p[4]) is .Some(n) { o.people[n].called() } else { "Somebody" }
+        _ => name
+    }
+}
+/// The organization, and the team if it is about one, of the page that is showing.
+fn spot_of(m: Model) -> Option<(u64, Option<u64>)> {
+    let p = m.sub.split("/")
+    if p.len() < 3 { return .None }
+    if p[1] == "t" { let (i, k) = m.orgs.find(p[2]) ?? return .None; return .Some((i, .Some(k))) }
+    .Some((m.orgs.org(p[2]) ?? return .None, .None))
+}
+
+fn refused(m: Model, mut items: Vec<plasma.View>) { if m.team.refused != "" { items.push(.Text { text: titled(m.team.refused), style: .Callout, color: .Bad }) } }
+
+/// A page with one line to type and one button.
+fn form(m: Model, mut t: Teams, title: str, label: str, value: str, hint: str, about: str, button: str, move d: Deed) -> plasma.View {
+    t.form = true
+    let items: Vec<plasma.View> = [.Field { label: label.clone(), value: if m.team.typed != "" { m.team.typed.clone() } else { value.clone() }, hint: hint.clone() }]
+    refused(m, mut items)
+    items.push(t.press(button, d))
+    items.push(plasma.note(about))
+    .Group { title: title.clone(), items }
+}
+
+fn teams_page(m: Model, mut s: plasma.Screen) -> Teams {
+    let t = Teams {}
+    if m.team.hub == "" {
+        s.body.push(plasma.text("Not signed in", .Title2))
+        s.body.push(plasma.note("Teams are kept by a server. Sign in at yours first, on the Server page."))
+        return t
+    }
+    if m.orgs.user == "" {
+        s.body.push(plasma.text("No teams to show", .Title2))
+        s.body.push(plasma.note("${m.team.hub} hasn't said which organizations and teams you have. An older server knows none."))
+        return t
+    }
+    if m.sub == "" { all_teams(m, mut t, mut s); return t }
+    if m.sub == "/new" {
+        s.body.push(form(m, mut t, "New Organization", "Its name", "", "Riverside Shop", "You own it. It holds teams and people; you add both next.", "Create Organization", Deed { verb: "new-org", at: "" }))
+        return t
+    }
+    let (i, k) = spot_of(m) ?? return t
+    let o = m.orgs.orgs[i]
+    let p = m.sub.split("/")
+    let last = if p.len() > 3 { p[3].clone() } else { "" }
+    if k is .Some(n) { team_place(m, o, o.teams[n], last, if p.len() > 4 { p[4] } else { "" }, mut t, mut s) } else { org_place(m, o, last, if p.len() > 4 { p[4] } else { "" }, mut t, mut s) }
+    t
+}
+
+fn team_link(m: Model, x: garden.core.OrgTeam) -> plasma.View {
+    let here = x.id == m.place
+    let note = "${count(x.people.len(), "person", "people")}${if here { " · shows on this device" } else if x.mine { "" } else { " · you aren't in it" }}"
+    .Link { title: x.name.clone(), note, symbol: if here { .Check } else { .People }, color: if here { .Good } else { .Secondary }, spoken: .Decorative, message: to_page("/t/${x.id}") }
+}
+fn person_link(m: Model, p: garden.core.OrgPerson, sub: str) -> plasma.View {
+    let note = "${if p.owner { "Owner" } else { "Member" }}${if p.user == m.orgs.user { " · you" } else { "" }}"
+    .Link { title: p.called(), note, symbol: .Circle, color: .Secondary, spoken: .Decorative, message: to_page("$sub/p/${p.user}") }
+}
+
+fn all_teams(m: Model, mut t: Teams, mut s: plasma.Screen) {
+    let here: Vec<plasma.View> = []
+    let is_in = if m.orgs.find(m.place) is .Some((i, k)) { m.orgs.orgs[i].teams[k].mine } else { false }
+    if is_in {
+        here.push(plasma.text(m.orgs.team_name(m.place), .Headline))
+        here.push(plasma.note("In ${m.orgs.org_name(m.place)}. A device shows one team at a time; open another below to change."))
+    } else {
+        here.push(plasma.text("You aren't in the team that this device showed any more", .Headline))
+        here.push(plasma.note("What is here stays until you choose another team below."))
+    }
+    for v in m.orgs.invitations {
+        let items: Vec<plasma.View> = [plasma.text(v.team, .Headline), plasma.note("${if v.by == "" { "Somebody" } else { v.by.clone() }} invites you to this team of ${v.org}. Its people will see your name.")]
+        let yes = t.press("Accept", Deed { verb: "accept", at: v.id.clone() })
+        items.push(.Row { space: .Regular, items: [yes, t.press("Decline", Deed { verb: "decline", at: v.id.clone() })] })
+        s.body.push(.Group { title: "Invitation", items })
+    }
+    refused(m, mut here)
+    s.body.push(.Group { title: "On This Device", items: here })
+    for o in m.orgs.orgs {
+        let items: Vec<plasma.View> = []
+        for x in o.teams { items.push(team_link(m, x)) }
+        if o.teams.is_empty() { items.push(plasma.note("No teams yet")) }
+        items.push(.Link { title: "People and Teams", note: "${count(o.people.len(), "person", "people")}${if o.owner { " · you own it" } else { "" }}", symbol: .List, color: .Secondary, spoken: .Decorative, message: to_page("/o/${o.id}") })
+        s.body.push(.Group { title: o.name.clone(), items })
+    }
+    s.body.push(.Link { title: "New Organization", note: "For another group of people, apart from these", symbol: .Plus, color: .Accent, spoken: .Decorative, message: to_page("/new") })
+}
+
+fn org_place(m: Model, o: garden.core.Org, last: str, user: str, mut t: Teams, mut s: plasma.Screen) {
+    let sub = "/o/${o.id}"
+    match last {
+        "new" => { s.body.push(form(m, mut t, "New Team", "Its name", "", "Web Shop", "It has its own applications, tickets and results. You are in it, and invite others next.", "Create Team", Deed { verb: "new-team", at: o.id.clone() })); return }
+        "name" => { s.body.push(form(m, mut t, "Rename", "The organization's name", o.name, "Riverside Shop", "Everybody in it sees the new name.", "Rename", Deed { verb: "rename-org", at: o.id.clone() })); return }
+        "leave" => {
+            let items: Vec<plasma.View> = [plasma.text("You leave ${o.name} and all its teams. What you did there stays with them. To come back, somebody has to invite you.", .Body)]
+            refused(m, mut items)
+            items.push(t.press("Leave Organization", Deed { verb: "out-org", at: o.id.clone(), who: m.orgs.user.clone() }))
+            s.body.push(.Group { title: "Leave ${o.name}?", items })
+            return
+        }
+        "p" => {
+            let at = o.person(user) ?? return
+            let p = o.people[at]
+            let teams: Vec<str> = []
+            for x in o.teams { if garden.core.among(x.people, user) { teams.push(x.name.clone()) } }
+            s.body.push(.Group { title: p.called(), items: [
+                plasma.text(if p.owner { "Owner" } else { "Member" }, .Headline)
+                plasma.note(if p.owner { "Manages the teams and people of ${o.name}." } else { "Works in the teams they are in." })
+                plasma.note(if teams.is_empty() { "In none of its teams" } else { "In ${garden.core.joined(teams, ", ")}" })
+            ] })
+            let items: Vec<plasma.View> = []
+            refused(m, mut items)
+            if o.owner {
+                if p.owner { items.push(t.press("Make Member", Deed { verb: "member", at: o.id.clone(), who: user.clone() })) } else { items.push(t.press("Make Owner", Deed { verb: "owner", at: o.id.clone(), who: user.clone() })) }
+                if user != m.orgs.user {
+                    items.push(t.press("Take Out of Organization", Deed { verb: "out-org", at: o.id.clone(), who: user.clone() }))
+                    items.push(plasma.note("They lose all its teams at once. What they did stays."))
+                }
+            }
+            if items.len() > 0 { s.body.push(.Group { title: "Change", items }) }
+            return
+        }
+        _ => {}
+    }
+    let teams: Vec<plasma.View> = []
+    for x in o.teams { teams.push(team_link(m, x)) }
+    if o.teams.is_empty() { teams.push(plasma.note("No teams yet")) }
+    if o.owner { teams.push(.Link { title: "New Team", note: "With its own applications, tickets and results", symbol: .Plus, color: .Accent, spoken: .Decorative, message: to_page("$sub/new") }) }
+    s.body.push(.Group { title: "Teams", items: teams })
+    let people: Vec<plasma.View> = []
+    for p in o.people { people.push(person_link(m, p, sub)) }
+    people.push(plasma.note(if o.owner { "To add somebody, open a team and invite them to it." } else { "Owners manage the teams and people." }))
+    s.body.push(.Group { title: "People", items: people })
+    let items: Vec<plasma.View> = []
+    refused(m, mut items)
+    if o.owner { items.push(.Link { title: "Rename", note: o.name.clone(), symbol: .Document, color: .Secondary, spoken: .Decorative, message: to_page("$sub/name") }) }
+    if o.owner && o.teams.is_empty() { items.push(t.press("Delete Organization", Deed { verb: "delete-org", at: o.id.clone() })) }
+    if o.owner && !o.teams.is_empty() { items.push(plasma.note("It can be deleted once it has no teams.")) }
+    if o.people.len() > 1 { items.push(.Link { title: "Leave", note: "And all its teams", symbol: .Back, color: .Secondary, spoken: .Decorative, message: to_page("$sub/leave") }) }
+    if items.len() > 0 { s.body.push(.Group { title: "Organization", items }) }
+}
+
+fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, user: str, mut t: Teams, mut s: plasma.Screen) {
+    let sub = "/t/${x.id}"
+    match last {
+        "invite" => { s.body.push(form(m, mut t, "Invite Somebody", "The name they sign in with", "", "ann", "They see the invitation in Garden, under Settings, Teams, and are in the team once they accept. Somebody of ${o.name} is added at once.", "Invite", Deed { verb: "invite", at: x.id.clone() })); return }
+        "name" => { s.body.push(form(m, mut t, "Rename", "The team's name", x.name, "Web Shop", "Everybody in ${o.name} sees the new name.", "Rename", Deed { verb: "rename-team", at: x.id.clone() })); return }
+        "leave" => {
+            let items: Vec<plasma.View> = [plasma.text("You leave ${x.name} and stay in ${o.name}. What you did there stays with the team.", .Body)]
+            refused(m, mut items)
+            items.push(t.press("Leave Team", Deed { verb: "out-team", at: x.id.clone(), who: m.orgs.user.clone() }))
+            s.body.push(.Group { title: "Leave ${x.name}?", items })
+            return
+        }
+        "delete" => {
+            let items: Vec<plasma.View> = [
+                plasma.text("Its applications, tickets, results, pictures and videos are deleted for all ${count(x.people.len(), "person", "people")} in it. This can't be undone.", .Body)
+                plasma.note("The server's own daily backups keep it for up to 14 days more.")
+            ]
+            refused(m, mut items)
+            items.push(t.press("Delete Team", Deed { verb: "delete-team", at: x.id.clone() }))
+            s.body.push(.Group { title: "Delete ${x.name}?", items })
+            return
+        }
+        "p" => {
+            let at = o.person(user) ?? return
+            let p = o.people[at]
+            let items: Vec<plasma.View> = [plasma.text(p.called(), .Headline), plasma.note("In ${x.name}, a team of ${o.name}")]
+            refused(m, mut items)
+            if o.owner && user != m.orgs.user {
+                items.push(t.press("Take Out of Team", Deed { verb: "out-team", at: x.id.clone(), who: user.clone() }))
+                items.push(plasma.note("The server refuses them from then on. They stay in ${o.name} and its other teams."))
+            }
+            s.body.push(.Group { title: "Person", items })
+            return
+        }
+        _ => {}
+    }
+    let about: Vec<plasma.View> = [plasma.text(x.name, .Headline), plasma.note("A team of ${o.name}")]
+    refused(m, mut about)
+    if x.id == m.place { about.push(plasma.note("This device shows it.")) } else if x.mine {
+        about.push(t.press("Show This Team", Deed { verb: "show", at: x.id.clone() }))
+        about.push(plasma.note("What this device has of ${if m.team.team == "" { "the team before" } else { m.team.team.clone() }} goes off it; the server keeps that. Agents on this machine work in ${x.name} then."))
+    } else { about.push(plasma.note("You aren't in this team, so its work isn't shown to you.")) }
+    s.body.push(.Group { title: "Team", items: about })
+    let people: Vec<plasma.View> = []
+    for u in x.people { if o.person(u) is .Some(n) { people.push(person_link(m, o.people[n], sub)) } }
+    if x.people.is_empty() { people.push(plasma.note("Nobody is in it")) }
+    if o.owner { people.push(.Link { title: "Invite Somebody", note: "By the name they sign in with", symbol: .Plus, color: .Accent, spoken: .Decorative, message: to_page("$sub/invite") }) }
+    s.body.push(.Group { title: "People", items: people })
+    if x.invited.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for v in x.invited {
+            items.push(plasma.text(v.name, .Headline))
+            items.push(plasma.note("Hasn't answered yet"))
+            if o.owner { items.push(t.press("Take Back Invitation", Deed { verb: "uninvite", at: x.id.clone(), who: v.id.clone() })) }
+        }
+        s.body.push(.Group { title: "Invited", items })
+    }
+    let items: Vec<plasma.View> = []
+    if o.owner { items.push(.Link { title: "Rename", note: x.name.clone(), symbol: .Document, color: .Secondary, spoken: .Decorative, message: to_page("$sub/name") }) }
+    if x.mine { items.push(.Link { title: "Leave", note: "You stay in ${o.name}", symbol: .Back, color: .Secondary, spoken: .Decorative, message: to_page("$sub/leave") }) }
+    if o.owner { items.push(.Link { title: "Delete", note: "With everything in it", symbol: .Trash, color: .Bad, spoken: .Decorative, message: to_page("$sub/delete") }) }
+    if items.len() > 0 { s.body.push(.Group { title: "Manage", items }) }
+}
+
+fn some_orgs() -> garden.core.Orgs {
+    let (ann, bob) = (garden.core.OrgPerson { user: "u", name: "ann", owner: true }, garden.core.OrgPerson { user: "v", name: "bob" })
+    garden.core.Orgs { user: "u", team: "home", invitations: [garden.core.Invitation { id: "i", team: "Ledger", org: "Bank", by: "eve" }], orgs: [
+        garden.core.Org { id: "shop", name: "Riverside Shop", owner: true, people: [ann.clone(), bob.clone()], teams: [
+            garden.core.OrgTeam { id: "home", name: "Tills", mine: true, people: ["u", "v"], invited: [garden.core.Invited { id: "j", name: "carol" }] }
+            garden.core.OrgTeam { id: "web", name: "Web", mine: true, people: ["u"] }
+            garden.core.OrgTeam { id: "van", name: "Vans", people: ["v"] }
+        ] }
+        garden.core.Org { id: "club", name: "Club", people: [garden.core.OrgPerson { user: "u", name: "ann" }, garden.core.OrgPerson { user: "v", name: "bob", owner: true }], teams: [garden.core.OrgTeam { id: "chess", name: "Chess", mine: true, people: ["u", "v"] }] }
+        garden.core.Org { id: "empty", name: "Empty", owner: true, people: [ann] }
+    ] }
+}
+fn body(m: Model) -> str { let odd = plasma.audit(draw(m)); assert odd == []; "${draw(m).body}" }
+fn page_of(m: Model, path: str) -> str { let x = m.clone(); x.go(path); assert x.path() == path; body(x) }
+
+test "the Teams page leads to every organization, team and person, and offers only what one may do" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.go(TEAMS_ROOT)
+    assert body(m).contains("Not signed in")
+    m.team = Team { hub: "garden.example.com", team: "Tills" }
+    assert body(m).contains("No teams to show") && m.deed(0) == ""
+    m.orgs = some_orgs()
+    m.place = "home"
+    let all = body(m)
+    for x in ["Tills", "Web", "Chess", "Club", "Invitation", "eve invites you", "shows on this device"] { assert all.contains(x) }
+    assert m.deed(0) == "accept\ni\n"
+    // Each page is found by its path and by its message, and passes the audit.
+    for sub in team_pages(m) {
+        let x = m.clone()
+        on(mut x, to_page(sub))
+        assert x.path() == "$TEAMS_ROOT$sub" && x.here() == to_page(sub)
+        let _ = page_of(m, x.path())
+        on(mut x, x.here())
+        assert x.path() == "$TEAMS_ROOT$sub"
+    }
+    // An owner manages; a member doesn't.
+    assert page_of(m, "$TEAMS_ROOT/t/home").contains("Take Back Invitation") && page_of(m, "$TEAMS_ROOT/t/home/p/v").contains("Take Out of Team")
+    assert !page_of(m, "$TEAMS_ROOT/t/home/p/u").contains("Take Out")
+    let club = page_of(m, "$TEAMS_ROOT/t/chess")
+    assert club.contains("Show This Team") && club.contains("Leave") && !club.contains("Invite Somebody") && !club.contains("Delete")
+    assert !page_of(m, "$TEAMS_ROOT/o/club/p/v").contains("Make")
+    let y = m.clone()
+    y.go("$TEAMS_ROOT/t/chess/delete")
+    assert y.path() == TEAMS_ROOT
+    assert page_of(m, "$TEAMS_ROOT/o/empty").contains("Delete Organization") && !page_of(m, "$TEAMS_ROOT/o/shop").contains("Delete Organization")
+    // Taken out of the team that shows.
+    m.orgs.orgs[0].teams[0].mine = false
+    m.go(TEAMS_ROOT)
+    assert body(m).contains("any more")
+}
+
+test "a button is about somebody, not about a place in a list" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.team = Team { hub: "garden.example.com" }
+    m.orgs = some_orgs()
+    m.go("$TEAMS_ROOT/t/home")
+    let arg = mark_of("uninvite\nhome\nj")
+    assert m.deed(arg) == "uninvite\nhome\nj"
+    m.orgs.orgs[0].teams[0].invited = [garden.core.Invited { id: "k", name: "zoe" }]
+    assert m.deed(arg) == ""
+    // What was typed and why it was refused show until the person goes elsewhere.
+    m.go("$TEAMS_ROOT/o/shop/new")
+    assert m.teams_form() && m.deed(0) == "new-team\nshop\n"
+    m.team.typed = "web"
+    m.team.refused = "the organization has a team web already"
+    let typed = false
+    for v in draw(m).body { if v is .Group { items, .. } { for x in items { if x is .Field { value, .. } { typed = value == "web" } } } }
+    assert typed && body(m).contains("The organization has")
+    on(mut m, to_page("/o/shop"))
+    assert !m.teams_form() && m.team.refused == "" && m.team.typed == ""
+}

@@ -44,7 +44,7 @@ pub fn main() {
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         let _ = garden.team.fetch_shown(path, first.files_shown())
         plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
-            let ours = match msg.kind { garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.MERGE | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => true, _ => false }
+            let ours = match msg.kind { garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.MERGE | garden.app.SYNC | garden.app.TICK | garden.app.JOIN | garden.app.DECLINE | garden.app.LINK | garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.DEED => true, _ => false }
             // The pictures and videos a page shows come from the server the first time it opens.
             // A page that was opened is said in the log too: a test can't let a browser come to the front.
             if garden.app.pull_request(m, msg) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.mac.browse(page); return }
@@ -54,18 +54,19 @@ pub fn main() {
             // wait a few seconds, and a server that didn't answer gets a minute's peace.
             if msg.kind == garden.app.TICK && now < m.rest_until { return }
             // Drawing again would take away what somebody is writing.
-            if msg.kind == garden.app.TICK && m.editing { return }
+            if msg.kind == garden.app.TICK && (m.editing || m.teams_form()) { return }
             let types = msg.kind == garden.app.HUB || msg.kind == garden.app.SIGNIN
-            let typed = if types { plasma.mac.typed() } else { "" }
+            let deed = msg.kind == garden.app.DEED
+            let typed = if types || deed && m.teams_form() { plasma.mac.typed() } else { "" }
             let saves = msg.kind == garden.app.SAVE || msg.kind == garden.app.SAVE_PLAN
             let saving = if saves && msg.arg < m.board.tickets.len() { "${m.board.tickets[msg.arg].id}\n${plasma.mac.typed()}" } else { "" }
             // Refresh's toast is showing; this is its work.
             let kind = if msg.kind == garden.app.SYNC { garden.app.REFRESH } else { msg.kind }
             let was_ok = m.team.trouble == ""
-            let done = garden.team.act(path, kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else if saves { saving } else if msg.kind == garden.app.OUT { m.device(msg.arg) } else if msg.kind == garden.app.MERGE { m.marking(msg.arg) ?? "" } else { m.path() })
+            let done = garden.team.act(path, kind, if msg.kind == garden.app.LINK { plasma.mac.opened_link() ?? "" } else if types { typed } else if saves { saving } else if deed { "${m.deed(msg.arg)}\n$typed" } else if msg.kind == garden.app.OUT { m.device(msg.arg) } else if msg.kind == garden.app.MERGE { m.marking(msg.arg) ?? "" } else { m.path() })
             if done.page != "" { plasma.mac.browse(done.page) }
             if msg.kind == garden.app.PAGE { return }
-            if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
+            if (types || deed || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
             // Agents on this Mac write to the same database, without a server to say so.
             let local = msg.kind == garden.app.TICK
@@ -73,6 +74,7 @@ pub fn main() {
             if msg.kind == garden.app.TICK && m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = now + pause(m, done.reached, done.page != "") * SECOND; return }
             if done.changed || local || done.reached != (m.team.trouble == "") || m.team.page != "" && done.why != "" {
                 let (at, sort, rising, scenario, past, future, toast) = (m.path(), m.sort, m.rising, m.scenario, m.past.clone(), m.future.clone(), m.toast.clone())
+                let refused = if at.starts_with("settings/teams") { m.team.refused.clone() } else { "" }
                 // A save that didn't take keeps what was written open.
                 let (editing, planning) = (m.editing && (!saves || done.why != ""), m.planning)
                 m = load(path)
@@ -80,7 +82,8 @@ pub fn main() {
                 m.rising = rising
                 m.past = past
                 m.future = future
-                m.go(at)
+                m.go(if done.go != "" { done.go } else { at })
+                if m.path() != at { m.past.push(at) } else if msg.kind == garden.app.TICK { m.team.refused = refused }
                 // The application's own page keeps the scenario that was chosen, if it is still there.
                 if m.spots.len() > 0 && m.spots[m.showing].scenario is .None && !m.all { if scenario is .Some(n) { if n < m.board.apps[m.spots[m.showing].app].scenarios.len() { m.scenario = scenario } } }
                 m.editing = editing
