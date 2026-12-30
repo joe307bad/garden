@@ -96,6 +96,15 @@ pub fn act(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys
                 if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
                 b.keep(before, before.save_ticket(change, .None)?)?
             }
+            // `what` is `Model.marking`'s. The hub hears of it at the next look, so nobody waits for it.
+            garden.app.MERGE => {
+                let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "none was chosen" }
+                let before = b.board()?
+                let id = what[..at].clone()
+                let since = if what[at + 1..] == "" { "" } else { std.time.format_rfc3339(std.sys.Clock.wall()) }
+                b.keep(before, before.mark_merged(id, since)?)?
+                return Done { changed: true, reached: true }
+            }
             garden.app.HUB | garden.app.SIGNIN => { let now: Option<garden.core.Team> = if b.team()? is .Some(j) { .Some(j.team.clone()) } else { .None }; b.join(garden.core.Team.choose(what, now)?)? }
             _ => {}
         }

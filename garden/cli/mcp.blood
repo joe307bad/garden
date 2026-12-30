@@ -235,6 +235,7 @@ fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64, m
     let a = g.apps[g.app(t.app) ?? 0]
     let all = garden.core.standings(a, t, tests)
     let out: str = "${t.name} (${t.id}), for ${a.name}: ${if garden.core.all_passed(all) { "through every gate" } else { "not through every gate" }}\n"
+    if t.merged != "" { out.push("merged: marked so ${t.merged}\n") }
     if t.plan.goal != "" { out.push("goal: ${t.plan.goal}\n") }
     if t.plan.users_see != "" { out.push("what users will see: ${t.plan.users_see}\n") }
     if t.plan.text != "" { out.push("plan:\n${t.plan.text}\n") }
@@ -298,7 +299,7 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
                 let left: Vec<str> = []
                 let all = garden.core.standings(g.apps[i], t, tests)
                 for s in all { if !s.passed { left.push(s.name.clone()) } }
-                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}${all_at_work(g.apps[i], t, tests, machines, at)}\n")
+                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}${if t.merged == "" { "" } else { "; merged" }}${all_at_work(g.apps[i], t, tests, machines, at)}\n")
             }
             return .Some(out)
         }

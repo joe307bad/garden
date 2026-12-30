@@ -146,7 +146,7 @@ garden sync --watch                # sends and fetches until stopped
 The apps have two sections, the same on Mac and iPhone:
 
 - **Apps**: a sidebar of applications, their scenarios and use cases. A use case shows its newest result with its video and screenshots, its Robot test, and the tickets that touch it.
-- **Track**: every ticket and how many gates it has passed, grouped by application. One line of links chooses the applications, only tickets that aren't all green, and the sort. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot.
+- **Track**: every ticket and how many gates it has passed, grouped by application. One line of links chooses the applications, only tickets that aren't all green, only the merged ones, and the sort. To mark a ticket as merged, click it with the right button on a Mac, or drag it to the left on an iPhone; it leaves the list for the whole team, and the same option brings it back. A ticket shows its plan, each gate as passed or not and why, and each AC with its test and screenshot.
 - **A run as it goes on**: a dot sits beside the views, grey while nothing runs. While tests run it is green and ripples. It leads to the results of the use case being tested, with the test's steps as the `.robot` file has them and the one it is on, and the screenshots and video as they are made.
 - **Queues**: one line for each agent that is testing. Only agents testing the same application on the same machine ever wait.
 

@@ -102,31 +102,31 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "e46d1030ad144c1673b9abcad48891bf59d55586"
-      hash: "blake3:9b4b3dcd1c7b3aebeb327dc6f18da7ff1a0085f111712c0a5aea56c59adafbfe"
+      commit: "55d805b27ba431c35b396fd49aca98243234bc66"
+      hash: "blake3:1b721e1dec4467c478864ab66df5bbcf2ff0c20599ba519e967d6cee37bad8a1"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "e46d1030ad144c1673b9abcad48891bf59d55586"
-      hash: "blake3:3d2ff1e8c4ca21bf4250e7fd4fe1500ad22dec2eb0269e0532440dd360f35d05"
+      commit: "55d805b27ba431c35b396fd49aca98243234bc66"
+      hash: "blake3:c8f414db9a24d382e29d9be9a61402bfb0b5cb1b857e78620f4fa0a8bece9594"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_links", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
+      allow_callbacks: ["plasma_draw", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"]
     }
     LockedDep {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "e46d1030ad144c1673b9abcad48891bf59d55586"
-      hash: "blake3:dae01f592c7c12ecb4546f11925210fb0fe60bc2d0bd3061630a2132b15239f2"
+      commit: "55d805b27ba431c35b396fd49aca98243234bc66"
+      hash: "blake3:e8a329dc34aa68a5fbf8480db568fa9374e9605a6ed2dc1badc6b13691acb76e"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_phone_awake", "plasma_phone_ready", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab"]
+      allow_callbacks: ["plasma_phone_awake", "plasma_phone_close", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_yes"]
     }
     LockedDep {
       name: "schedule"

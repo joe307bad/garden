@@ -57,12 +57,13 @@ pub struct Standing { pub gate: str, pub name: str, pub passed: bool, pub why: s
 /// `app` is whose gates it must pass. `cases` are full paths. `head` is the newest commit of the
 /// pull request that Garden knows of; results from any other don't count. `created` is when it was
 /// added and `green` when its gates last all passed, empty while they don't, both as RFC 3339.
+/// `merged` is when somebody said that it is merged, or empty; no gate depends on it.
 @derive(Eq, Show, std.Json)
 pub struct Ticket {
     pub id: str, pub name: str = "", pub app: str = "", pub plan: Plan = Plan {}, pub cases: Vec<str> = []
     pub pr: str = "", pub branch: str = "", pub head: str = "", pub gates: Vec<Gate> = [], pub evidence: Vec<Evidence> = []
     pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
-    pub created: str = "", pub green: str = ""
+    pub created: str = "", pub green: str = "", pub merged: str = ""
 }
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
@@ -174,6 +175,13 @@ pub fn Board.rename_ticket(g: Board, id: str, name: str, now: str, code: str = "
         out.tickets[i].id = coded(if had == "" { code.clone() } else { had }, now)
     }
     out.check()?
+    out
+}
+/// Says that a ticket is merged since `at`, or with `at` empty that it isn't. Nothing else of it changes.
+pub fn Board.mark_merged(g: Board, id: str, at: str) -> Board fails { Invalid } {
+    let out = g.clone()
+    let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
+    if at == "" || out.tickets[i].merged == "" { out.tickets[i].merged = at.clone() }
     out
 }
 pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {

@@ -48,6 +48,15 @@ An agent's step shows in the open apps of its team within ten seconds, and goes 
     In The Checkout    sh    ${STEPS}/apps.sh
     Check    devices.sh    target/open/Garden.app    target/phone/Garden.app    com.joebad.garden    target/shots    working
 
+A ticket marked as merged in one app leaves the list in the others within ten seconds
+    [Documentation]    From the Mac to the iPhone and back, and later when the hub was away. Needs Postgres and Java.
+    [Tags]    case:garden/team/merged
+    Needs A Mac
+    Stay Behind
+    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    ${STEPS}/apps.sh
+    Check    devices.sh    target/open/Garden.app    target/phone/Garden.app    com.joebad.garden    target/shots    merged
+
 The real apps join a team, sign in, and show what others add
     [Documentation]    The Mac app stays behind everything else, and no key is pressed. Needs Postgres and Java.
     [Tags]    case:garden/apps/phone    case:garden/team/login

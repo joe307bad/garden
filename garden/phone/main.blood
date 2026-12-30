@@ -229,6 +229,13 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
                 redraw(this, "track/${tickets[m.arg].id}", plasma.phone.showing_toast(this))
             }
+            garden.app.MERGE => {
+                let done = garden.team.act(book_path(), m.kind, load().marking(m.arg) ?? return)
+                if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                redraw(this, place(this), plasma.phone.showing_toast(this))
+                // Drawn first; then the hub hears of it.
+                plasma.phone.later(this, plasma.Msg { kind: garden.app.TICK }, 0.5)
+            }
             garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {
                 let typed = plasma.phone.typed(this)
                 let done = garden.team.act(book_path(), m.kind, typed)
