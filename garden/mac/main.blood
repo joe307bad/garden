@@ -26,6 +26,12 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
 
 const SECOND: u64 = 1_000_000_000
 
+/// How many seconds until the next look, from what `m` knows now: few while agents test or say what they
+/// work on, and a minute's peace for a server that wasn't `reached`. `signing` is while a page to sign in is open.
+fn pause(m: garden.app.Model, reached: bool, signing: bool) -> u64 {
+    if !reached { 60 } else if m.lively() { 2 } else if m.team.page != "" || signing { 5 } else if m.team.hub != "" { 4 } else { 7 }
+}
+
 pub fn main() {
     provide { std.sys.Host, plasma.mac.Kit } { provide { garden.team.Trust(garden.team.trusted("")) } {
         let path = book_path()
@@ -61,11 +67,10 @@ pub fn main() {
             if msg.kind == garden.app.PAGE { return }
             if (types || msg.kind == garden.app.SIGNOUT || msg.kind == garden.app.OUT || msg.kind == garden.app.MOVE || msg.kind == garden.app.TRUST) && !done.changed { m.team.typed = typed; m.team.refused = done.why; return }
             if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
-            let rest = now + (if !done.reached { 60 } else if m.lively() { 2 } else if m.team.page != "" || done.page != "" { 5 } else if m.team.hub != "" { 4 } else { 7 }) * SECOND
             // Agents on this Mac write to the same database, without a server to say so.
             let local = msg.kind == garden.app.TICK
             // Drawing again would take away what somebody is typing.
-            if msg.kind == garden.app.TICK && m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = rest; return }
+            if msg.kind == garden.app.TICK && m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() }) { m.rest_until = now + pause(m, done.reached, done.page != "") * SECOND; return }
             if done.changed || local || done.reached != (m.team.trouble == "") || m.team.page != "" && done.why != "" {
                 let (at, sort, rising, scenario, past, future, toast) = (m.path(), m.sort, m.rising, m.scenario, m.past.clone(), m.future.clone(), m.toast.clone())
                 // A save that didn't take keeps what was written open.
@@ -86,7 +91,8 @@ pub fn main() {
             }
             if msg.kind == garden.app.SYNC || msg.kind == garden.app.TICK && m.team.hub != "" { m.synced(msg.kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
             // What was marked is sent at the next look.
-            m.rest_until = if msg.kind == garden.app.MERGE { 0 } else { rest }
+            // How long depends on what this look found: an agent that just started is worth following at once.
+            m.rest_until = if msg.kind == garden.app.MERGE { 0 } else { now + pause(m, done.reached, done.page != "") * SECOND }
         }, .Some(plasma.Msg { kind: garden.app.LINK }))
     } }
 }
