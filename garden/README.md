@@ -99,7 +99,10 @@ Two versions of one application tested at once on one machine would collide over
 
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
 - One version of an application runs at a time. Different applications run side by side.
-- The agent keeps its turn while it edits and reruns, and `end_run` lets the next one go.
+- An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing; that lets the next one go.
+- While it waits, it calls `start_run` again every few minutes. One that hasn't for 10 minutes holds nobody up, and has its place again when it asks.
+- The agent that has the turn is told who waits for it, whenever it calls `start_run` or `add_evidence`.
+- A turn without test activity for 10 minutes passes to an agent that asks for it, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
 - A turn ends by itself when the Garden MCP that holds it stops.
 
 Machines never wait for each other. The queue works without the hub, and is synced so every device can show it.
