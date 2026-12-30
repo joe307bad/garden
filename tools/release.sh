@@ -23,6 +23,8 @@ gh auth status >/dev/null 2>&1 || stop "log in to GitHub first: brew install gh 
 [ -z "$(git status --porcelain)" ] || stop "there are changes that aren't committed"
 git fetch -q --tags origin main; [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || stop "this isn't the newest main: git switch main && git pull"
 
+grep -A3 'url: "https://github.com/joe307bad/plasma.git"' package.lock | grep -q 'ref: "refs/tags/v' || stop "package.lock pins Plasma at a commit: release Plasma, then put its tag in the package.blood of garden/app, mac and phone"
+
 last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); number=${last#v0.0.}
 if [ -z "$last" ] || [ "$(git rev-parse "$last^{commit}")" != "$(git rev-parse HEAD)" ]; then number=$((${number:-0} + 1)); fi
 export APP_VERSION="0.0.$number"; tag="v$APP_VERSION"; . garden/names.sh; echo "== $APP_NAME $APP_VERSION"

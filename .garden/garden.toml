@@ -264,6 +264,11 @@ id = "phone"
 name = "The iPhone app shows the team's newest results"
 
 [[scenario.case]]
+id = "pull-request"
+name = "On Track, the dot of a gate about the pull request opens it"
+about = "In the browser, on a Mac and an iPhone. A ticket without a pull request keeps what its dot did."
+
+[[scenario.case]]
 id = "levels"
 name = "A sidebar shows three levels"
 

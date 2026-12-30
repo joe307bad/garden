@@ -214,6 +214,7 @@ fn go(this: plasma.phone.Obj, m: plasma.Msg, animated: bool) needs { std.sys.Fs,
                 if m.kind == garden.app.TICK && busy && !done.changed && load().team.page != "" { plasma.phone.later(this, m, 5.0) }
             }
             garden.app.PAGE => plasma.phone.browse(garden.team.act(book_path(), m.kind, "").page)
+            garden.app.PULL => if garden.app.pull_request(load(), m) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.phone.browse(page) }
             garden.app.COPY_ID | garden.app.COPY_TITLE => {
                 let model = load()
                 if garden.app.copied(model, m) is .Some(words) { plasma.phone.copy(words) }
