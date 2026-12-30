@@ -23,6 +23,12 @@ struct Start { app: str = "", ticket: str = "", branch: str = "", commit: str = 
 struct End { app: str = "" }
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+struct StartWork { ticket: str, gate: str, agent: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct EndWork { agent: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 struct Hand { ticket: str = "", app: str = "", output: str = "", gate: str = "", number: Option<f64> = .None, picture: str = "", link: str = "" }
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -60,9 +66,12 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             "\"id\":{\"type\":\"string\",\"description\":\"a few words: lower-case letters, digits and hyphens. A new ticket gets a code before it, as in k3f9a-cloud-mcp; the words alone still find it\"},\"name\":{\"type\":\"string\"},\"app\":{\"type\":\"string\",\"description\":\"whose gates it must pass\"},\"goal\":{\"type\":\"string\"},\"users_see\":{\"type\":\"string\",\"description\":\"what people will see when it is done\"},\"criteria\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"acceptance criteria\"},\"ac\":{\"type\":\"string\",\"description\":\"the acceptance criteria as markdown, instead of criteria\"},\"plan\":{\"type\":\"string\",\"description\":\"how it will be done, as markdown; it replaces the whole plan\"},\"mockups\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"cases\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"use cases it adds or changes, as app/scenario/case\"},\"pr\":{\"type\":\"string\",\"description\":\"the pull request's https address\"},\"branch\":{\"type\":\"string\"},\"gates\":{\"description\":\"gates of its own, besides the application's\",\"type\":\"array\",\"items\":{\"type\":\"object\"}}", "\"id\"")?
         tool("diagnose", "Get this machine ready", "Call this before working on an application. Checks everything its checkout's `.garden/garden.toml` says it needs (`[[need]]`), installs what is missing and can be, and says what only a person can do. Give `fix` false to only look. People see the answer in the app, under Diagnostics.",
             "\"app\":{\"type\":\"string\"},\"fix\":{\"type\":\"boolean\",\"description\":\"install what is missing; true if left out\"}", "\"app\"")?
-        tool("start_run", "Take a turn to test", "First gets this machine ready, as `diagnose` does, and says so if it can't. Then asks for this machine's turn to test an application at a version. It answers at once: either it is your turn, with the `robot` options that record the run, or what you wait for; then ask again. Keep the turn while you edit and rerun, and call `end_run` when you are done. Two versions of one application never run at once on a machine.",
+        tool("start_run", "Take a turn to test", "First gets this machine ready, as `diagnose` does, and says so if it can't. Then asks for this machine's turn to test an application at a version. It answers at once: either it is your turn, with the `robot` options that record the run, or what you wait for; then call this again every few minutes, which keeps your place. Ask when you are ready to run tests, not before. Keep the turn for a short fix and a rerun. Call `end_run` as soon as you have handed in the results, and before any longer editing; then ask again when you are ready. A turn without test activity for 10 minutes passes to an agent that asks for it. Two versions of one application never run at once on a machine.",
             "\"app\":{\"type\":\"string\"},$TICKET,\"branch\":{\"type\":\"string\",\"description\":\"the version being tested; this checkout's branch if left out\"},\"commit\":{\"type\":\"string\",\"description\":\"this checkout's commit if left out\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"}", "\"app\"")?
-        tool("end_run", "Give up a turn", "Ends this agent's turn on this machine, so the next may start.", "\"app\":{\"type\":\"string\",\"description\":\"which; all of yours if left out\"}", "")?
+        tool("end_run", "Give up a turn", "Ends this agent's turn on this machine, so the next may start. Call it as soon as you have handed in the results, and before any longer editing, not only when the work is done: `start_run` gives you another turn when you are ready to run tests again.", "\"app\":{\"type\":\"string\",\"description\":\"which; all of yours if left out\"}", "")?
+        tool("start_work", "Say which step you are at", "Says which `gate` of which ticket you are working on now, so everybody sees it: an outline turns around that gate's dot in the apps. Call it whenever you begin on a step, and again for the next one, which ends the one before. It proves nothing and changes no gate. `show_ticket` has the gates' ids in brackets. It ends with `end_work`, or by itself when you are gone.",
+            "$TICKET,\"gate\":{\"type\":\"string\",\"description\":\"the gate's id, such as criteria, scenario, passed or shots\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it; agents that share one session each need their own\"}", "\"ticket\",\"gate\"")?
+        tool("end_work", "Say that you stopped", "Says that you no longer work on the step you gave to `start_work`: it is done, or you wait for somebody.", "\"agent\":{\"type\":\"string\",\"description\":\"which of the agents in this session; all of them if left out\"}", "")?
         tool("add_evidence", "Hand in evidence", "Hands Garden what proves something. `output` is the path of Robot's output.xml: every test in it is recorded, with its pictures and video, at the commit being tested; rerunning one test changes only that test. Or, for a ticket's `gate`: a `number` (a benchmark), a `picture` (an image file), or a `link`: for the gate `shots`, the address of the PR comment that shows the screenshots of the passing scenario; for the gate `pr`, the pull request itself.",
             "$TICKET,\"app\":{\"type\":\"string\"},\"output\":{\"type\":\"string\",\"description\":\"path of output.xml\"},\"gate\":{\"type\":\"string\"},\"number\":{\"type\":\"number\"},\"picture\":{\"type\":\"string\"},\"link\":{\"type\":\"string\"}", "")?
         tool("check_gates", "Check a ticket's gates", "Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket from the evidence. Results from older commits don't count.", TICKET, "\"ticket\"")?
@@ -73,7 +82,7 @@ fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
 
 fn book_path(argv: Vec<str>) -> str needs { std.sys.Env } {
     let given = option(argv, "--db", std.os.env("GARDEN_DB") ?? "")
-    if given != "" { given } else { "${std.os.env("HOME") ?? "."}/.garden/garden.db" }
+    if given != "" { forward(given) } else { "${home()}/.garden/garden.db" }
 }
 fn open(argv: Vec<str>) -> garden.records.Book needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let path = book_path(argv)
@@ -89,11 +98,13 @@ fn tell(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         let book = garden.records.Book.open(book_path(argv))?
         defer book.close()
         let news = garden.team.meet(mut book, 10000, 0)?
-        if !news.joined { return "This machine has no team, so this is only here." }
-        if news.trouble != "" { return "Not at the hub yet (${news.trouble}); it goes with the next change." }
+        if !news.joined { return "Nobody is signed in on this machine, so this is only here." }
+        if news.trouble != "" { return "Not at the server yet (${news.trouble}); it goes with the next change." }
         let left = book.waiting()?
-        if left > 0 { "$left changes haven't reached the hub yet." } else { "The hub has it." }
-    } catch { e => "Not at the hub yet: ${e.why}" }
+        if left > 0 { return "$left changes haven't reached the server yet." }
+        let files = garden.team.send_waiting(mut book, book_path(argv))
+        if files > 0 { "The server has it, but not $files of its pictures and videos yet; they go with the next change, or with `garden sync`." } else { "The server has it." }
+    } catch { e => "Not at the server yet: ${e.why}" }
 }
 
 /// Changes what the team keeps, one agent at a time; each starts from what the last one left.
@@ -126,8 +137,9 @@ fn case_tests(a: garden.core.App, s: garden.core.Scenario, k: garden.core.Case, 
     out
 }
 
-fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> str {
+fn status(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>, now: str) -> str {
     let out: str = ""
+    let tests = garden.core.present(known)
     if g.apps.is_empty() { out.push("No applications yet: add one with save_app.\n") }
     for a in g.apps {
         let (cases, tested, passing, failing): (u64, u64, u64, u64) = (0, 0, 0, 0)
@@ -146,24 +158,30 @@ fn status(g: garden.core.Board, tests: Vec<garden.core.Test>, turns: Vec<garden.
     if !g.tickets.is_empty() { out.push("\nTickets:\n") }
     for t in g.tickets {
         let i = g.app(t.app) ?? continue
-        let all = garden.core.standings(g.apps[i], t, tests)
+        let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
         let n: u64 = 0
         for s in all { if s.passed { n += 1 } }
         out.push("  ${t.name} (${t.id}): $n of ${all.len()} gates\n")
     }
-    out.push(queues(turns, machines))
+    out.push(queues(turns, machines, now))
     out
 }
 
-/// Where a run is: its test, and the step that test is at.
+/// Where a run that goes on is: its test, and the step that test is at.
 fn at_step(l: garden.core.Live) -> str {
-    if !l.running { return "" }
     let i = l.test() ?? return ", starting"
     let x = l.tests[i]
     ", at test ${i + 1} of ${l.tests.len()}, ${x.name}${if x.step < x.steps.len() { ", step ${x.step + 1} of ${x.steps.len()}: ${x.steps[x.step]}" } else { "" }}"
 }
 
-fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> str {
+/// What happens in a turn that is held: where its run is, or how long nothing has run.
+fn doing(t: garden.core.Turn, now: str) -> str {
+    if t.started == "" { return "" }
+    if t.reporting(now) { return at_step(t.live) }
+    if t.quiet(now) is .Some(s) { ", last test activity ${garden.core.span(s)} ago" } else { "" }
+}
+
+fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>, now: str) -> str {
     let names: Vec<str> = []
     for m in machines { names.push(m.name.clone()) }
     for t in turns { if !garden.core.among(names, t.machine) { names.push(t.machine.clone()) } }
@@ -174,7 +192,7 @@ fn queues(turns: Vec<garden.core.Turn>, machines: Vec<garden.core.Machine>) -> s
         let seen: str = ""
         for m in machines { if m.name == n { seen = m.at.clone() } }
         out.push("  $n${if seen == "" { "" } else { ", last heard from $seen" }}: ${if q.is_empty() { "nothing" } else { "" }}\n")
-        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}${at_step(t.live)}\n") }
+        for t in q { out.push("    ${if t.started == "" { "waiting" } else { "running" }}: ${t.app} ${t.branch} ${short(t.commit)}${if t.ticket == "" { "" } else { " for ${t.ticket}" }}${if t.agent == "" { "" } else { " by ${t.agent}" }}, since ${if t.started == "" { t.asked } else { t.started }}${doing(t, now)}\n") }
     }
     out
 }
@@ -209,18 +227,32 @@ fn show(g: garden.core.Board, tests: Vec<garden.core.Test>, p: garden.core.Path)
     out
 }
 
-fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -> str requires i < g.tickets.len() {
+/// Who works on a gate now, to say after it.
+fn at_work(t: garden.core.Ticket, gate: str, machines: Vec<garden.core.Machine>, at: str) -> str {
+    let who = t.workers(gate, machines, at)
+    if who.is_empty() { "" } else { "in progress by ${garden.core.joined(who, " and ")}" }
+}
+/// The same for all its gates, on one line.
+fn all_at_work(a: garden.core.App, t: garden.core.Ticket, tests: Vec<garden.core.Test>, machines: Vec<garden.core.Machine>, at: str) -> str {
+    let out: str = ""
+    for s in garden.core.standings(a, t, tests) { let who = at_work(t, s.gate, machines, at); if who != "" { out.push("; ${s.name} $who") } }
+    out
+}
+
+fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec<garden.core.Recording>, i: u64, machines: Vec<garden.core.Machine>, at: str) -> str requires i < g.tickets.len() {
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? 0]
+    let tests = garden.core.own_tests(t, known, runs)
     let all = garden.core.standings(a, t, tests)
     let out: str = "${t.name} (${t.id}), for ${a.name}: ${if garden.core.all_passed(all) { "through every gate" } else { "not through every gate" }}\n"
+    if t.merged != "" { out.push("merged: marked so ${t.merged}\n") }
     if t.plan.goal != "" { out.push("goal: ${t.plan.goal}\n") }
     if t.plan.users_see != "" { out.push("what users will see: ${t.plan.users_see}\n") }
     if t.plan.text != "" { out.push("plan:\n${t.plan.text}\n") }
     if t.pr != "" { out.push("pull request: ${t.pr}${if t.head == "" { "" } else { ", newest commit ${short(t.head)}" }}\n") }
     if t.branch != "" { out.push("branch: ${t.branch}\n") }
     out.push("gates:\n")
-    for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}\n") }
+    for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}${{ let who = at_work(t, s.gate, machines, at); if who == "" { "" } else { "; $who" } }}\n") }
     if !t.plan.criteria.is_empty() { out.push("acceptance criteria:\n") }
     for c in t.plan.criteria {
         out.push("  ${c.id}: ${c.text}\n")
@@ -233,7 +265,9 @@ fn describe_ticket(g: garden.core.Board, tests: Vec<garden.core.Test>, i: u64) -
 }
 
 /// One tool call: what to say, or why not. Bad arguments are answers too, so an agent can correct itself.
-fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+fn answer(argv: Vec<str>, mut given: Vec<Given>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, std.json.Bad } {
+    let ask_for = gate(argv, 20)
+    if ask_for != "" { return ask_for }
     // What somebody has just written in a plan's file counts before anything else is done.
     if call.name == "show_ticket" || call.name == "save_ticket" { let _ = try plans_once(argv, here()) }
     if read(argv, call)? is .Some(said) { return said }
@@ -241,9 +275,11 @@ fn answer(argv: Vec<str>, call: mcp.Tool.Call) -> str needs { std.sys.Env, std.s
         "save_app" | "save_scenario" | "save_ticket" | "rename" | "remove" => change(argv, call)?
         "sync_app" => sync_app(argv, call.decode<Sync>()?)?
         "diagnose" => diagnose(argv, call.decode<Diagnose>()?)?
-        "start_run" => start_run(argv, call.decode<Start>()?)?
-        "end_run" => end_run(argv, call.decode<End>()?.app)?
-        "add_evidence" => add_evidence(argv, call.decode<Hand>()?)?
+        "start_run" => start_run(argv, mut given, call.decode<Start>()?)?
+        "end_run" => end_run(argv, mut given, call.decode<End>()?.app)?
+        "start_work" => start_work(argv, call.decode<StartWork>()?)?
+        "end_work" => end_work(argv, call.decode<EndWork>()?.agent)?
+        "add_evidence" => { let x = call.decode<Hand>()?; let before = used(argv, mut given, x)?; let said = add_evidence(argv, given, x)?; "$before$said${others_wait(argv, x)}" }
         "check_gates" => check_gates(argv, call.decode<Which>()?.ticket)?
         _ => fail garden.core.Invalid { at: call.name.clone(), why: "there is no such tool" }
     }
@@ -256,12 +292,15 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
     let book = open(argv)?
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
-    let tests = book.tests() catch { e => fail sorry(e) }
+    let known = book.known_tests() catch { e => fail sorry(e) }
+    let runs = book.recordings() catch { e => fail sorry(e) }
+    let machines = book.machines() catch { e => fail sorry(e) }
+    let at = now()
     match call.name {
-        "status" => return .Some(status(g, tests, book.turns() catch { e => fail sorry(e) }, book.machines() catch { e => fail sorry(e) }))
+        "status" => return .Some(status(g, known, runs, book.turns() catch { e => fail sorry(e) }, machines, at))
         "show" => {
             let p = garden.core.Path.parse(call.decode<Where>()?.path)?
-            let said = show(g, tests, p)?
+            let said = show(g, garden.core.present(known), p)?
             if g.app(p.app) is .Some(i) { if p.scenario == "" { said.push("\n${readiness(g.apps[i], book.machines() catch { e => fail sorry(e) })}") } }
             return .Some(said)
         }
@@ -271,16 +310,16 @@ fn read(argv: Vec<str>, call: mcp.Tool.Call) -> Option<str> needs { std.sys.Env,
             for t in g.tickets {
                 let i = g.app(t.app) ?? continue
                 let left: Vec<str> = []
-                let all = garden.core.standings(g.apps[i], t, tests)
+                let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
                 for s in all { if !s.passed { left.push(s.name.clone()) } }
-                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}\n")
+                out.push("${t.name} (${t.id}): ${all.len() - left.len()} of ${all.len()} gates${if left.is_empty() { "" } else { "; not yet: ${garden.core.joined(left, ", ")}" }}${if t.merged == "" { "" } else { "; merged" }}${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, at)}\n")
             }
             return .Some(out)
         }
         "show_ticket" => {
             let id = call.decode<Which>()?.ticket
             let i = g.ticket(id) ?? fail garden.core.Invalid { at: id, why: "there is no such ticket" }
-            let said = describe_ticket(g, tests, i)
+            let said = describe_ticket(g, known, runs, i, machines, at)
             if g.app(g.tickets[i].app) is .Some(k) { said.push(readiness(g.apps[k], book.machines() catch { e => fail sorry(e) })) }
             return .Some(said)
         }
@@ -369,7 +408,7 @@ fn message_of(a: garden.core.App, commit: str, project: str) -> str needs { std.
         let found = try garden.team.commit_of(s.repo, commit, token())
         match found { .Ok(c) => return c.message.clone(), .Err(_) => {} }
     }
-    let r = run("git log -1 --format=%B ${quote(commit)}", project)
+    let r = git(["log", "-1", "--format=%B", commit.clone()], project)
     if r.code == 0 { r.output.trim().clone() } else { "" }
 }
 
@@ -377,7 +416,11 @@ fn one_of(path: str, ticket: str) fails { garden.core.Invalid } { if (path == ""
 
 // The queue.
 
-fn alive(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } { pid == 0 || run("kill -0 $pid").code == 0 }
+fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    if pid == 0 { return true }
+    // Asked nothing: only whether it is there. Somebody else's says no, but it is there.
+    try { std.sys.Process.kill(pid, 0)?; true } catch { e => e.code != std.os.ESRCH }
+}
 
 /// Turns on this machine whose Garden MCP has gone end by themselves.
 fn tidy(mut book: garden.records.Book, machine: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { garden.records.Error } {
@@ -390,13 +433,82 @@ fn mine(mut book: garden.records.Book, machine: str, app: str) -> Option<garden.
     .None
 }
 
-fn whole(path: str) -> str needs { std.sys.Process, std.sys.Clock } { if path.starts_with("/") { path.clone() } else { "${last_line(run("pwd").output)}/$path" } }
-/// This very program, for the listener to say how a run goes, or `garden` when that can't be told.
-fn own_path() -> str needs { std.sys.Process, std.sys.Clock } {
-    let pid = std.sys.Process.pid()
-    let found = last_line(run("if [ -e /proc/$pid/exe ]; then readlink /proc/$pid/exe; else p=$$(ps -o comm= -p $pid); case $$p in /*) echo \"$$p\" ;; */*) echo \"$$PWD/$$p\" ;; *) command -v \"$$p\" ;; esac; fi").output)
-    if found == "" { "garden" } else { found }
+/// A turn that this process was given, and where its runs put their results. It is kept here after
+/// it is gone from the book: then others needed it, and its agent has to hear that.
+struct Given { turn: garden.core.Turn, folders: Vec<str> = [], told: bool = false }
+
+/// Ends the turns for `app` that another agent holds here and doesn't use: somebody asks for them now.
+fn pass_on(mut book: garden.records.Book, machine: str, app: str, mut left: Vec<garden.core.File>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { garden.records.Error } {
+    let me = std.sys.Process.pid().to_u64()
+    let at = now()
+    for t in book.turns()? {
+        if t.machine != machine || t.app != app || t.pid == me || !t.unused(at) { continue }
+        for f in t.live.files() { left.push(f.clone()) }
+        book.end_turn(t.id)?
+    }
 }
+
+fn is_gone(g: Given, all: Vec<garden.core.Turn>) -> bool { for t in all { if t.id == g.turn.id { return false } }; true }
+
+/// What an agent hears once of each turn of its own that was passed on; for one application, or all.
+fn passed_on(mut given: Vec<Given>, all: Vec<garden.core.Turn>, app: str) -> str {
+    let out: str = ""
+    for i in 0..given.len() {
+        let t = given[i].turn.clone()
+        if given[i].told || app != "" && t.app != app || !is_gone(given[i], all) { continue }
+        given[i].told = true
+        let who: str = "Nobody has it now"
+        for x in all { if x.machine == t.machine && x.app == t.app && x.started != "" { who = "${x.agent} has it now${if x.branch == "" { "" } else { ", for ${x.branch}" }}" } }
+        out.push("Your turn to test ${t.app} was passed on, because it had no test activity for ${garden.core.span(garden.core.PATIENCE)} and others waited. $who. Don't run its tests until start_run gives you another turn.\n")
+    }
+    out
+}
+
+/// Who waits for a turn, for the agent that holds it. Empty if nobody does.
+fn waiting_text(t: garden.core.Turn, all: Vec<garden.core.Turn>, now: str) -> str {
+    let w = t.waited_for(all, now)
+    if w.is_empty() { return "" }
+    let who: Vec<str> = []
+    for x in w { who.push("${x.agent}, for ${garden.core.span(garden.core.since(x.asked, now))}") }
+    "\n${w.len()} ${if w.len() == 1 { "agent waits" } else { "agents wait" }} for your turn to test ${t.app}: ${garden.core.joined(who, "; ")}. If you aren't about to run tests, call end_run now."
+}
+
+/// The application that evidence is about, as far as its arguments say.
+fn about_app(mut book: garden.records.Book, x: Hand) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    if x.app != "" || x.ticket == "" { return x.app.clone() }
+    let g = book.board()?
+    if g.ticket(x.ticket) is .Some(i) { g.tickets[i].app.clone() } else { "" }
+}
+
+/// Handing something in uses a turn. Says so if the turn is no longer there.
+fn used(argv: Vec<str>, mut given: Vec<Given>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let machine = machine_name()
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    let app = about_app(mut book, x) catch { e => fail sorry(e) }
+    let mine_now = mine(mut book, machine, app) catch { e => fail sorry(e) }
+    if mine_now is .Some(t) {
+        let u = t.clone()
+        u.heard = now()
+        book.put_turn(u) catch { e => fail sorry(e) }
+    }
+    passed_on(mut given, book.turns() catch { e => fail sorry(e) }, app)
+}
+
+fn others_wait(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let book = open(argv)?
+        defer book.close()
+        let t = mine(mut book, machine_name(), about_app(mut book, x)?)? ?? return ""
+        if t.started == "" { "" } else { waiting_text(t, book.turns()?, now()) }
+    } catch { _ => "" }
+}
+
+fn whole(path: str) -> str needs { std.sys.Fs } { if is_whole(path) { path.clone() } else { "${forward(std.sys.Fs.resolve(".") ?? ".")}/$path" } }
+/// This very program, for the listener to say how a run goes, or `garden` when that can't be told.
+fn own_path() -> str needs { std.sys.Process } { forward(std.sys.Process.self_path() ?? "garden") }
 
 fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
     let folder = "${std.path.parent(book_path(argv)) ?? "."}/robot"
@@ -409,7 +521,7 @@ fn listener(argv: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
     path
 }
 
-fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn start_run(argv: Vec<str>, mut given: Vec<Given>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let machine = machine_name()
     // Installing can take minutes, so it is done before anything is held that others wait for.
     let before = app_here(argv, x.app)?
@@ -426,49 +538,94 @@ fn start_run(argv: Vec<str>, x: Start) -> str needs { std.sys.Env, std.sys.Fs, s
     let p = places(a)?
     let found = read_tests(a, p.tests)
     let _ = book.found_tests(a.id, found) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
-    let branch = if x.branch != "" { x.branch.clone() } else { last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output) }
-    let commit = if x.commit != "" { x.commit.clone() } else { last_line(run("git rev-parse HEAD", p.project).output) }
+    let branch = if x.branch != "" { x.branch.clone() } else { last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output) }
+    let commit = if x.commit != "" { x.commit.clone() } else { last_line(git(["rev-parse", "HEAD"], p.project).output) }
     book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
     tidy(mut book, machine) catch { e => fail sorry(e) }
+    let left: Vec<garden.core.File> = []
+    pass_on(mut book, machine, a.id, mut left) catch { e => fail sorry(e) }
+    drop_left(argv, mut book, left)?
     let t = match mine(mut book, machine, a.id) catch { e => fail sorry(e) } {
         .Some(t) => { let u = t.clone(); u.branch = branch.clone(); u.commit = commit.clone(); if x.ticket != "" { u.ticket = x.ticket.clone() }; if x.agent != "" { u.agent = x.agent.clone() }; u }
         .None => garden.core.Turn { id: fresh_id(), machine: machine.clone(), app: a.id.clone(), branch: branch.clone(), commit: commit.clone(), ticket: x.ticket.clone(), agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, pid: std.sys.Process.pid().to_u64(), asked: now() }
     }
     let all = book.turns() catch { e => fail sorry(e) }
-    let ahead = t.behind(all)
+    t.heard = now()
+    let ahead = t.behind(all, t.heard)
     if t.started == "" && ahead.is_empty() { t.started = now() }
     book.put_turn(t) catch { e => fail sorry(e) }
+    let lost = passed_on(mut given, book.turns() catch { e => fail sorry(e) }, a.id)
     if t.started == "" {
-        let out = "Not your turn on $machine yet. Waiting for:\n"
+        let out = "${lost}Not your turn on $machine yet. Waiting for:\n"
         for w in ahead { out.push("  ${w.app} ${w.branch} ${short(w.commit)} by ${w.agent}, ${if w.started == "" { "waiting since ${w.asked}" } else { "running since ${w.started}" }}\n") }
-        out.push("Call start_run again in a little while; you keep your place.")
+        out.push("Call start_run again every few minutes until it is your turn: that keeps your place, and takes the turn over if it goes unused. Watching `garden status` does neither.")
         return out
     }
     let at = now()
     let stamp = at[..19].clone().replace(":", "").replace("-", "").replace("T", "-")
     let out = "${std.path.parent(book_path(argv)) ?? "."}/runs/${a.id}-$stamp"
+    keep_given(mut given, t, forward(whole(out)))
     let tests_dir = p.tests.clone()
-    let lines = "It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
+    let lines = "${lost}It is your turn on $machine to test ${a.name} at ${if branch == "" { "" } else { "$branch, " }}${short(commit)}. ${found.len()} tests in $tests_dir.\n"
     lines.push("Run them with Garden's listener, which records a video and screenshots of the windows each test opens:\n")
-    lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}GARDEN_TURN=${t.id} GARDEN_DB=${quote(whole(book_path(argv)))} GARDEN_BIN=${quote(own_path())} robot --listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}\n")
-    lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn while you fix and rerun; call end_run when you are done.")
+    let env = [("GARDEN_TURN", t.id.clone()), ("GARDEN_DB", whole(book_path(argv))), ("GARDEN_BIN", own_path())]
+    let robot = "--listener ${quote("${listener(argv)?}:5")} --outputdir ${quote(out)} ${quote(tests_dir)}"
+    if on_windows() {
+        // For PowerShell; Garden's own quoting is right for it as long as nothing holds a quote.
+        lines.push("  cd ${quote(p.project)}; ")
+        if had.path != "" { lines.push("$$env:PATH = ${quote("${had.path};")} + $$env:PATH; ") }
+        for (k, v) in env { lines.push("$$env:$k = ${quote(v)}; ") }
+    } else {
+        lines.push("  cd ${quote(p.project)} && ${if had.path == "" { "" } else { "PATH=${quote(had.path)}:\"$$PATH\" " }}")
+        for (k, v) in env { lines.push("$k=${quote(v)} ") }
+    }
+    lines.push("robot $robot\n")
+    lines.push("Add `--test NAME` to run one. Then hand in ${quote("$out/output.xml")} with add_evidence. Keep the turn for a short fix and a rerun. Call end_run as soon as you have handed in the results, and before any longer editing. If others ask for it, a turn without test activity for ${garden.core.span(garden.core.PATIENCE)} passes on; Garden doesn't see tests run without its listener, so call start_run again if those take longer.")
+    lines.push(waiting_text(t, all, t.heard))
     lines
 }
 
-fn end_run(argv: Vec<str>, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
+fn end_run(argv: Vec<str>, mut given: Vec<Given>, app: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let machine = machine_name()
     let book = open(argv)?
     defer book.close()
     let left: Vec<garden.core.File> = []
-    let n = end_mine(argv, mut book, machine, app, mut left)?
-    // Pictures of a run that was never handed in go with its turn.
-    if left.len() > 0 {
-        let needed = files_needed(mut book) catch { e => fail sorry(e) }
-        let gone: Vec<str> = []
-        for f in left { if !garden.core.among(needed, f.name) && !garden.core.among(gone, f.name) { gone.push(f.name.clone()) } }
-        garden.team.drop_files(mut book, book_path(argv), gone)
+    let had: Vec<str> = []
+    let n = end_mine(argv, mut book, machine, app, mut left, mut had)?
+    // Those it gave up itself weren't passed on.
+    let kept: Vec<Given> = []
+    for g in given { if !garden.core.among(had, g.turn.id) { kept.push(g.clone()) } }
+    given = kept
+    let lost = passed_on(mut given, book.turns() catch { e => fail sorry(e) }, app)
+    drop_left(argv, mut book, left)?
+    if n > 0 { "${lost}Your turn on $machine has ended; the next may start." } else if lost != "" { lost.trim().clone() } else { "You had no turn on $machine${if app == "" { "" } else { " for $app" }}." }
+}
+
+/// Pictures of a run that was never handed in go with its turn.
+fn drop_left(argv: Vec<str>, mut book: garden.records.Book, left: Vec<garden.core.File>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
+    if left.is_empty() { return }
+    let needed = files_needed(mut book) catch { e => fail sorry(e) }
+    let gone: Vec<str> = []
+    for f in left { if !garden.core.among(needed, f.name) && !garden.core.among(gone, f.name) { gone.push(f.name.clone()) } }
+    garden.team.drop_files(mut book, book_path(argv), gone)
+}
+
+/// Remembers a turn as it was last given, and one more folder for its results.
+fn keep_given(mut given: Vec<Given>, t: garden.core.Turn, folder: str) {
+    for i in 0..given.len() { if given[i].turn.id == t.id { given[i].turn = t.clone(); given[i].folders.push(folder.clone()); return } }
+    given.push(Given { turn: t.clone(), folders: [folder.clone()] })
+}
+
+/// The turn that results in `path` are from, if it was passed on since; or else, without another
+/// turn of its own, the last one that was.
+fn lost_turn(given: Vec<Given>, all: Vec<garden.core.Turn>, app: str, path: str, holds: bool) -> Option<garden.core.Turn> {
+    let last: Option<garden.core.Turn> = .None
+    for g in given {
+        if app != "" && g.turn.app != app || !is_gone(g, all) { continue }
+        for f in g.folders { if path.starts_with("$f/") { return .Some(g.turn.clone()) } }
+        if !holds { last = .Some(g.turn.clone()) }
     }
-    if n == 0 { "You had no turn on $machine${if app == "" { "" } else { " for $app" }}." } else { "Your turn on $machine has ended; the next may start." }
+    last
 }
 
 /// Every file that a recording, a ticket or a run that goes on has.
@@ -480,7 +637,7 @@ fn files_needed(mut book: garden.records.Book) -> Vec<str> needs { std.sys.Fs, s
     out
 }
 
-fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: str, mut left: Vec<garden.core.File>) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: str, mut left: Vec<garden.core.File>, mut had: Vec<str>) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
     let held = lock(argv)?
     defer held.release()
     let n: u64 = 0
@@ -488,6 +645,7 @@ fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: st
         let t = mine(mut book, machine, app) catch { e => fail sorry(e) } ?? break
         for f in t.live.files() { left.push(f.clone()) }
         book.end_turn(t.id) catch { e => fail sorry(e) }
+        had.push(t.id.clone())
         n += 1
     }
     book.seen(garden.core.Machine { name: machine.clone(), system: system(), at: now() }) catch { e => fail sorry(e) }
@@ -495,9 +653,57 @@ fn end_mine(argv: Vec<str>, mut book: garden.records.Book, machine: str, app: st
 }
 
 /// Every turn this process holds ends with it.
-fn leave_queue(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
-    let said = end_run(argv, "") catch { _ => return }
-    if said.starts_with("Your turn") { let _ = tell(argv) }
+fn leave_queue(argv: Vec<str>, mut given: Vec<Given>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let said = end_run(argv, mut given, "") catch { _ => return }
+    if said.contains("has ended; the next may start") { let _ = tell(argv) }
+}
+
+// What agents work on.
+
+fn this_machine() -> garden.core.Machine needs { std.sys.Env, std.sys.Process, std.sys.Clock } { garden.core.Machine { name: machine_name(), system: system(), at: now() } }
+/// This machine as the book has it.
+fn known_machine(mut book: garden.records.Book) -> garden.core.Machine needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let me = this_machine()
+    for x in book.machines() catch { e => fail sorry(e) } { if x.name == me.name { return x.clone() } }
+    me
+}
+
+fn start_work(argv: Vec<str>, x: StartWork) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    let (ticket, gate) = g.step(x.ticket, x.gate)?
+    let me = known_machine(mut book)?
+    // Those of a session that was cut off are over.
+    for w in me.clone().working { if !alive(w.pid) { me = me.finish(w.pid) } }
+    let at = now()
+    let me = me.begin(garden.core.Working { ticket: ticket.clone(), gate: gate.id.clone(), agent: x.agent.trim().clone(), pid: std.sys.Process.pid().to_u64(), since: at.clone(), at })
+    book.working(this_machine(), me.working) catch { e => fail sorry(e) }
+    "Everybody sees that you work on ${gate.name} of $ticket. Call start_work again when you go on to another step, and end_work when you stop."
+}
+
+fn end_work(argv: Vec<str>, agent: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    if stop_work(argv, std.sys.Process.pid().to_u64(), agent.trim())? { "Nobody sees you at work on it any more." } else { "You weren't working on any step." }
+}
+
+/// Takes away what the agents of one Garden MCP work on, and answers whether there was anything.
+fn stop_work(argv: Vec<str>, pid: u64, agent: str = "") -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } { change_work(argv, |m: garden.core.Machine| -> garden.core.Machine { m.finish(pid, agent.clone()) })? }
+/// Says that they still work.
+fn still_work(argv: Vec<str>, pid: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } { let at = now(); change_work(argv, |m: garden.core.Machine| -> garden.core.Machine { m.beat(pid, at.clone()) })? }
+
+fn change_work(argv: Vec<str>, how: garden.core.Machine -> garden.core.Machine) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let book = open(argv)?
+    defer book.close()
+    // Mostly there is nothing to do, and then nobody has to wait for the lock.
+    let was = known_machine(mut book)?
+    if how(was).working == was.working { return false }
+    let held = lock(argv)?
+    defer held.release()
+    let me = how(known_machine(mut book)?)
+    book.working(this_machine(), me.working) catch { e => fail sorry(e) }
+    true
 }
 
 // Evidence.
@@ -510,9 +716,9 @@ fn keep_picture(mut book: garden.records.Book, argv: Vec<str>, path: str, step: 
     shots.push(garden.core.Shot { file: f, step: step.clone(), at_ms })
 }
 
-fn beside(dir: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { "$dir/$path" } }
+fn beside(dir: str, path: str) -> str { if is_whole(path) { path.clone() } else { "$dir/${forward(path)}" } }
 
-fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
+fn add_evidence(argv: Vec<str>, had: Vec<Given>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
     let given: u64 = 0
     for yes in [x.output != "", x.number is .Some(_), x.picture != "", x.link != ""] { if yes { given += 1 } }
     if given != 1 { fail garden.core.Invalid { at: "arguments", why: "give one of `output`, `number`, `picture` and `link`" } }
@@ -521,7 +727,7 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     let text = std.sys.Fs.read_text(x.output) catch { _ => fail garden.core.Invalid { at: x.output.clone(), why: "can't be read" } }
     let found = garden.core.results(text)?
     if found.is_empty() { fail garden.core.Invalid { at: x.output.clone(), why: "has no tests in it" } }
-    let up = std.path.parent(x.output) ?? "."
+    let up = std.path.parent(forward(x.output)) ?? "."
     let dir = if up == "" { "." } else { up.clone() }
     let extra = try { std.json.decode<garden.core.Extra>(std.sys.Fs.read_text("$dir/garden.json")?)? } catch { _ => garden.core.Extra {} }
     let held = lock(argv)?
@@ -530,22 +736,26 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     defer book.close()
     let g = book.board() catch { e => fail sorry(e) }
     let turn = mine(mut book, machine, x.app) catch { e => fail sorry(e) }
+    // Results of a turn that was passed on are of the version it was for, whatever is checked out now.
+    let holds = if turn is .Some(t) { t.started != "" } else { false }
+    if lost_turn(had, book.turns() catch { e => fail sorry(e) }, x.app, forward(whole(x.output)), holds) is .Some(t) { turn = .Some(t) }
     let app_id = if x.app != "" { x.app.clone() } else if turn is .Some(t) { t.app.clone() } else if x.ticket != "" { g.tickets[g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }].app.clone() } else if g.apps.len() == 1 { g.apps[0].id.clone() } else { fail garden.core.Invalid { at: "arguments", why: "which application? give `app`" } }
     let a = g.apps[g.app(app_id) ?? fail garden.core.Invalid { at: app_id, why: "there is no such application" }]
     let p = places(a)?
     let _ = book.found_tests(a.id, read_tests(a, p.tests)) catch { e => fail garden.core.Invalid { at: p.tests.clone(), why: e.why.clone() } }
     let (commit, branch, ticket) = match turn {
         .Some(t) => (t.commit.clone(), t.branch.clone(), if x.ticket != "" { x.ticket.clone() } else { t.ticket.clone() })
-        .None => (last_line(run("git rev-parse HEAD", p.project).output), last_line(run("git rev-parse --abbrev-ref HEAD", p.project).output), x.ticket.clone())
+        .None => (last_line(git(["rev-parse", "HEAD"], p.project).output), last_line(git(["rev-parse", "--abbrev-ref", "HEAD"], p.project).output), x.ticket.clone())
     }
     let tests = book.tests(a.id) catch { e => fail sorry(e) }
+    let here_ = read_tests(a, p.tests)
     let message = message_of(a, commit, p.project)
     let rec = garden.core.Recording { id: fresh_id(), app: a.id.clone(), ticket, commit: commit.clone(), message: message.clone(), branch: branch.clone(), machine: machine.clone(), at: now() }
     let trouble: str = ""
     let (good, bad, pictures, videos): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let skipped: Vec<str> = []
     for f in found {
-        let rel = if f.source.starts_with("${p.tests}/") { f.source[p.tests.len() + 1..].clone() } else { std.path.file_name(f.source) ?? f.source.clone() }
+        let rel = file_of(forward(f.source), p.tests, here_)
         // One that was skipped didn't run, so it says nothing: what was known of it stays. Before 0.0.7
         // Garden took it for a failure, with the same reason; that is taken back.
         if f.skipped {
@@ -574,20 +784,33 @@ fn add_evidence(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs,
     prune(mut book, argv) catch { e => fail sorry(e) }
     let out = "Recorded ${good + bad} tests of ${a.name} at ${short(commit)} on $machine: $good passed, $bad failed; $pictures screenshots, $videos videos."
     if videos < good + bad { out.push(" A test without a video says why on its page.") }
-    if trouble != "" { out.push(" Pictures aren't at the hub yet: $trouble.") }
+    if trouble != "" { out.push(" Pictures aren't at the server yet: $trouble.") }
     if skipped.len() > 0 { out.push("\n${skipped.len()} didn't run, and nothing is recorded of them:"); for x in skipped { out.push(x) } }
     out
 }
 
-/// Keeps the newest run of each test and every run a ticket relies on, and lets the rest go,
+/// A test's file as the application names it: from the top of the tests' folder. Results may come from
+/// another machine, where that folder is somewhere else.
+fn file_of(source: str, folder: str, known: Vec<garden.core.Test>) -> str {
+    if source.starts_with("$folder/") { return source[folder.len() + 1..].clone() }
+    let best = ""
+    for t in known { if t.file.len() > best.len() && source.ends_with("/${t.file}") { best = t.file.clone() } }
+    if best != "" { best } else { std.path.file_name(source) ?? source.clone() }
+}
+
+test "a test is the same one, whichever machine it ran on" {
+    let known: Vec<garden.core.Test> = [garden.core.Test { id: "1", app: "a", name: "x", file: "server.robot" }, garden.core.Test { id: "2", app: "a", name: "x", file: "deep/server.robot" }]
+    assert file_of("/r/tests/deep/server.robot", "/r/tests", known) == "deep/server.robot"
+    assert file_of(forward("D:\\a\\r\\.garden\\tests\\server.robot"), "/r/tests", known) == "server.robot"
+    assert file_of(forward("D:\\a\\tests\\deep\\server.robot"), "/r/tests", known) == "deep/server.robot"
+}
+
+/// Keeps the runs that are still needed, see `garden.core.kept_runs`, and lets the rest go,
 /// with the files only they had.
 fn prune(mut book: garden.records.Book, argv: Vec<str>) needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
-    let keep: Vec<str> = []
-    // A test whose file is missing may come back, and needs its pictures then.
-    for t in book.known_tests()? { if t.last is .Some(o) { keep.push(o.recording.clone()) } }
     let g = book.board()?
-    for t in g.tickets { for r in t.relied { keep.push(r.clone()) } }
     let all = book.recordings()?
+    let keep = garden.core.kept_runs(g.tickets, book.known_tests()?, all, now())
     let needed: Vec<str> = []
     for t in g.tickets { for m in t.plan.mockups { needed.push(m.name.clone()) }; for e in t.evidence { if e.file is .Some(f) { needed.push(f.name.clone()) } } }
     for r in all { if garden.core.among(keep, r.id) { for x in r.tests { for s in x.shots { needed.push(s.file.name.clone()) }; if x.video is .Some(v) { needed.push(v.name.clone()) } } } }
@@ -614,7 +837,7 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
     let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "there is no such ticket" }
     let t = g.tickets[i]
     let a = g.apps[g.app(t.app) ?? fail garden.core.Invalid { at: t.app.clone(), why: "there is no such application" }]
-    let commit = try { last_line(run("git rev-parse HEAD", places(a)?.project).output) } catch { _ => "" }
+    let commit = try { last_line(git(["rev-parse", "HEAD"], places(a)?.project).output) } catch { _ => "" }
     let e = garden.core.Evidence { gate: x.gate.clone(), commit, at: now(), machine: machine_name() }
     if x.number is .Some(v) { e.value = v }
     if x.picture != "" { let (f, _) = garden.team.keep_file(mut book, book_path(argv), x.picture, x.gate) catch { err => fail garden.core.Invalid { at: x.picture.clone(), why: err.why.clone() } }; e.file = .Some(f) }
@@ -649,23 +872,81 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
             .Err(e) => note.push(" GitHub didn't say the pull request's newest commit (${e.why}), so the last one known counts.")
         }
     } else if t.branch != "" {
-        let r = run("git rev-parse ${quote("origin/${t.branch}")} 2>/dev/null || git rev-parse ${quote(t.branch)}", where_.project)
+        let r = git(["rev-parse", "--verify", "-q", "origin/${t.branch}"], where_.project)
+        if r.code != 0 { r = git(["rev-parse", "--verify", "-q", t.branch.clone()], where_.project) }
         if r.code == 0 { head = last_line(r.output) }
     }
-    let tests = book.tests() catch { e => fail sorry(e) }
+    let known = book.known_tests() catch { e => fail sorry(e) }
+    let runs = book.recordings() catch { e => fail sorry(e) }
     let after = g.clone()
-    after.tickets[i].head = head
+    after.tickets[i].head = head.clone()
+    // Which tests the commit itself has, for the checkout read here may be of another branch.
+    if head != "" && where_.tests != "" {
+        let there = tests_at(a, where_.tests, head)
+        if !there.is_empty() { after.tickets[i].listed = t.listing(there); after.tickets[i].listed_at = head }
+    }
     let now_t = after.tickets[i].clone()
-    after.tickets[i].standings = garden.core.standings(a, now_t, tests)
+    let own = garden.core.own_tests(now_t, known, runs)
+    after.tickets[i].standings = garden.core.standings(a, now_t, own)
     after.tickets[i].checked = now()
     // When it turned all green: kept while it stays so, and forgotten when a gate fails.
     let green = garden.core.all_passed(after.tickets[i].standings)
     if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }
-    let relied: Vec<str> = []
-    for c in now_t.plan.criteria { for x in garden.core.proving(now_t, c, tests) { if x.last is .Some(o) { if !garden.core.among(relied, o.recording) { relied.push(o.recording.clone()) } } } }
-    after.tickets[i].relied = relied
+    after.tickets[i].relied = garden.core.relied_on(own)
     book.keep(g, after) catch { e => fail sorry(e) }
-    "${describe_ticket(after, tests, i)}${note}"
+    "${describe_ticket(after, known, runs, i, book.machines() catch { e => fail sorry(e) }, now())}${note}"
+}
+
+// Signing in. A cloud machine has no screen, so the agent passes the link on.
+
+/// The server this agent was told to use, or "".
+fn wanted(argv: Vec<str>) -> str needs { std.sys.Env } { option(argv, "--server", std.os.env("GARDEN_SERVER") ?? "") }
+
+/// Goes on with signing in, one process at a time: a login can be fetched only once. Answers whether
+/// this machine is signed in at `url` now.
+fn go_on(argv: Vec<str>, mut book: garden.records.Book, url: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.records.Error } {
+    let held = std.sys.Fs.lock_path_within("${book_path(argv)}.login.lock", std.time.seconds(40)) catch { e => fail garden.records.Error { why: "$e" } }
+    defer held.release()
+    if book.signing_in()? is .Some(_) { return garden.team.finish(mut book, 8000)? }
+    if book.team()? is .Some(j) { j.team.url == url && !garden.team.needs_login(j.trouble) } else { false }
+}
+
+/// What an agent must tell a person before Garden can go on, or "" when it can. `wait` is for how
+/// many seconds it waits for somebody who has the link already.
+fn gate(argv: Vec<str>, wait: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let typed = wanted(argv)
+    try {
+        let book = open(argv)?
+        defer book.close()
+        let now_t = book.team()?
+        // One that no server was named for goes on with what it has.
+        let ended = if now_t is .Some(j) { garden.team.needs_login(j.trouble) } else { false }
+        if typed == "" && !ended { return "" }
+        let url = if typed != "" { garden.team.server_url(typed)? } else if now_t is .Some(j) { j.team.url.clone() } else { "" }
+        if now_t is .Some(j) {
+            if j.team.url == url && !ended { return "" }
+            if j.team.url != url { return "This machine is signed in at ${j.team.host()}, not at $url. Going on would delete everything Garden has here from there. If the person wants that, they run `garden logout` on this machine first." }
+        }
+        let seen = option(argv, "--trust", std.os.env("GARDEN_TRUST") ?? "")
+        if book.signing_in()? is .Some(l) { if l.url == url {
+            let until = std.sys.Clock.now() + wait * 1_000_000_000
+            loop {
+                let there = go_on(argv, mut book, url) catch { _ => false }
+                if there { let _ = garden.team.meet(mut book, 10000, 0)?; return "" }
+                if book.signing_in()? is .None { break }
+                if std.sys.Clock.now() >= until { return asking(url, l.page) }
+                std.sys.Clock.sleep(std.time.seconds(5))
+            }
+        } }
+        if seen != "" { let _: Option<str> = try garden.team.sign_in(mut book, url); garden.team.trust(mut book, url, seen)? }
+        asking(url, garden.team.sign_in(mut book, url)?)
+    } catch {
+        garden.core.Invalid { at, why } => "Garden can't go on: $at $why"
+        garden.records.Error { why } => "Garden can't go on, because nobody is signed in on this machine and ${if why.contains("fingerprint") { "$why. Show this to the person. If they are the same, they start this agent again with GARDEN_TRUST set to that fingerprint." } else { "its server can't be asked for a link: $why" }}"
+    }
+}
+fn asking(url: str, page: str) -> str {
+    "This machine isn't signed in to Garden at $url yet. Show the person this link, and ask them to open it in any browser, sign in and allow Garden:\n\n  $page\n\nIt works once, for ten minutes. Then call this tool again: it goes on by itself, and nothing has to be started again."
 }
 
 /// A headless machine joins its team from GARDEN_HUB, a link with the team's key, kept as a secret.
@@ -678,7 +959,7 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
         defer book.close()
         let now_t = book.team()?
         let same = if now_t is .Some(j) { j.team.url == t.url && j.team.token == t.token } else { false }
-        if !same { book.join(t)? }
+        if !same { let _ = book.join(t)? }
     } catch {
         garden.core.Invalid { at, why } => std.sys.Stdio.eprintln("garden: GARDEN_HUB: $at $why")
         garden.records.Error { why } => std.sys.Stdio.eprintln("garden: GARDEN_HUB: $why")
@@ -687,19 +968,23 @@ fn join_from_env(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio,
 
 fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     join_from_env(argv)
+    // People at a terminal see the link here; an agent gets it as the answer of its first tool.
+    let ask_for = gate(argv, 0)
+    if ask_for != "" { std.sys.Stdio.eprintln("garden: $ask_for") }
     // Keeps the plans' files and the tickets the same, until this ends. Garden works without it too.
     let watcher: Option<std.sys.PipeChild> = try {
         let cmd = std.sys.command(std.sys.Process.self_path()?)
-        for a in ["plans", "--beside", "--db", book_path(argv)] { cmd.args.push(a.clone()) }
+        for a in ["plans", "--beside", "--db", book_path(argv), "--server", wanted(argv), "--of", "${std.sys.Process.pid()}"] { cmd.args.push(a.clone()) }
         .Some(std.sys.spawn_stdin(cmd)?)
     } catch { _ => .None }
+    let given: Vec<Given> = []
     let code = try {
         let session = mcp.Session.new(mcp.Session.Config.new("garden", garden.app.VERSION.clone()), mcp.Catalog.new(tools: tools()?)?)?
         let runner = mcp.stdio.Runner.new()
         while runner.next(mut session)? is .Some(event) {
             match move event {
                 .CallTool(call) => {
-                    let out = try { mcp.Tool.Result.text(answer(argv, call)?) } catch {
+                    let out = try { mcp.Tool.Result.text(answer(argv, mut given, call)?) } catch {
                         garden.core.Invalid { at, why } => mcp.Tool.Result.error("$at: $why")
                         std.json.Bad { at, field, expected, .. } => mcp.Tool.Result.error("the arguments don't fit: expected $expected${if field is .Some(f) { " for `$f`" } else { "" }} at byte $at")
                     }
@@ -713,7 +998,12 @@ fn serve(argv: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Dns, std.sys.Poll, s
         mcp.Error { message, .. } => complain(message)
         mcp.stdio.Error { message, .. } => complain(message)
     }
-    leave_queue(argv)
-    if move watcher is .Some(w) { let _ = try w.close_exit() }
+    leave_queue(argv, mut given)
+    if stop_work(argv, std.sys.Process.pid().to_u64()) catch { _ => false } { let _ = tell(argv) }
+    match move watcher {
+        // Windows doesn't tell it that its input was closed.
+        .Some(w) => if on_windows() { w.abort() } else { let _ = try w.close_exit() }
+        .None => ()
+    }
     code
 }

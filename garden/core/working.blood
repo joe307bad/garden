@@ -1,0 +1,91 @@
+/// Which step of which ticket each agent is at. An agent says so itself, so it proves nothing: a
+/// gate is worked out from evidence alone, whoever works on it.
+namespace garden.core
+
+/// `pid` is the Garden MCP that the agent speaks through, on its machine: when that ends, so does
+/// this. `at` is when that was last known to run. It is told every `BEAT` seconds.
+@derive(Eq, Show, std.Json)
+pub struct Working { pub ticket: str, pub gate: str, pub agent: str = "", pub pid: u64 = 0, pub since: str = "", pub at: str = "" }
+
+/// How often a Garden MCP says that its agents still work, in seconds, and after how long a
+/// silence they are taken to be gone, such as when their machine was turned off.
+pub const BEAT: u64 = 20
+pub const GONE: u64 = 75
+pub fn Working.goes_on(w: Working, now: str) -> bool { now == "" || unix(now) < unix(w.at) + GONE }
+
+/// The agent is at this step now, and no longer at the one before. A Garden MCP may speak for
+/// several agents, by name. One that gives no name speaks for all of that MCP's.
+pub fn Machine.begin(m: Machine, w: Working) -> Machine {
+    let out = m.clone()
+    let mine = w.clone()
+    out.working = []
+    for x in m.working {
+        if x.pid != w.pid || w.agent != "" && x.agent != w.agent { out.working.push(x.clone()); continue }
+        if mine.agent == "" { mine.agent = x.agent.clone() }
+        if x.ticket == w.ticket && x.gate == w.gate { mine.since = x.since.clone() }
+    }
+    if mine.agent == "" { mine.agent = "an agent" }
+    out.working.push(mine)
+    out
+}
+/// The agent stopped, or without a name, every agent of that Garden MCP.
+pub fn Machine.finish(m: Machine, pid: u64, agent: str = "") -> Machine {
+    let out = m.clone()
+    out.working = []
+    for x in m.working { if x.pid != pid || agent != "" && x.agent != agent { out.working.push(x.clone()) } }
+    out
+}
+/// The agents of that Garden MCP still work.
+pub fn Machine.beat(m: Machine, pid: u64, at: str) -> Machine {
+    let out = m.clone()
+    for i in 0..out.working.len() { if out.working[i].pid == pid { out.working[i].at = at.clone() } }
+    out
+}
+
+/// The whole id of a ticket and a gate that it has, or why not.
+pub fn Board.step(g: Board, ticket: str, gate: str) -> (str, Gate) fails { Invalid } {
+    let t = g.tickets[g.ticket(ticket) ?? fail bad(ticket, "there is no such ticket")]
+    let all = g.apps[g.app(t.app) ?? fail bad(ticket, "has no application")].all_gates()
+    for x in t.gates { all.push(x.clone()) }
+    let ids: Vec<str> = []
+    for x in all { if x.id == gate { return (t.id.clone(), x.clone()) }; ids.push(x.id.clone()) }
+    fail bad(gate, "isn't one of the ticket's gates, which are ${joined(ids, ", ")}")
+}
+
+/// Who works on a ticket's gate now, each name once. A ticket that was renamed keeps its code.
+pub fn Ticket.workers(t: Ticket, gate: str, machines: Vec<Machine>, now: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let code = parted(t.id).0
+    for m in machines { for w in m.working {
+        if w.gate != gate || !w.goes_on(now) || among(out, w.agent) { continue }
+        if w.ticket == t.id || code != "" && parted(w.ticket).0 == code { out.push(w.agent.clone()) }
+    } }
+    out
+}
+
+test "an agent is at one step at a time, and stopping takes away only its own" {
+    let m = Machine { name: "mac" }.begin(Working { ticket: "abcd6-go", gate: "criteria", agent: "Claude", pid: 1, since: "1", at: "1" })
+    let m = m.begin(Working { ticket: "abcd6-go", gate: "scenario", pid: 1, since: "2", at: "2" })
+    assert m.working == [Working { ticket: "abcd6-go", gate: "scenario", agent: "Claude", pid: 1, since: "2", at: "2" }]
+    // Saying it again doesn't start it again.
+    assert m.begin(Working { ticket: "abcd6-go", gate: "scenario", pid: 1, since: "3", at: "3" }).working[0].since == "2"
+    let two = m.begin(Working { ticket: "abcd6-go", gate: "scenario", pid: 2, since: "3", at: "3" }).begin(Working { ticket: "abcd6-go", gate: "shots", agent: "Helper", pid: 1, since: "3", at: "3" })
+    assert two.working.len() == 3 && two.finish(1).working.len() == 1 && two.finish(1, "Helper").working.len() == 2 && two.finish(3) == two
+    let t = Ticket { id: "abcd6-go" }
+    assert t.workers("scenario", [two.clone()], "") == ["Claude", "an agent"] && t.workers("criteria", [two.clone()], "") == []
+    assert Ticket { id: "abcd6-stay" }.workers("shots", [two.clone()], "") == ["Helper"] && Ticket { id: "bcde7-go" }.workers("shots", [two.clone()], "") == []
+}
+
+test "an agent that went silent is no longer at its step" {
+    let m = Machine { name: "mac" }.begin(Working { ticket: "go", gate: "passed", agent: "Claude", pid: 1, at: "2026-12-27T13:00:00Z" })
+    let t = Ticket { id: "go" }
+    assert t.workers("passed", [m.clone()], "2026-12-27T13:01:14Z") == ["Claude"] && t.workers("passed", [m.clone()], "2026-12-27T13:01:15Z") == []
+    assert t.workers("passed", [m.beat(1, "2026-12-27T13:01:00Z")], "2026-12-27T13:02:00Z") == ["Claude"]
+}
+
+test "only a step that the ticket has can be worked on" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }], tickets: [Ticket { id: "abcd6-go", app: "shop", gates: [Gate { id: "speed", name: "Fast", needs: "number" }] }] }
+    assert g.step("go", "speed")?.0 == "abcd6-go" && g.step("go", "scenario")?.1.name == "Scenario written"
+    assert try { let _ = g.step("go", "nope")?; "" } catch { Invalid { at, why } => "$at $why" } == "nope isn't one of the ticket's gates, which are criteria, scenario, passed, shots, speed"
+    assert try { let _ = g.step("gone", "speed")?; "" } catch { Invalid { at, why } => "$at $why" } == "gone there is no such ticket"
+}

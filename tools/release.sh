@@ -23,6 +23,8 @@ gh auth status >/dev/null 2>&1 || stop "log in to GitHub first: brew install gh 
 [ -z "$(git status --porcelain)" ] || stop "there are changes that aren't committed"
 git fetch -q --tags origin main; [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || stop "this isn't the newest main: git switch main && git pull"
 
+grep -A3 'url: "https://github.com/joe307bad/plasma.git"' package.lock | grep -q 'ref: "refs/tags/v' || stop "package.lock pins Plasma at a commit: release Plasma, then put its tag in the package.blood of garden/app, mac and phone"
+
 last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); number=${last#v0.0.}
 if [ -z "$last" ] || [ "$(git rev-parse "$last^{commit}")" != "$(git rev-parse HEAD)" ]; then number=$((${number:-0} + 1)); fi
 export APP_VERSION="0.0.$number"; tag="v$APP_VERSION"; . garden/names.sh; echo "== $APP_NAME $APP_VERSION"
@@ -40,8 +42,8 @@ echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood 
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
 blood build garden.mac.main -o "$out/garden-mac"
 blood build garden.cli.main -o "$out/garden"
-sh garden/notes.sh "$APP_VERSION" target/release.txt
-sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $APP_FILES
+sh garden/notes.sh "$APP_VERSION" target/release.txt; authorities || stop "macOS lists no certificate authorities"
+sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" device "$out/phone" "$out/icon.png" $PHONE_FILES
 sh target/plasma/mac/bundle.sh "$out/garden-mac" "$APP_NAME" "$APP_ID" "$APP_VERSION" "$number" .garden "$out/mac" "$out/icon.png" $APP_FILES
 
 failed=
@@ -51,7 +53,9 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
   # TestFlight updates its own app; the one on GitHub updates itself.
   rm -rf "$out/download"; mkdir -p "$out/download"; ditto "$out/mac/$APP_NAME.app" "$out/download/$APP_NAME.app"; sh garden/mac/updater.sh "$out/download/$APP_NAME.app" "$out/garden"
   sh target/plasma/mac/release.sh "$out/download/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
-  gh release create "$tag" "$zip" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
+  # `garden` alone for a Mac, which says its version. GitHub adds Linux, Windows, the image and the scripts: release.yml.
+  sh garden/version.sh "$tag"; blood build garden.cli.main -o "$out/garden-macos-arm64"; git checkout -q garden/app/name.blood
+  gh release create "$tag" "$zip" "$out/garden-macos-arm64" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
 fi
 for kind in $kinds; do echo "== TestFlight: $kind"; sh target/plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
 [ -z "$failed" ] || stop "failed:$failed"

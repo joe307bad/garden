@@ -1,0 +1,20 @@
+/// Which certificates vouch for the servers that Garden talks to.
+namespace garden.team
+
+/// The file that lists them. `SSL_CERT_FILE` names one on cloud machines whose proxy opens the
+/// encryption. An iPhone doesn't tell an app which it trusts, so the app brings a list: `carried`.
+/// Without either it is "", and the machine's own count.
+pub fn trusted(carried: str) -> str needs { std.sys.Env } {
+    let named = std.os.env("SSL_CERT_FILE") ?? ""
+    if named != "" { named } else { carried.clone() }
+}
+
+pub layer Trust(file: str): std.sys.TlsRoots needs { std.sys.TlsRoots, std.sys.Fs } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        if file == "" { return std.sys.TlsRoots.system_roots()? }
+        let pem = std.sys.Fs.read_text(file) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, "$file isn't a list of certificates"), std.sys.IoError { .. } => fail std.sys.io(.NotFound, "can't read $file") }
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_bytes(pem)
+        std.sys.RootSource.Pem { bytes }
+    }
+}

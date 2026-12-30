@@ -1,8 +1,14 @@
 ---
-title: "Share with a team"
-order: 8
-description: "A hub in containers keeps every Mac, iPhone, server and cloud agent on the same applications, tickets, results and queues."
+title: "The older hub"
+order: 11
+description: "The hub on Marrow that came before garden serve, for those who still run one."
 ---
+
+<Note>
+
+For a new server, use [Host Garden yourself](/docs/garden/host/). This page is for a hub that already runs. Its links with keys will go away.
+
+</Note>
 
 A **hub** is [Sync](/docs/sync/), a Postgres database, Keycloak for signing in, a store for pictures and videos, and a daily backup, on a machine that is always on. Every Garden that joins shares its applications, tickets, test results, recordings and queues. Each keeps working without the hub, and catches up later.
 
@@ -31,7 +37,7 @@ The hub speaks plain HTTP, so give it an address on a private, encrypted network
 
 People sign in with [Keycloak](https://www.keycloak.org), which is a service of the hub, on the port two after it. Each login is in one team, and sees only that team's applications, tickets and results.
 
-- **iPhone or Mac:** press the gear, choose Team, type the hub's address and port, and press Sign In. A page opens in the browser. Sign in there and allow Garden.
+- **iPhone or Mac:** press the gear, choose Server, type the hub's address and port, and press Sign In. A page opens in the browser. Sign in there and allow Garden.
 - **Command line:** `garden login 100.64.0.1:8447` prints the page to open.
 
 A new hub has one user, `dev` with the password `dev`, in the team `home`.
@@ -62,17 +68,11 @@ Make a link for each device, on the hub's machine:
 sh garden/hub/link.sh my-phone
 ```
 
-- **iPhone or Mac:** install Garden, open the link on that device, press Open in Garden, and agree to join. Team, in Settings, shows how it goes from then on.
+- **iPhone or Mac:** install Garden, open the link on that device, press Open in Garden, and agree to join. Server, in Settings, shows how it goes from then on.
 - **Command line:** `garden join 'LINK'`.
 - **A headless agent:** set `GARDEN_HUB` to the link, kept as a secret, and `GARDEN_MACHINE` to what its queue should be called. `garden mcp` joins by itself when it starts, and sends each change to the hub before a tool answers. The hub must be reachable from where the agent runs, for example over Tailscale.
 
 The link holds a key that works for a year. Whoever has it can read and change what the team shares, so send it as you would a password. One key can't be taken back alone: deleting the `SYNC_KEY` line from `~/.marrow/garden-hub-marrow/settings` and running `up` ends all of them.
-
-## Change the hub's address
-
-The app shows the hub it uses under **Settings > Team > Hub Address**. After a hub has moved, type its new address and port there and press Use This Hub. A device that joined with a link keeps its key, so this works for a hub with the same `SYNC_KEY`. One that signed in is asked to do so again. For a different hub, paste a whole link. On the command line it is `garden join 100.64.0.1:8447`.
-
-What the device has recorded stays on it, and goes to the new hub too.
 
 ## Pictures and videos
 

@@ -41,6 +41,8 @@ const LISTENER: str = r##"# Garden's Robot Framework listener, written by `garde
 # While the screen is locked, as it is with the lid closed, macOS shows nobody a window. Then each
 # application draws pictures of its own windows: see OWN. That needs Xcode's compiler, and an
 # application the tests start themselves, not with `open` or through a shell.
+# A run belongs to a turn in the machine's queue. Without it, no test runs: another version may be
+# tested now.
 import hashlib, json, os, platform, shutil, signal, subprocess, tempfile, threading, time
 
 from robot.libraries.BuiltIn import BuiltIn
@@ -189,6 +191,8 @@ def said(step):
 
 LOCKED = 'the screen was locked, and the application drew no picture of its window: the test must start it directly, and Xcode must be installed'
 
+NO_TURN = "This run's turn in Garden's queue has ended or was passed on: call start_run again, and use the command it gives."
+
 
 class garden_listener:
     ROBOT_LISTENER_API_VERSION = 3
@@ -218,6 +222,7 @@ class garden_listener:
         except Exception:
             pass
         self.live = None
+        self.lost = False
         self.at = None
         self.steps = {}
         # Where the applications under test put the pictures they draw of themselves.
@@ -528,6 +533,12 @@ class garden_listener:
         self.live = {'running': True, 'tests': [{'name': t.name, 'tags': [str(x) for x in t.tags], 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': '', 'why': '', 'shots': [], 'no_video': ''} for t in suite.all_tests]}
         self.places = {t.id: i for i, t in enumerate(suite.all_tests)}
         self.news, self.done = threading.Event(), False
+        # The first time, the answer counts: whether the turn is still there.
+        self.tell()
+        if self.lost:
+            self.live = None
+            self.nothing(suite)
+            return
         self.teller = threading.Thread(target=self.telling, daemon=True)
         self.teller.start()
         self.news.set()
@@ -546,9 +557,23 @@ class garden_listener:
         try:
             with open(path, 'w') as f:
                 json.dump(self.live, f)
-            subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            said = subprocess.run([os.environ.get('GARDEN_BIN') or 'garden', 'progress', self.turn, path], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            self.lost = self.lost or said.returncode == 3
         except Exception:
             pass  # Nobody is watching, then; the test goes on.
+
+    def nothing(self, suite):
+        """Nothing of these tests runs, not even what comes before and after them."""
+        suite.setup = suite.teardown = None
+        for x in suite.suites:
+            self.nothing(x)
+        for x in suite.tests:
+            self.skip(x)
+
+    def skip(self, test):
+        test.setup = test.teardown = None
+        test.body.clear()
+        test.body.create_keyword('BuiltIn.Skip', args=[NO_TURN])
 
     def reach(self, item):
         """The step `item` is, or is inside of. What a step does itself says nothing new."""
@@ -576,6 +601,9 @@ class garden_listener:
     start_while = start_if = start_try = start_group = start_var = start_for
 
     def start_test(self, data, result):
+        # A computer that slept through a run may have lost the turn meanwhile.
+        if self.lost:
+            self.skip(data)
         self.now = {'longname': result.longname, 'shots': [], 'video': '', 'no_video': ''}
         self.started = time.time()
         self.depth = 0

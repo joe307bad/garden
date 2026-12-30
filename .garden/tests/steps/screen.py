@@ -16,6 +16,17 @@ def run(*args, timeout=180, **more):
     return done.stdout
 
 
+def is_locked():
+    import Quartz
+    return (Quartz.CGSessionCopyCurrentDictionary() or {}).get('CGSSessionScreenIsLocked')
+
+
+def is_whole(b):
+    """Whether these are the bounds of an app's window, not of something small beside it. While Mission Control
+    shows, macOS gives every window smaller, in the shape it has; its picture is still taken at its full size."""
+    return b['Height'] > 300 or b['Height'] > 100 and abs(b['Width'] / b['Height'] - 980 / 660) < 0.03
+
+
 def window_picture(pid, path):
     """Photographs the window of a process, and nothing else on the screen. While the screen is locked,
     as with the lid closed, it takes the picture the app draws of itself for Garden's listener. Fails
@@ -24,31 +35,101 @@ def window_picture(pid, path):
     front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     if front and front.processIdentifier() == pid:
         raise AssertionError('the app took over the screen: it is in front of everything')
-    locked = (Quartz.CGSessionCopyCurrentDictionary() or {}).get('CGSSessionScreenIsLocked')
+    locked, refused = is_locked(), None
     own = os.environ.get('GARDEN_OWN_TO', '')
     if locked and not own:
         raise SkipExecution("the screen is locked: only with Garden's listener can a window be seen then")
     for _ in range(40):
         for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID):
-            if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or w['kCGWindowBounds']['Height'] <= 300:
+            if w['kCGWindowOwnerPID'] != pid or w['kCGWindowLayer'] != 0 or not is_whole(w['kCGWindowBounds']):
                 continue
             number = w['kCGWindowNumber']
             if not locked:
-                run('screencapture', '-x', '-o', f'-l{number}', path)
-                return
+                try:
+                    run('screencapture', '-x', '-o', f'-l{number}', path)
+                    return
+                except AssertionError as e:  # a Mac that is very busy refuses now and then
+                    refused = e
+                    continue
             # The newest picture the app drew of this window, whole, once it has settled.
             made = sorted(n for n in os.listdir(own) if n.startswith(f'{number}-') and n.endswith('.png'))
             if len(made) > 1:
                 shutil.copyfile(os.path.join(own, made[-1]), path)
                 return
         time.sleep(0.5)
-    raise AssertionError('no window opened within 20 seconds')
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    seen = [(w['kCGWindowLayer'], int(w['kCGWindowBounds']['Width']), int(w['kCGWindowBounds']['Height'])) for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) if w['kCGWindowOwnerPID'] == pid]
+    raise refused or AssertionError(f'no window within 20 seconds; the app is {state or "gone"}, with windows (layer, width, height) {seen}')
+
+
+def picture(of, path):
+    """Photographs a Mac app's window, by its process id, or a simulated iPhone, by its own."""
+    if str(of).isdigit():
+        window_picture(int(of), path)
+    else:
+        run('xcrun', 'simctl', 'io', of, 'screenshot', path)
+
+
+def pixels(path):
+    """A picture's width, height, and its rows as bytes, four for each pixel."""
+    import Quartz
+    from Foundation import NSURL
+    image = Quartz.CGImageSourceCreateImageAtIndex(Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(path), None), 0, None)
+    wide, high = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    data = bytearray(wide * 4 * high)
+    page = Quartz.CGBitmapContextCreate(data, wide, high, 8, wide * 4, Quartz.CGColorSpaceCreateDeviceRGB(), Quartz.kCGImageAlphaPremultipliedLast)
+    Quartz.CGContextDrawImage(page, Quartz.CGRectMake(0, 0, wide, high), image)
+    Quartz.CGContextFlush(page)
+    data = bytes(data)
+    return wide, high, [data[y * wide * 4:(y + 1) * wide * 4] for y in range(high)]
+
+
+def changed(a, b, inside=None):
+    """The box (left, top, right, bottom) in which two pictures differ, or None. The bar at the top and
+    the bottom, where toasts come and go, don't count, nor does what isn't `inside` a box, if one is given."""
+    (wide, high, one), (w, h, two) = pixels(a), pixels(b)
+    if (wide, high) != (w, h):
+        return (0, 0, wide, high)
+    if inside:
+        left, top, right, bottom = inside
+        wide, one, two = right + 1 - left, [r[left * 4:right * 4 + 4] for r in one[:bottom + 1]], [r[left * 4:right * 4 + 4] for r in two[:bottom + 1]]
+        box = [y for y in range(top, bottom + 1) if one[y] != two[y]]
+        return (left, box[0], right, box[-1]) if box else None
+    rows = [y for y in range(high // 7, high * 4 // 5) if one[y] != two[y]]
+    if not rows:
+        return None
+    across = [x for y in rows for x in range(wide) if one[y][x * 4:x * 4 + 4] != two[y][x * 4:x * 4 + 4]]
+    return (min(across), rows[0], max(across), rows[-1])
+
+
+def small(box):
+    """Whether a box is no bigger than a dot with its outline, 24 points at three pixels each."""
+    return box and box[2] - box[0] < 72 and box[3] - box[1] < 72
+
+
+def wait_until(turning, of, path, within):
+    """Two pictures taken shortly after each other differ only where something moves. Keeps the last, and
+    gives where that is and how long it took."""
+    if turning and str(of).isdigit() and is_locked():
+        raise SkipExecution("the screen is locked: the picture an app draws of itself doesn't show what moves")
+    began, box = time.time(), None
+    while True:
+        seen = time.time() - began
+        picture(of, path + '.a.png')
+        time.sleep(0.25)
+        picture(of, path)
+        box = changed(path + '.a.png', path)
+        os.remove(path + '.a.png')
+        if seen <= max(float(within), 0.5) and (small(box) if turning else box is None):
+            return box, seen
+        if seen > float(within):
+            raise AssertionError(f'after {seen:.0f} seconds, {"nothing the size of a dot turns" if turning else "something still moves"}: {box}')
 
 
 @library(scope='GLOBAL')
 class screen:
     def __init__(self):
-        self.phone = self.app = self.home = None
+        self.phone = self.app = self.home = self.turned = None
 
     def _picture(self, name):
         folder = os.path.join(BuiltIn().get_variable_value('${OUTPUT DIR}'), 'shots')
@@ -62,11 +143,13 @@ class screen:
         lacking = [w for w in words if w not in flat]
         return lacking, flat
 
-    def _until(self, take, name, words):
+    def _until(self, take, name, words, without=''):
         path = self._picture(name)
         for _ in range(6):
             take(path)
             lacking, flat = self._reads(path, words)
+            if without and without.replace(' ', '') in flat.replace(' ', ''):  # it can miss a space
+                lacking = lacking + ['nothing of ' + without]
             if not lacking:
                 break
             time.sleep(1)
@@ -76,9 +159,45 @@ class screen:
             raise AssertionError(f'{name} doesn\'t say {lacking}. It says: {flat}')
 
     @keyword
-    def mac_window_should_say(self, pid, name, *words):
+    def mac_window_should_say(self, pid, name, *words, without=''):
         """Photographs the window of a process, wherever it is on the screen, and reads it."""
-        self._until(lambda path: window_picture(int(pid), path), name, words)
+        self._until(lambda path: window_picture(int(pid), path), name, words, without)
+
+    def _of(self, what):
+        return self.phone if what == 'iphone' else what
+
+    @keyword
+    def a_dot_should_turn(self, what, name, within, elsewhere='no'):
+        """Something the size of a dot, and nothing else, moves in the window of a process, or on the `iphone`.
+        `elsewhere`: not where it did the last time."""
+        path, last, end = self._picture(name), self.turned, time.time() + float(within)
+        while True:
+            box, seen = wait_until(True, self._of(what), path, max(0, end - time.time()))
+            if elsewhere == 'no' or not last or box[0] > last[2] or box[2] < last[0]:
+                break
+            if time.time() > end:
+                raise AssertionError(f'it still turns where it did: {box}')
+        self.turned = box
+        logger.info(f'<img src="shots/{name}.png" width="700px">', html=True)
+        logger.info(f'after {seen:.1f} seconds, {box} moves')
+
+    @keyword
+    def nothing_should_turn(self, what, within=10):
+        wait_until(False, self._of(what), self._picture('still'), within)
+
+    @keyword
+    def an_outline_should_stand_still(self, before, name):
+        """Where the outline turned before, the iPhone shows something as high that wasn't there in the picture `before`."""
+        path = self._picture(name)
+        picture(self.phone, path)
+        logger.info(f'<img src="shots/{name}.png" width="700px">', html=True)
+        box, had = changed(self._picture(before), path, self.turned), self.turned
+        if not box or box[3] - box[1] < (had[3] - had[1]) * 0.9:
+            raise AssertionError(f'there is no outline around the dot at {had}: {box}')
+
+    @keyword
+    def reduce_motion_on_iphone(self, on):
+        run('xcrun', 'simctl', 'spawn', self.phone, 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', on)
 
     @keyword
     def start_iphone(self, app, bundle_id, database):
@@ -95,14 +214,19 @@ class screen:
         support = os.path.join(home, 'Library', 'Application Support')
         os.makedirs(support, exist_ok=True)
         run('cp', database, os.path.join(support, 'garden.db'))
+        BuiltIn().set_suite_variable('${IPHONE DB}', os.path.join(support, 'garden.db'))
 
     @keyword
     def open_iphone_at(self, place):
         """Starts the app at a place, and gives its process id."""
         subprocess.run(['xcrun', 'simctl', 'terminate', self.phone, self.app], capture_output=True)
+        # The simulator adds to a log that is there.
+        log = os.path.join(self.home, 'tmp', 'app.log')
+        if os.path.exists(log):
+            os.remove(log)
         for left in range(5, -1, -1):  # one that has just started can refuse at first
             try:
-                pid = run('xcrun', 'simctl', 'launch', self.phone, self.app, '-PlasmaOpen', place).split()[-1]
+                pid = run('xcrun', 'simctl', 'launch', f'--stderr={log}', self.phone, self.app, '-PlasmaOpen', place).split()[-1]
                 break
             except AssertionError:
                 if not left:
@@ -112,8 +236,14 @@ class screen:
         return pid
 
     @keyword
-    def iphone_should_say(self, name, *words):
-        self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words)
+    def iphone_log(self):
+        """What the app has written since `Open iPhone At`."""
+        with open(os.path.join(self.home, 'tmp', 'app.log'), errors='replace') as f:
+            return f.read()
+
+    @keyword
+    def iphone_should_say(self, name, *words, without=''):
+        self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words, without)
 
     @keyword
     def choose_iphone_row(self, pid, row):
@@ -166,5 +296,20 @@ class screen:
             self.phone = None
 
 
-if __name__ == '__main__':  # screen.py PID PICTURE, for the scripts in this folder
-    window_picture(int(sys.argv[1]), sys.argv[2])
+# For the scripts in this folder: screen.py PID PICTURE, or screen.py turning|quiet PID|IPHONE PICTURE SECONDS
+if __name__ == '__main__':
+    if sys.argv[1] in ('turning', 'quiet'):
+        where, took = wait_until(sys.argv[1] == 'turning', *sys.argv[2:5])
+        print(f'after {took:.1f} seconds')
+    elif sys.argv[1] == 'says':  # says OF PATH WORDS WITHOUT
+        of, path, words, without = sys.argv[2:6]
+        for _ in range(6):
+            picture(of, path)
+            flat = run('swift', os.path.join(HERE, 'words.swift'), path).replace('\n', '').replace(' ', '')
+            if words.replace(' ', '') in flat and without.replace(' ', '') not in flat:
+                break
+            time.sleep(1)
+        else:
+            raise SystemExit(f'{path} should say "{words}" and not "{without}". It says: {flat}')
+    else:
+        window_picture(int(sys.argv[1]), sys.argv[2])

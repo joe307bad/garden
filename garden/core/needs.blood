@@ -41,10 +41,10 @@ fn needs_of(doc: toml.Value) -> Vec<Need> fails { Invalid } {
 }
 
 /// Every folder the needs add to PATH, first first, with `~` as `home`.
-pub fn search_path(all: Vec<Need>, home: str) -> str {
+pub fn search_path(all: Vec<Need>, home: str, between: str = ":") -> str {
     let out: Vec<str> = []
     for n in all { for p in n.path { let x = if p.starts_with("~/") { "$home${p[1..]}" } else { p.clone() }; if !among(out, x) { out.push(x) } } }
-    joined(out, ":")
+    joined(out, between)
 }
 
 /// Why a need isn't met, from how its check ended and what it said. Empty when it is.

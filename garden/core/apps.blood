@@ -31,6 +31,9 @@ pub struct Where { pub git: str = "", pub folder: str = "" }
 @std.Json(deny_unknown_fields)
 pub struct Gate { pub id: str, pub name: str, pub needs: str, pub unit: str = "", pub under: Option<f64> = .None, pub over: Option<f64> = .None }
 
+/// Whether it is about the pull request: the screenshots in it, or the pull request itself.
+pub fn Gate.about_pull(g: Gate) -> bool { g.needs == "posted" || g.id == "pr" && g.needs == "link" }
+
 /// `project` is the code, `tests` the Robot tests, maybe in the same repo.
 /// `gates`: what its tickets must pass; none means the usual ones.
 @derive(Eq, Show, std.Json)
