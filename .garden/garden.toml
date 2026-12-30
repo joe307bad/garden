@@ -81,6 +81,10 @@ id = "live"
 name = "While tests run, everybody sees which step they are at"
 
 [[scenario.case]]
+id = "working"
+name = "An agent says which gate of which ticket it is working on, and everybody sees it"
+
+[[scenario.case]]
 id = "update"
 name = "The Mac app replaces itself with a newer release, and with nothing else"
 
@@ -171,6 +175,10 @@ name = "One file boots the hub on Marrow; it loses nothing, and devices follow i
 [[scenario.case]]
 id = "early"
 name = "The hub comes back after its machine restarts"
+
+[[scenario.case]]
+id = "merged"
+name = "A ticket marked as merged in one app leaves the list in the others"
 
 [[scenario.case]]
 id = "source"
@@ -266,6 +274,10 @@ id = "mac"
 name = "The Mac app shows Apps and Track, with each test's pictures and video"
 
 [[scenario.case]]
+id = "working"
+name = "In Track, an outline turns around the dot of a gate that an agent is working on"
+
+[[scenario.case]]
 id = "settings"
 name = "Settings has the team, diagnostics for the whole system, and what is new in this version"
 about = "A gear opens it. A Mac has the pages in a sidebar; an iPhone lists them first."
@@ -279,6 +291,11 @@ name = "The iPhone app shows the team's newest results"
 id = "pull-request"
 name = "On Track, the dot of a gate about the pull request opens it"
 about = "In the browser, on a Mac and an iPhone. A ticket without a pull request keeps what its dot did."
+
+[[scenario.case]]
+id = "merged"
+name = "A ticket is marked as merged from its line on Track, and a filter shows it"
+about = "A Mac has it in the menu for the right button. An iPhone uncovers it when the line is dragged to the left."
 
 [[scenario.case]]
 id = "levels"

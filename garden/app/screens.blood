@@ -52,10 +52,11 @@ pub fn Release.read(text: str) -> Release {
 }
 
 /// What Track shows on this device: every application, or only the `chosen` ones if any are,
-/// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. `sort` is
+/// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. It shows
+/// either the tickets that aren't merged or, with `merged`, only those that are. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
+pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
@@ -102,7 +103,14 @@ pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
 pub const TRACK_APP: u32 = 29
 pub const TRACK_FOLD: u32 = 30
-pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD }
+pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED }
+/// Shows only the merged tickets, or with `arg` 0 only the others.
+pub const ONLY_MERGED: u32 = 44
+/// Marks a ticket as merged, or takes that back; `arg` is twice the ticket, and one more to mark it.
+/// Like SAVE it needs the disk: see `Model.marking`.
+pub const MERGE: u32 = 45
+/// What MERGE is about: the ticket's id, a line break, and `merged` or nothing.
+pub fn Model.marking(m: Model, arg: u64) -> Option<str> { if arg / 2 < m.board.tickets.len() { .Some("${m.board.tickets[arg / 2].id}\n${if arg % 2 == 1 { "merged" } else { "" }}") } else { .None } }
 const SORTS: [str; 3] = ["Added", "Name", "Progress"]
 const BY_NAME: u64 = 1
 const BY_PROGRESS: u64 = 2
@@ -697,8 +705,15 @@ fn queues(m: Model, mut s: plasma.Screen) {
 }
 
 fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + garden.core.SILENT) }
-/// Whether a run went silent in the last `seconds`: then its dot turns grey, though nothing arrived.
+/// Whether agents test, or say what they work on: then the apps ask for news often.
+pub fn Model.lively(m: Model) -> bool {
+    for x in m.machines { for w in x.working { if w.goes_on(m.now) { return true } } }
+    !m.turns.is_empty()
+}
+/// Whether a run or an agent at work went silent in the last `seconds`: then its dot changes, though
+/// nothing arrived.
 pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
+    for x in m.machines { for w in x.working { let end = unix(w.at) + garden.core.GONE; if unix(m.now) >= end && unix(m.now) < end + seconds { return true } } }
     for t in m.turns { let end = unix(t.live.at) + garden.core.SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
     false
 }
@@ -790,9 +805,9 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         return
     }
     let apps = track_apps(m)
-    let through: u64 = 0
-    for t in m.board.tickets { if t.green != "" { through += 1 } }
-    s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
+    let (of, through): (u64, u64) = (0, 0)
+    for t in m.board.tickets { if in_view(m, t) { of += 1; if t.green != "" { through += 1 } } }
+    s.subtitle = "$through of ${count(of, if m.tracked.merged { "merged ticket" } else { "ticket" }, if m.tracked.merged { "merged tickets" } else { "tickets" })} all green"
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
@@ -800,6 +815,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 0 } else { 1 }) } })
     } }
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
+    line.push(plasma.Toggle { title: "Merged", on: m.tracked.merged, message: plasma.Msg { kind: ONLY_MERGED, arg: if m.tracked.merged { 0 } else { 1 } } })
     for n in 0..SORTS.len() {
         let on = m.tracked.sort == n
         line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, lead: if n == 0 { "Sort by" } else { "" }, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
@@ -812,11 +828,11 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         if mine.is_empty() { continue }
         shown += mine.len()
         let (all, green): (u64, u64) = (0, 0)
-        for t in m.board.tickets { if t.app == app { all += 1; if t.green != "" { green += 1 } } }
+        for t in m.board.tickets { if t.app == app && in_view(m, t) { all += 1; if t.green != "" { green += 1 } } }
         let open = !garden.core.among(m.tracked.folded, app)
         s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine)] })
     }
-    if shown == 0 { s.body.push(plasma.note("No ticket fits what is chosen above.")) }
+    if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
 }
 
 fn app_name(m: Model, id: str) -> str { match m.board.app(id) { .Some(a) => titled(if m.board.apps[a].name == "" { id } else { m.board.apps[a].name }), .None => id.clone() } }
@@ -828,6 +844,9 @@ fn track_apps(m: Model) -> Vec<str> {
     for t in m.board.tickets { if !garden.core.among(out, t.app) { out.push(t.app.clone()) } }
     out
 }
+
+/// Whether a ticket is among those that Track shows now: the merged ones, or the others.
+fn in_view(m: Model, t: garden.core.Ticket) -> bool { (t.merged != "") == m.tracked.merged }
 
 /// How many of a ticket's gates are green, and how many it has.
 fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
@@ -852,7 +871,7 @@ fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
     let rows: Vec<(u64, u64, str)> = []
     for i in 0..m.board.tickets.len() {
         let t = m.board.tickets[i]
-        if t.app != app { continue }
+        if t.app != app || !in_view(m, t) { continue }
         let (n, of) = greens(m, t)
         if m.tracked.unfinished && n == of { continue }
         rows.push((i, match m.tracked.sort { BY_NAME => 0, BY_PROGRESS => if of == 0 { 1000 } else { n * 1000 / of }, _ => unix(t.created) }, if m.tracked.sort == BY_NAME { t.name.lower() } else { "" }))
@@ -894,14 +913,18 @@ fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
             for x in t.standings { if x.gate == id { stood = .Some(x.clone()) } }
             let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else if own { pull } else { to_case })
             let leads = if own { ", opens the pull request" } else { "" }
+            // Whoever works on it says nothing about how it stands, so the dot keeps its colour.
+            let who = t.workers(id, m.machines, m.now)
+            let busy = !who.is_empty()
+            let also = if busy { ", in progress by ${garden.core.joined(who, " and ")}" } else { "" }
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$leads", message, own } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$leads", message, own } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$leads", message, own }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$also$leads", message, busy, own } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$also$leads", message, busy, own } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own }
             } })
         }
         cells.push(.Words { text: ago(m.now, t.created) })
         cells.push(.Words { text: ago(m.now, t.green) })
-        lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i } })
+        lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i }, acts: [plasma.Act { title: "Merged", on: t.merged != "", message: plasma.Msg { kind: MERGE, arg: i * 2 + (if t.merged == "" { 1 } else { 0 }) } }] })
     }
     columns.push(plasma.Column { title: "Added", about: "When the ticket was added" })
     columns.push(plasma.Column { title: "Green", about: "When every step last passed" })
@@ -1228,6 +1251,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
         UNFINISHED => m.tracked.unfinished = msg.arg == 1
+        ONLY_MERGED => m.tracked.merged = msg.arg == 1
         // A new sort starts the way it is most use: newest first, but A to Z and least done first.
         TRACK_SORT => if msg.arg < SORTS.len() { m.tracked.rising = if msg.arg == m.tracked.sort { !m.tracked.rising } else { msg.arg != 0 }; m.tracked.sort = msg.arg }
         TRACK_APP | TRACK_FOLD => {
@@ -1602,6 +1626,26 @@ test "the dot of a gate about the pull request opens it, however the gate stands
 fn own(c: plasma.Cell) -> bool { if c is .Dot { own, .. } { own } else { false } }
 fn said(c: plasma.Cell) -> str { if c is .Dot { spoken, .. } { spoken.clone() } else { "" } }
 
+fn busy(c: plasma.Cell) -> str { if c is .Dot { busy, spoken, .. } { if busy { spoken.clone() } else { "" } } else { "" } }
+
+test "Track says which steps agents are at, and the dots keep their colours" {
+    let (g, tests) = sample()
+    g.tickets[0].standings = [garden.core.Standing { gate: "criteria", name: "AC written", passed: true, why: "2 written" }]
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    m.go("track")
+    let quiet = table(m).1[0].cells.clone()
+    let w = garden.core.Working { ticket: "go", gate: "criteria", agent: "Claude", pid: 1, at: "2026-12-27T13:00:20Z" }
+    m.machines = [garden.core.Machine { name: "mac", working: [w.clone()] }, garden.core.Machine { name: "box", working: [garden.core.Working { ticket: "go", gate: "criteria", agent: "Helper", pid: 1, at: w.at.clone() }, garden.core.Working { ticket: "go", gate: "passed", agent: "Claude", pid: 2, at: w.at.clone() }] }]
+    let cells = table(m).1[0].cells.clone()
+    assert busy(cells[0]) == "passed, in progress by Claude and Helper" && busy(cells[1]) == "" && busy(cells[2]) == "not checked yet, in progress by Claude" && m.lively()
+    for i in 0..cells.len() { assert colour(cells[i]) == colour(quiet[i]) && to(cells[i]) == to(quiet[i]) }
+    assert plasma.audit(draw(m)) == [] && !m.fell_silent(5)
+    // Agents that were cut off are gone after a while, and the page is drawn again then.
+    m.now = "2026-12-27T13:01:36Z"
+    assert busy(table(m).1[0].cells[0]) == "" && m.fell_silent(5) && !m.fell_silent(1) && !m.lively()
+}
+
 test "Back and Forward go through what was shown, and the AC opens to be edited" {
     let (g, tests) = sample()
     let m = Model.new(g, tests)
@@ -1823,6 +1867,51 @@ test "Track groups tickets by application, and any of them can be chosen, folded
     assert tracked(m).len() == 2 && m.tracked.chosen.is_empty() && m.path() == "track" && plasma.audit(draw(m)) == []
     // One that is gone doesn't hide the others.
     m.tracked.chosen = ["gone"]
+    assert tracked(m).len() == 2
+}
+
+/// What can be done with the ticket called `ticket` from its line on Track.
+fn act(m: Model, ticket: str) -> plasma.Act {
+    for v in draw(m).body { if v is .Fold { items, .. } { for x in items { if x is .Table { lines, .. } { for l in lines { if l.title == ticket { assert l.acts.len() == 1; return l.acts[0].clone() } } } } } }
+    plasma.Act { title: "nothing", message: plasma.Msg { kind: 0 } }
+}
+test "a ticket marked as merged leaves Track, and a filter shows those that are" {
+    let passed = garden.core.Standing { gate: "g", name: "G", passed: true, why: "" }
+    let gate = garden.core.Gate { id: "g", name: "G", needs: "criteria" }
+    let g = garden.core.Board {
+        apps: [garden.core.App { id: "shop", name: "Shop", gates: [gate.clone()] }, garden.core.App { id: "blog", name: "Blog", gates: [gate.clone()] }]
+        tickets: [
+            garden.core.Ticket { id: "a", name: "Pay", app: "shop", created: "2026-12-01T00:00:00Z" }
+            garden.core.Ticket { id: "b", name: "Browse", app: "shop", created: "2026-12-02T00:00:00Z", standings: [passed.clone()], green: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "c", name: "Write", app: "blog", created: "2026-12-03T00:00:00Z" }
+        ]
+    }
+    let m = Model.new(g, [])
+    m.go("track")
+    let one = act(m, "Pay")
+    assert one.title == "Merged" && !one.on && one.message == plasma.Msg { kind: MERGE, arg: 1 }
+    // Whatever its gates say, and without changing anything else of it.
+    let before = m.board.tickets[0].clone()
+    let what = m.marking(one.message.arg) ?? "none"
+    assert what == "a\nmerged" && m.marking(99) is .None
+    m.board = m.board.mark_merged("a", "2026-12-04T00:00:00Z")?
+    before.merged = "2026-12-04T00:00:00Z"
+    assert m.board.tickets[0] == before
+    assert tracked(m) == ["Shop, 1 of 1 all green: Browse", "Blog, 0 of 1 all green: Write"] && draw(m).subtitle == "1 of 2 tickets all green"
+    // Only the merged ones, along with the other filters.
+    on(mut m, plasma.Msg { kind: ONLY_MERGED, arg: 1 })
+    assert filters(ONLY_MERGED) && tracked(m) == ["Shop, 0 of 1 all green: Pay"] && draw(m).subtitle == "0 of 1 merged ticket all green" && plasma.audit(draw(m)) == []
+    m.board = m.board.mark_merged("b", "2026-12-05T00:00:00Z")?
+    assert tracked(m) == ["Shop, 1 of 2 all green: Browse, Pay"]
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 1 })
+    assert tracked(m) == ["Shop, 1 of 2 all green, 1 shown: Pay"]
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 0 })
+    // The same option, with a check mark, takes it back.
+    let again = act(m, "Pay")
+    assert again.on && (m.marking(again.message.arg) ?? "none") == "a\n"
+    m.board = m.board.mark_merged("a", "")?.mark_merged("b", "")?
+    assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket is marked as merged yet") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: ONLY_MERGED, arg: 0 })
     assert tracked(m).len() == 2
 }
 

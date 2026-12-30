@@ -1,5 +1,5 @@
 """Stays in an app with Xcode's debugger, whose module only Xcode's own Python has: steps/lines.py starts this.
-usage: xcrun python3 inside.py PID   (a line of JSON in, {"code", "answer"}; a line of JSON out)"""
+usage: xcrun python3 inside.py PID   (a line of JSON in, {"code", "answer", "look"}; a line of JSON out)"""
 import json, subprocess, sys, time
 
 sys.path.insert(0, subprocess.run(['xcrun', 'lldb', '-P'], check=True, capture_output=True, text=True).stdout.strip())
@@ -25,7 +25,17 @@ def go():
     until(lldb.eStateRunning)
 
 
-def ask(code, answer):
+def ask(code, answer, look=''):
+    """With `look`, first waits for what that code finds to be there. Both happen while the app stands still once."""
+    for left in range(9, -1, -1):
+        r = once(code, answer, look)
+        if r is not None:
+            return r
+        time.sleep(0.5)
+    return {'wrong': 'the app shows no such control: ' + look[-260:]}
+
+
+def once(code, answer, look):
     # Only while the app waits for something to do: in the middle of drawing, half of its controls are gone.
     for _ in range(60):
         app.Stop()
@@ -42,8 +52,14 @@ def ask(code, answer):
     how.SetTimeoutInMicroSeconds(20000000)
     # A signal left from stopping the app would interrupt what is asked; this harmless call takes it instead.
     for _ in range(5):
-        if not app.GetThreadAtIndex(0).GetFrameAtIndex(0).EvaluateExpression('(int)getpid()', how).GetError().Fail():
+        if not app.GetThreadAtIndex(0).GetFrameAtIndex(0).EvaluateExpression('(int)usleep(100000)', how).GetError().Fail():
             break
+    frame = app.GetThreadAtIndex(0).GetFrameAtIndex(0)
+    if look:
+        v = frame.EvaluateExpression(look + '(id)((unsigned long)[theFound count] ? @"there" : @"missing")', how)
+        if v.GetObjectDescription() == 'missing':
+            go()
+            return None
     v = app.GetThreadAtIndex(0).GetFrameAtIndex(0).EvaluateExpression(code + answer, how)
     said, bad = v.GetObjectDescription(), v.GetError()
     go()

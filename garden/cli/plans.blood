@@ -1,5 +1,6 @@
 /// Keeps `.garden/plans` in this checkout and the tickets' plans the same. `garden mcp` has one of
-/// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps.
+/// these beside it for as long as it runs, so whoever edits a plan's file sees it in the apps. It
+/// also says every now and then that the agents there still work, and takes that away when they end.
 namespace garden.cli
 
 const PLANS: str = ".garden/plans"
@@ -100,6 +101,7 @@ fn write_plan(path: str, text: str) needs { std.sys.Fs } fails { garden.core.Inv
 fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let (said, turn): (str, u64) = ("", 0)
     let of = std.num.parse_u64(option(argv, "--of", "0")) ?? 0
+    let beat = std.sys.Clock.now()
     loop {
         if at.top != "" {
             let now = try { if plans_once(argv, at)? { let _ = tell(argv) }; "" } catch { garden.core.Invalid { at, why } => "$at: $why" }
@@ -115,13 +117,21 @@ fn watch_beside(argv: Vec<str>, at: Here) -> u8 needs { std.sys.Env, std.sys.Fs,
             } catch { garden.core.Invalid { .. } => (), garden.records.Error { .. } => () }
         }
         let over = if on_windows() { std.sys.Clock.sleep(std.time.seconds(1)); !alive(of) } else { ended(1_000_000_000) }
-        if over { if at.top != "" { let _ = try plans_once(argv, at) }; return 0 }
-        continue
+        if over {
+            // However it ended, also when it was cut off.
+            if of > 0 { if stop_work(argv, of) catch { _ => false } { let _ = tell(argv) } }
+            if at.top != "" { let _ = try plans_once(argv, at) }
+            return 0
+        }
+        if of > 0 && std.sys.Clock.now() - beat > garden.core.BEAT * 1_000_000_000 {
+            beat = std.sys.Clock.now()
+            if still_work(argv, of) catch { _ => false } { let _ = tell(argv) }
+        }
     }
 }
 
 /// `plans`: once, with --watch until stopped, or with --beside until whoever started it ends,
-/// which closes its input.
+/// which closes its input. `--of` is the process that did.
 fn plans(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let at = here()
     let (watch, beside) = (has(argv, "--watch"), has(argv, "--beside"))

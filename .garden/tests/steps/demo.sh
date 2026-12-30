@@ -30,6 +30,7 @@ call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params
   call 3 'save_scenario {"app":"shop","id":"buy","name":"Buy","cases":[{"id":"pay","name":"Pay"}]}'
   call 4 'save_ticket {"id":"go","name":"It sells","app":"shop","criteria":["People can pay"],"cases":["shop/buy/pay"],"branch":"main"}'
   call 7 'save_ticket {"id":"fast","name":"Quick checkout","app":"shop","criteria":["People pay with one press"],"cases":["shop/buy/pay"],"pr":"https://example.com/pull/7"}'
+  call 6 'save_ticket {"id":"ship","name":"Delivery","app":"shop","criteria":["People get it"],"cases":["shop/buy/pay"],"branch":"main"}'
   call 5 'diagnose {"app":"shop"}'
 } | garden mcp > said; grep -q 'MISSING: A licence' said || { cat said >&2; exit 1; }
 # One file holds it all, whatever SQLite still had beside it.
