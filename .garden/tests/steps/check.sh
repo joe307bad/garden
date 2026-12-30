@@ -287,9 +287,9 @@ T
     sh -c "$run" > robot.log 2>&1 || true; [ ! -e ran ] || fail "a test ran without its turn"; has "$(tr '\n' ' ' < robot.log | tr -s ' ')" "call start_run again"
     # Its results are still of the commit they are from, and it hears once who has the turn.
     ran PASS ""; lost=$(ask 3 'add_evidence {"app":"shop","output":"output.xml"}'); has "$lost" "was passed on"; has "$lost" "has it now"; has "$lost" "at $old"
-    hasnt "$(ask 3 'end_run {}')" "passed on"; : > enough; n=0; while garden status | grep -q "running: shop"; do n=$((n+1)); [ $n -lt 300 ] || fail "the turn stays"; sleep 0.1; done
+    hasnt "$(ask 3 'end_run {}')" "passed on"; : > enough; n=0; while garden status | grep -q "running: shop\|waiting: shop"; do n=$((n+1)); [ $n -lt 300 ] || fail "a turn stays: $(garden status)"; sleep 0.1; done
     # start_run and end_run say it too.
-    ask 3 "$first" >/dev/null; back first heard 601; has "$(ask 4 "$second")" "It is your turn"
+    has "$(ask 3 "$first")" "It is your turn"; back first heard 601; has "$(ask 4 "$second")" "It is your turn"
     out=$(ask 3 "$first"); has "$out" "was passed on"; has "$out" "second has it now, for two"; has "$out" "Not your turn"
     back second heard 601; has "$(ask 3 "$first")" "It is your turn"; has "$(ask 4 'end_run {}')" "was passed on"
     told "garden status, while nobody asks for it" "$idle"; told "first hands in results after another agent got its turn" "$lost"; told "first runs its old command" "$(grep -v '^Output\|^Log\|^Report\|^=' robot.log)" ;;
