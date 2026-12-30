@@ -279,7 +279,7 @@ T
     again=$(ask 3 "$first"); has "$again" "$turn"; hasnt "$again" "passed on"; has "$(garden status)" "seconds ago"
     # Many ask at once, and one of them gets it.
     back first heard 725
-    for i in 1 2 3 4 5 6; do { hello; call 1 "start_run {\"app\":\"shop\",\"branch\":\"b$i\",\"agent\":\"agent $i\"}"; while [ ! -e enough ]; do sleep 0.1; done; } | garden mcp > "many$i" & done
+    for i in 1 2 3 4 5 6; do { hello; call 1 "start_run {\"app\":\"shop\",\"branch\":\"b$i\",\"agent\":\"agent $i\"}"; while [ -e tests ] && [ ! -e enough ]; do sleep 0.1; done; } | garden mcp > "many$i" & done
     n=0; until [ "$(cat many? | grep -c '"id":1[,}]')" = 6 ]; do n=$((n+1)); [ $n -lt 300 ] || fail "not all of them were answered: $(cat many?)"; sleep 0.1; done
     [ "$(cat many? | grep -c "It is your turn")" = 1 ] || fail "not one of them got it: $(cat many?)"; [ "$(garden status | grep -c "running: shop")" = 1 ] || fail "two run at once: $(garden status)"
     # The old command runs nothing, and says why.
