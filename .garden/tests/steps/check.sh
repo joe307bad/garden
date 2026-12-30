@@ -203,6 +203,38 @@ M
     # asked about example.org, so the commit last checked stands.
     out=$(agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Screenshots in the PR (shots), no link to the screenshots"
     out=$(agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#comment-1"}' 'check_gates {"ticket":"go"}'); has "$out" "passed: Screenshots in the PR"; has "$out" "for Shop: through every gate" ;;
+  branches) # Two tickets on branches of their own: what is done for one never changes how the other stands.
+    shop; agent 'save_scenario {"app":"shop","id":"buy","name":"Buy","cases":[{"id":"refund","name":"Refund"}]}' \
+      'save_ticket {"id":"refunds","name":"It refunds","app":"shop","criteria":["Money comes back"],"cases":["shop/buy/pay","shop/buy/refund"],"branch":"refunds"}' \
+      'save_ticket {"id":"faster","name":"It is faster","app":"shop","criteria":["Paying is quick"],"cases":["shop/buy/pay"],"branch":"faster"}' >/dev/null
+    git worktree add -q -b refunds "$work/one"; git worktree add -q -b faster "$work/two"
+    printf 'It refunds\n    [Tags]    case:shop/buy/refund\n    Log    refunded\n' >> "$work/one/tests/shop.robot"
+    ( cd "$work/one"; git commit -qam refunds ); ( cd "$work/two"; echo quick > quick; git add quick; git commit -qm faster )
+    # hand FOLDER TICKET PAYS [REFUNDS]: a run there, as Robot would write it, each with a picture of its own.
+    hand() { cd "$work/$1"; date +%s%N > shot.png; echo "$1 $3" >> shot.png
+      { echo "<robot><suite name=\"Shop\" source=\"$PWD/tests/shop.robot\">"
+        for x in "It pays|pay|$3" ${4:+"It refunds|refund|$4"}; do echo "<test name=\"${x%%|*}\"><kw name=\"Log\"><msg level=\"INFO\" html=\"true\">&lt;img src=\"shot.png\"&gt;</msg><status status=\"PASS\"/></kw><tag>case:shop/buy/$(echo "$x" | cut -d'|' -f2)</tag><status status=\"${x##*|}\">no money</status></test>"; done
+        echo "</suite></robot>"; } > output.xml
+      agent 'start_run {"app":"shop"}' "add_evidence {\"app\":\"shop\",\"ticket\":\"$2\",\"output\":\"output.xml\"}" 'end_run {"app":"shop"}'; }
+    # check FOLDER TICKET: asked from that folder. The app and every other way to ask must say the same.
+    check() { out=$(cd "$work/$1"; agent "check_gates {\"ticket\":\"$2\"}"); }
+    is() { has "$(garden tickets)" "$1): $2 of 4 gates"; has "$(garden status)" "$1): $2 of 4 gates"; has "$(agent 'tickets {}')" "$1): $2 of 4 gates"; has "$(garden ticket "$1" || true)" "$([ "$2" = 4 ] && echo ": through every gate" || echo "not through every gate")"; }
+    posted() { check "$1" "$2"; agent "save_ticket {\"id\":\"$2\",\"pr\":\"https://example.org/pull/$1\"}" "add_evidence {\"ticket\":\"$2\",\"gate\":\"shots\",\"link\":\"https://example.org/pull/$1#c\"}" >/dev/null; check "$1" "$2"; }
+    has "$(hand one refunds PASS PASS)" "2 passed, 0 failed"; posted one refunds; has "$out" "through every gate"; hasnt "$out" "not through"; is refunds 4
+    told "It refunds passes every gate on its own branch" "$(garden tickets | grep -v -- '-go)')"; pictures=$(ls "$work/files")
+    # The other branch has no test for refunds. Its agent runs what both have, more than once.
+    has "$(hand two faster PASS)" "1 passed, 0 failed"; is refunds 4
+    posted two faster; hasnt "$out" "not through"; is faster 4; is refunds 4
+    told "Then It is faster runs and is checked on another branch, without the test for refunds" "$(garden tickets | grep -v -- '-go)')"
+    has "$(hand two faster FAIL)" "0 passed, 1 failed"; check two faster; has "$out" "“It pays” failed: no money"; is faster 2; is refunds 4
+    told "And then its test fails there" "$(garden tickets | grep -v -- '-go)')"
+    # Asked from the other branch's folder, the answer is the same, and its pictures are all there.
+    check two refunds; hasnt "$out" "not through"; is refunds 4; for f in $pictures; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
+    # At its own commit a failure still counts, and after a new commit nothing older does.
+    hand one refunds PASS FAIL >/dev/null; check two refunds; has "$out" "“It refunds” failed"; is refunds 2
+    hand one refunds PASS PASS >/dev/null; check two refunds; is refunds 4
+    ( cd "$work/one"; git commit -q --allow-empty -m more ); agent 'save_ticket {"id":"refunds","pr":""}' >/dev/null; check two refunds
+    has "$out" "“It refunds” last ran on"; is refunds 2; told "A new commit on its own branch still asks for new runs" "$(garden ticket refunds | grep 'passed:')" ;;
   wrong) # An agent in the wrong folder, or on a branch without the tests, wipes no result or picture.
     # Shop doesn't say which repository it is in, so any checkout is taken for it.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null

@@ -129,6 +129,10 @@ id = "newest"
 name = "Gates count only results from the pull request's newest commit"
 
 [[scenario.case]]
+id = "branches"
+name = "A ticket keeps its gates while other branches run the same tests, or don't have them"
+
+[[scenario.case]]
 id = "number"
 name = "A benchmark is a gate with a number and a limit"
 

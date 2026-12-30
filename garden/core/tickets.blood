@@ -58,12 +58,14 @@ pub struct Standing { pub gate: str, pub name: str, pub passed: bool, pub why: s
 /// pull request that Garden knows of; results from any other don't count. `created` is when it was
 /// added and `green` when its gates last all passed, empty while they don't, both as RFC 3339.
 /// `merged` is when somebody said that it is merged, or empty; no gate depends on it.
+/// `listed` is the tests for it that commit `listed_at` has, and `relied` the recordings its results are from.
 @derive(Eq, Show, std.Json)
 pub struct Ticket {
     pub id: str, pub name: str = "", pub app: str = "", pub plan: Plan = Plan {}, pub cases: Vec<str> = []
     pub pr: str = "", pub branch: str = "", pub head: str = "", pub gates: Vec<Gate> = [], pub evidence: Vec<Evidence> = []
     pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
     pub created: str = "", pub green: str = "", pub merged: str = ""
+    pub listed: Vec<Test> = [], pub listed_at: str = ""
 }
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
@@ -156,6 +158,8 @@ pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, 
     if x.plan is .Some(v) { out.tickets[i].plan.text = v.trim().clone() }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
+    // Which of the commit's tests are for it has to be looked at again.
+    if x.cases is .Some(_) || x.app is .Some(_) { out.tickets[i].listed = []; out.tickets[i].listed_at = "" }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }
     if x.branch is .Some(v) { out.tickets[i].branch = v.clone() }
     if x.gates is .Some(v) { out.tickets[i].gates = v.clone() }

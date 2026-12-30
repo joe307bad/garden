@@ -62,6 +62,11 @@ Gates count only results from the newest commit
     [Tags]    case:garden/gates/newest
     Check    check.sh    gates
 
+A ticket keeps its gates while other branches run the same tests, or don't have them
+    [Tags]    case:garden/gates/branches
+    ${said}=    Check    check.sh    branches
+    Picture Of    A ticket keeps its gates while other branches run the same tests, or don't have them    gates-branches    What everybody sees    ${said}
+
 A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number

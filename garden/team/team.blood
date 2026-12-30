@@ -55,7 +55,10 @@ pub fn keep_view(db: str, x: garden.app.Tracked) needs { std.sys.Fs } { std.sys.
 /// What the apps show from this device's database. `db` is where it is, so the files it has
 /// fetched can be found beside it.
 pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
-    let m = garden.app.Model.new(b.board()?, b.tests()?)
+    let known = b.known_tests()?
+    let m = garden.app.Model.new(b.board()?, garden.core.present(known))
+    for t in known { if t.missing { m.away.push(t.clone()) } }
+    m.runs = b.recordings()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?

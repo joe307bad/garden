@@ -16,7 +16,7 @@ Why the name: a garden is many different plants tended into one healthy whole, a
 2. **Gates.** Each application has its own, and a ticket may add more. Without any, an application gets the usual five, below.
 3. **Build and test.** The agent writes the code and the Robot tests, and runs them with `robot`.
 4. **Evidence.** The agent hands in Robot's `output.xml` with `add_evidence`. Garden reads every test, tag, screenshot and video from it.
-5. **Stale results.** Each result names the commit it tested. Only results from the pull request's newest commit count, so new commits reopen the test and screenshot gates.
+5. **Stale results.** Each result names the commit it tested. Only results from the pull request's newest commit count, so new commits reopen the test and screenshot gates. Tests run on another branch change nothing: a ticket has the tests its own commit has, and the newest results at that commit.
 
 What must work has three levels, in the apps and in the data:
 
