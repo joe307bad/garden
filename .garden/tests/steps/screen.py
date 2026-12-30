@@ -1,6 +1,6 @@
 """Robot keywords that look at Garden's apps as a person does: they photograph a Mac window or a
 simulated iPhone, put the picture in Robot's log, where Garden finds it, and read the words in it."""
-import os, shutil, subprocess, sys, time
+import os, re, shutil, subprocess, sys, time
 
 from robot.api import SkipExecution, logger
 from robot.api.deco import keyword, library
@@ -259,6 +259,24 @@ class screen:
         said = run('lldb', '--batch', '-p', pid, '-o', f'expr -l objc++ -- {code}', '-o', 'detach')
         if '= 2' not in said:
             raise AssertionError(f'choosing row {row} opened nothing: {said[-600:]}')
+
+    @keyword
+    def iphone_bar_should_stand_lower(self, pid, points):
+        """The bar with the title and the buttons must stand `points` below where iOS would put it, right
+        under the clock, on the page that is showing. The debugger asks the app itself."""
+        code = ('id app = (id)[(Class)objc_getClass("UIApplication") sharedApplication]; '
+                'id window = (id)[(id)[app windows] firstObject]; '
+                'id bar = (id)[(id)[(id)[window rootViewController] selectedViewController] navigationBar]; '
+                '(id)[(id)[(id)[window valueForKey:@"safeAreaInsets"] description] '
+                'stringByAppendingString:(id)[(id)[bar valueForKey:@"frame"] description]]')
+        said = run('lldb', '--batch', '-p', pid, '-o', f'expr -l objc++ -O -- {code}', '-o', 'detach')
+        found = re.search(r'UIEdgeInsets: \{([\d.]+),[^}]*\}NSRect: \{\{[\d.]+, ([\d.]+)\}', said)
+        if not found:
+            raise AssertionError(f"the bar wasn't found: {said[-600:]}")
+        clock, bar = float(found[1]), float(found[2])
+        logger.info(f'the clock\'s area ends at {clock:g} points, and the bar begins at {bar:g}')
+        if bar - clock != float(points):
+            raise AssertionError(f'the bar stands {bar - clock:g} points lower, not {points}')
 
     @keyword
     def every_iphone_screen_should_follow_the_guidelines(self, at_least):
