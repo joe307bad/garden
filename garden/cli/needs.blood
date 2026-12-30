@@ -1,7 +1,8 @@
 /// Getting this machine ready for an application, from `[[need]]` in the checkout's `garden.toml`.
 namespace garden.cli
 
-/// `path` is what goes first on PATH for anything that builds or tests the application.
+/// `path` is what goes first on PATH for anything that builds or tests the application, as this
+/// system writes it.
 struct Prepared { ready: Vec<garden.core.Readiness> = [], path: str = "" }
 
 /// How long one install may take.
@@ -20,19 +21,21 @@ fn prepare(argv: Vec<str>, a: garden.core.App, project: str, fix: bool) -> Prepa
     let text = std.sys.Fs.read_text("$project/${list_of(a)}") catch { _ => return Prepared {} }
     let p = garden.core.Project.parse(text)?
     if p.id != a.id { return Prepared {} }
-    let out = Prepared { path: garden.core.search_path(p.needs, std.os.env("HOME") ?? "") }
+    // The shell on Windows writes folders in its own way.
+    let inside = garden.core.search_path(p.needs, for_shell(home()))
+    let out = Prepared { path: if on_windows() { garden.core.search_path(p.needs, home(), ";") } else { inside.clone() } }
     for n in p.needs {
-        let (code, said) = need_run(n.check, project, out.path)
+        let (code, said) = need_run(n.check, project, inside)
         let r = garden.core.Readiness { app: a.id.clone(), id: n.id.clone(), name: n.name.clone(), why: n.lacks(code, said), help: n.help.clone(), at: now() }
         if r.why != "" && fix && n.install != "" {
             let file = "${book_path(argv)}.needs.lock"
             let held = std.sys.Fs.lock_path_within(file, std.time.seconds(900)) catch { e => fail garden.core.Invalid { at: file, why: "another agent is still installing: $e" } }
             defer held.release()
-            let (code2, said2) = need_run(n.check, project, out.path)
+            let (code2, said2) = need_run(n.check, project, inside)
             r.why = n.lacks(code2, said2)
             if r.why != "" {
-                let (done, told) = need_run(n.install, project, out.path, INSTALL_NS)
-                let (code3, said3) = need_run(n.check, project, out.path)
+                let (done, told) = need_run(n.install, project, inside, INSTALL_NS)
+                let (code3, said3) = need_run(n.check, project, inside)
                 r.why = n.lacks(code3, said3)
                 r.installed = r.why == ""
                 if r.why != "" { r.why = "`${n.install}` ${if done == 0 { "ran, but " } else { "failed (${garden.core.last_line(told)}), and " }}${r.why}" }
@@ -60,7 +63,7 @@ fn prepared_text(a: garden.core.App, x: Prepared, machine: str) -> str {
     for r in x.ready { if !r.ok { missing += 1 } }
     let out: str = if missing == 0 { "$machine is ready to build and test ${a.name}.\n" } else { "${a.name} can't be built and tested on $machine yet: $missing of ${x.ready.len()} things it needs are missing.\n" }
     for r in x.ready { out.push("  ${if r.ok { if r.installed { "installed" } else { "ready" } } else { "MISSING" }}: ${r.name}${if r.ok { "" } else { ", ${r.why}" }}${if !r.ok && r.help != "" { ". What to do: ${r.help}" } else { "" }}\n") }
-    if x.path != "" { out.push("In your own shell, first: export PATH=${quote(x.path)}:\"$$PATH\"\n") }
+    if x.path != "" { out.push(if on_windows() { "In PowerShell, first: $$env:PATH = ${quote("${x.path};")} + $$env:PATH\n" } else { "In your own shell, first: export PATH=${quote(x.path)}:\"$$PATH\"\n" }) }
     if missing > 0 { out.push("Fix what you can, ask the person for the rest, then call diagnose again.\n") }
     out
 }

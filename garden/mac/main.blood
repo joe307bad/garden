@@ -20,6 +20,12 @@ fn load(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock, std.sy
 
 const SECOND: u64 = 1_000_000_000
 
+/// How many seconds until the next look, from what `m` knows now: few while agents test or say what they
+/// work on, and a minute's peace for a server that wasn't `reached`. `signing` is while a page to sign in is open.
+fn pause(m: garden.app.Model, reached: bool, signing: bool) -> u64 {
+    if !reached { 60 } else if m.lively() { 2 } else if m.team.page != "" || signing { 5 } else if m.team.hub != "" { 4 } else { 7 }
+}
+
 pub fn main() {
     provide { std.sys.Host, plasma.mac.Kit, plasma.mac.Waker, std.tasks.PoolTasks } {
         let path = book_path()
@@ -35,10 +41,13 @@ pub fn main() {
         let (looks, asks, files) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Vec<garden.core.File>>(0))
         let news = std.sync.Channel.new<News>(0)
         fetch(mut first, path, files)
+        // Only these threads ask servers anything, so only they need to know which certificates count.
+        // They read the environment from a copy: reading it itself isn't safe on several threads.
+        let trusted = garden.team.trusted("")
         scope {
-            let looks_done = fork { work(path, looks, news) }
-            let asks_done = fork { work(path, asks, news) }
-            let files_done = fork { fetch_all(path, files, news) }
+            let looks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, looks, news) } }
+            let asks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, asks, news) } }
+            let files_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { fetch_all(path, files, news) } }
             plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
                 match msg.kind {
                     garden.app.NEWS => loop { hear(mut m, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
@@ -53,7 +62,11 @@ pub fn main() {
                     garden.app.HUB | garden.app.SIGNIN => { m.team.typed = plasma.mac.typed(); let _ = asks.try_send(Job { kind: msg.kind, what: m.team.typed.clone() }) }
                     garden.app.SAVE | garden.app.SAVE_PLAN => if msg.arg < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.tickets[msg.arg].id}\n${plasma.mac.typed()}" }) }
                     garden.app.LINK => { let _ = asks.try_send(Job { kind: msg.kind, what: plasma.mac.opened_link() ?? "" }) }
-                    garden.app.SYNC | garden.app.JOIN | garden.app.DECLINE | garden.app.SIGNOUT | garden.app.PAGE => { let _ = asks.try_send(Job { kind: msg.kind, what: m.path() }) }
+                    garden.app.SYNC | garden.app.JOIN | garden.app.DECLINE | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST => { let _ = asks.try_send(Job { kind: msg.kind, what: m.path() }) }
+                    garden.app.OUT => { let _ = asks.try_send(Job { kind: msg.kind, what: m.device(msg.arg) }) }
+                    garden.app.MERGE => if m.marking(msg.arg) is .Some(what) { let _ = asks.try_send(Job { kind: msg.kind, what }) }
+                    // A page that was opened is said in the log too: a test can't let a browser come to the front.
+                    garden.app.PULL => if garden.app.pull_request(m, msg) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.mac.browse(page) }
                     _ => {
                         if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }
                         garden.app.on(mut m, msg)
@@ -92,10 +105,12 @@ fn hear(mut m: garden.app.Model, move n: News) needs { std.sys.Clock, std.sys.St
     if done.page != "" { plasma.mac.browse(done.page) }
     if kind == garden.app.PAGE { return }
     let types = kind == garden.app.HUB || kind == garden.app.SIGNIN
-    if (types || kind == garden.app.SIGNOUT) && !done.changed { m.team.refused = done.why; return }
+    if (types || kind == garden.app.SIGNOUT || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST) && !done.changed { m.team.refused = done.why; return }
     if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
     let was_ok = m.team.trouble == ""
-    m.rest_until = std.sys.Clock.now() + (if !done.reached { 60 } else if m.lively() { 2 } else if m.team.page != "" || done.page != "" { 5 } else if m.team.hub != "" { 4 } else { 6 }) * SECOND
+    // How long depends on what this look found: an agent that just started is worth following at once. What
+    // was marked is sent at the next look.
+    m.rest_until = if kind == garden.app.MERGE { 0 } else { std.sys.Clock.now() + pause(if model is .Some(new) { new } else { m }, done.reached, done.page != "") * SECOND }
     let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN
     // Drawing again would take away what somebody is writing, or typing on the team's page.
     if looked && (m.editing || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) { return }

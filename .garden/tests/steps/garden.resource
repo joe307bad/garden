@@ -31,6 +31,7 @@ Check
     ${out}=    In The Checkout    sh    ${STEPS}/${script}    @{arguments}
     Skip If    ': skipped' in $out    ${out}
     Should Contain    ${out}    : ok
+    RETURN    ${out}
 
 Stay Behind
     [Documentation]    Mac windows open behind all others, and never take the keyboard: somebody may be working here.

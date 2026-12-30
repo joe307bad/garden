@@ -1,0 +1,124 @@
+---
+title: "Host Garden yourself"
+order: 8
+description: "Run one script on a machine with Docker, sign in, and follow your team's agents from every device."
+---
+
+A **server** keeps every Mac, iPhone and agent's machine on the same applications, tickets, results and queues. It is one program, `garden serve`, with [Keycloak](https://www.keycloak.org) for signing in. Everybody keeps working without it, and catches up later.
+
+## What you need
+
+- A machine that is always on, with [Docker](https://docs.docker.com/get-started/get-docker/). Linux, Windows and Mac all do. This version is tested on Linux and a Mac, over a private network, and not yet on Windows or over the internet.
+- About 1.5 GB of memory and 2 GB of disk.
+- An address that your devices can reach. With a domain name, such as `garden.example.com`, everything is encrypted: point the name at the machine, and let ports 80 and 443 through. An IP address on a network of your own works too, without encryption.
+
+## Start it
+
+On Linux or a Mac:
+
+```sh install
+curl -fsSL -o install.sh https://github.com/joe307bad/blood/releases/latest/download/install.sh
+sh install.sh --address garden.example.com
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/joe307bad/blood/releases/latest/download/install.ps1 -OutFile install.ps1
+./install.ps1 -Address garden.example.com
+```
+
+The script starts four containers: Garden, Keycloak, Keycloak's database, and [Caddy](https://caddyserver.com), a web server that gets the certificate and renews it. It makes every password itself and keeps them in `~/garden-server`, which only you can read.
+
+At the end it prints the address, and the name and password to sign in with the first time. Keycloak asks you for a password of your own then.
+
+<Note>
+
+Without a domain name, anybody on the same network can read what goes to the server, passwords too. Do that only on a network you trust, such as a VPN.
+
+</Note>
+
+## Connect the apps
+
+Open Settings, then Server. Type the address and press Sign In. A page opens in the browser: sign in there, check the code, and allow Garden. The app goes on by itself.
+
+An app belongs to one server. **Change Server** deletes everything on the device that came from the old one. It asks first, and names whatever hasn't been sent yet. The old server keeps its data.
+
+## Connect an agent
+
+On the machine where the agent works, give its MCP settings the server's address:
+
+```json
+{
+  "mcpServers": {
+    "garden": { "command": "garden", "args": ["mcp", "--server", "garden.example.com"] }
+  }
+}
+```
+
+Setting `GARDEN_SERVER` does the same. The first tool the agent calls answers with a link. Open it in a browser on any device, sign in and allow the machine. The agent goes on by itself, and that machine stays signed in.
+
+A cloud machine that is new for each session needs this once each time. If it reaches the internet through a proxy, Garden uses `HTTPS_PROXY` and `NO_PROXY`. Allow the server's address there. A proxy that opens the encryption needs a server with a domain name.
+
+## Add people
+
+Open `https://ADDRESS/admin/` and sign in as `admin`. Its password is `ADMIN_PASSWORD` in `~/garden-server/.env`. Choose the realm **garden**, then **Users**.
+
+Everybody gets a team of their own. To put people together, give them the same **Team**. Only an administrator can change it.
+
+Somebody you disable there loses access within five minutes. To end one device only, open Settings, then Server, and press Sign Out This Device beside it.
+
+## Look after it
+
+See what is running:
+
+```sh status
+sh install.sh status
+```
+
+Update, by running the script again. The data stays:
+
+```sh update
+curl -fsSL -o install.sh https://github.com/joe307bad/blood/releases/latest/download/install.sh
+sh install.sh
+```
+
+Make a backup. The server is away for some seconds:
+
+```sh backup
+sh install.sh backup garden-backup.tar.gz
+```
+
+Put it back, there or on another machine with Docker. This deletes what that server has. What was saved after the backup is gone then, on the devices too:
+
+```sh restore
+sh install.sh restore garden-backup.tar.gz
+```
+
+To move to another machine, back up, restore there, and point the domain name at it. The devices notice nothing.
+
+Take the server away. It asks before it deletes the data:
+
+```sh remove
+sh install.sh remove
+```
+
+In PowerShell each is the same word after `./install.ps1`.
+
+## Without Docker
+
+Each [release](https://github.com/joe307bad/blood/releases/latest) has `garden` for Linux, Windows and Mac as one file that needs nothing else. You bring a Keycloak.
+
+1. Give Keycloak Garden's realm: `garden realm > realm.json`, and import that file in its admin pages under **Create realm**.
+2. Download `garden`, and on Linux or a Mac make it executable: `chmod +x garden`.
+3. Start it, as root or from an administrator's PowerShell:
+
+```text
+garden service install --login https://KEYCLOAK/realms/garden --name garden.example.com
+```
+
+The system starts it again after a restart. `garden service status`, `logs` and `remove` do what they say. `garden serve` runs the same server in the foreground, for a container or a system of your own.
+
+It serves HTTPS on port 8437. With `--cert` and `--key` it uses your certificate. Otherwise it makes its own, and prints its fingerprint; the apps show the same one and ask whether it is yours. Behind a web server that does the encrypting, add `--behind-proxy`.
+
+Everything is in one folder, which `--data` chooses: a database, the pictures and videos, and the newest 14 daily backups.

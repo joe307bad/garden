@@ -102,16 +102,18 @@ Lock {
       name: "plasma"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "bb23fbd05cc2f3c05dbb81572af3e13e4a71d72d"
-      hash: "blake3:ec5ef604670e398dca31ca3362591183e4e7e41f7a42b94daebb9d28c5b6208d"
+      ref: "refs/tags/v0.0.12"
+      commit: "5b1aecffaab782b4c84e0aef1d406c0d3f1253ea"
+      hash: "blake3:e753ee9674b8e7b626e8c3d0add06186bac2b52d124187e6ec07d7061f60ff81"
       path: "core"
     }
     LockedDep {
       name: "plasma.mac"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "bb23fbd05cc2f3c05dbb81572af3e13e4a71d72d"
-      hash: "blake3:c065a50f02981a105203796fac24ad51fff5f39e8387a6c422b925371c0cd96b"
+      ref: "refs/tags/v0.0.12"
+      commit: "5b1aecffaab782b4c84e0aef1d406c0d3f1253ea"
+      hash: "blake3:7ad0b68d6d7977dabeffdb689262b115590eacad557b611872dde45b213c2499"
       path: "mac"
       deps: ["plasma"]
       allow_ffi: true
@@ -121,12 +123,13 @@ Lock {
       name: "plasma.phone"
       url: "https://github.com/joe307bad/plasma.git"
       version: "0.1.0"
-      commit: "bb23fbd05cc2f3c05dbb81572af3e13e4a71d72d"
-      hash: "blake3:d1ec64acc463bedeacdd385ba79ce21bcc4322a1294747cc081f6a299f56203f"
+      ref: "refs/tags/v0.0.12"
+      commit: "5b1aecffaab782b4c84e0aef1d406c0d3f1253ea"
+      hash: "blake3:c84ef02208c9c703328599c8775b3a9c845d5ca0afed3bbe74752fdc57722dd7"
       path: "phone"
       deps: ["plasma"]
       allow_ffi: true
-      allow_callbacks: ["plasma_phone_awake", "plasma_phone_draw", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_ready", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab"]
+      allow_callbacks: ["plasma_phone_answer", "plasma_phone_awake", "plasma_phone_close", "plasma_phone_drag", "plasma_phone_draw", "plasma_phone_drop", "plasma_phone_list_cell", "plasma_phone_list_chosen", "plasma_phone_list_count", "plasma_phone_list_parts", "plasma_phone_list_search", "plasma_phone_list_title", "plasma_phone_ready", "plasma_phone_rest", "plasma_phone_row", "plasma_phone_rows", "plasma_phone_tab", "plasma_phone_yes"]
     }
     LockedDep {
       name: "schedule"
@@ -150,6 +153,7 @@ Lock {
       name: "tls"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.23"
       commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
       hash: "blake3:0fc3519b29a4a027a03da5eaa22d50248e6969b880cc2a98cc9ad513e634369e"
       path: "pkg/tls"
@@ -159,6 +163,7 @@ Lock {
       name: "tls.io"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.23"
       commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
       hash: "blake3:3fcfe5968dffca7ee721e4322cd84e04cbe50f74a805190272bb7936d453d69c"
       path: "pkg/tls/io"

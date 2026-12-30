@@ -7,7 +7,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); export MARROW_D
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
 M="garden-login-$$"; port=$((10000 + $$ % 2700 * 8)); hub="127.0.0.1:$port"; kc="http://127.0.0.1:$((port + 2))"
 trap 'set +e; docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
-fail() { echo "FAILED: $1"; docker logs --tail 15 "$M" 2>&1 | cut -c1-200 || true; exit 1; }
+fail() { docker logs --tail 15 "$M" 2>&1 | cut -c1-200 || true; echo "FAILED: $1"; exit 1; }
 sed "s|garden-hub-marrow|$M|g; s|^kind = .*|kind = \"$kind\"|; s|^root = .*|root = \"$root\"|; s|^listen = .*|listen = \"$hub\"|" "$root/garden/hub/hub.toml" > "$work/hub.toml"
 marrow up "$work/hub.toml" >/dev/null || fail "it didn't start"
 n=0; until curl -fs -o /dev/null "$kc/realms/garden"; do n=$((n+1)); [ $n -lt 120 ] || fail "Keycloak didn't start"; sleep 1; done
@@ -23,7 +23,7 @@ person rival '"team":["rivals"]'; person newcomer ''; person other ''
 # `on DEVICE COMMAND...`; each device has a project of the same name, `shop`.
 on() { d=$1; shift; mkdir -p "$work/$d/shop"; ( cd "$work/$d/shop"; GARDEN_MACHINE=$d GARDEN_DB="$work/$d.db" "$@" ); }
 login() { # DEVICE USER PASSWORD
-  mkdir -p "$work/$1/shop"; on "$1" garden login "$hub" > "$work/$1.log" 2>&1 & p=$!
+  mkdir -p "$work/$1/shop"; on "$1" garden login "http://$hub" > "$work/$1.log" 2>&1 & p=$!
   n=0; until grep -q user_code "$work/$1.log"; do n=$((n+1)); [ $n -lt 40 ] || fail "$1 got no page: $(cat "$work/$1.log")"; sleep 0.25; done
   sh "$root/.garden/tests/steps/browser.sh" "$(sed -n 's/^ *\(http.*\)/\1/p' "$work/$1.log")" "$2" "$3" || { kill $p; return 1; }
   wait $p; }
@@ -41,7 +41,7 @@ empty() { case "$(on "$1" garden status)" in "No applications yet"*) ;; *) retur
 # `add_app ID`: an application called ID, as an agent adds one.
 add_app() { agent "save_app {\"id\":\"$1\",\"name\":\"$1\"}" > /dev/null; }
 
-login desk dev dev || fail "dev can't sign in"; has "$(cat "$work/desk.log")" "signed in as dev, in the team home"
+login desk dev dev || fail "dev can't sign in"; has "$(cat "$work/desk.log")" "as dev, in the team home"
 on desk add_app ours
 login phone dev dev || fail "dev can't sign in twice"; has "$(on phone garden status)" ours; echo "one login, two devices: ok"
 if login wrong dev guess 2>/dev/null; then fail "a wrong password was good enough"; fi; echo "a wrong password: ok"

@@ -6,8 +6,8 @@ set -eu
 cd "$(dirname "$0")/../../.."; . garden/names.sh; mkdir -p target/bin target/phone
 blood pkg fetch; sh garden/plasma.sh >/dev/null
 blood build garden.icon.main -o target/icon && target/icon target/icon.png
-sh garden/notes.sh "$APP_VERSION" target/release.txt
-phone() { sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 "$1" "$2" target/icon.png $APP_FILES; }
+sh garden/notes.sh "$APP_VERSION" target/release.txt; authorities
+phone() { sh target/plasma/phone/bundle.sh garden.phone garden_main "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 "$1" "$2" target/icon.png $PHONE_FILES; }
 if [ "${1:-}" = device ]; then phone device target/device; exit; fi
 blood build garden.mac.main -o target/garden-mac
 sh target/plasma/mac/bundle.sh target/garden-mac "$APP_NAME" "$APP_ID" "$APP_VERSION" 1 .garden target target/icon.png $APP_FILES

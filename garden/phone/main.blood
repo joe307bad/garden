@@ -61,6 +61,8 @@ fn same_case(at: str, to: str) -> bool {
 /// How many seconds until it looks again: few while agents test or say what they work on.
 fn often(m: garden.app.Model) -> u64 { if m.lively() { 3 } else if m.team.hub != "" { 5 } else { 6 } }
 
+const IPHONE: garden.team.Named = garden.team.Named { name: "iPhone", system: "iphone" }
+
 /// Whether the place at `at` shows the same in both. Then it isn't drawn again under somebody's
 /// finger; a change elsewhere waits until they go there.
 fn same(before: garden.app.Model, after: garden.app.Model, at: str) -> bool {
@@ -97,7 +99,7 @@ fn offered(this: plasma.phone.Obj, link: str) needs { std.sys.Net, std.sys.Dns, 
 }
 
 @c_fn("garden_linked") pub fn linked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, _scene: plasma.phone.Obj, contexts: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } }
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } { if plasma.phone.link_of(contexts) is .Some(link) { offered(this, link) } } }
 }
 
 /// The screen a message leads to, with the toast that is showing.
@@ -109,7 +111,7 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
 }
 
 @c_fn("garden_opened") pub fn opened(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, scene: plasma.phone.Obj, _session: plasma.phone.Obj, options: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let first: Vec<plasma.Screen> = []
         for i in 0..VIEWS { first.push(screen(this, .Some(plasma.Msg { kind: garden.app.VIEW, arg: i }))) }
         plasma.phone.open(this, scene, garden.app.NAME, first)
@@ -126,7 +128,7 @@ fn screen(this: plasma.phone.Obj, m: Option<plasma.Msg>) -> plasma.Screen needs 
         if plasma.phone.auditing() { plasma.phone.soon(this, plasma.Msg { kind: AUDIT }) } else { plasma.phone.keep_fresh(this, plasma.Msg { kind: garden.app.TICK }) }
         plasma.phone.act_as_asked(this)
         if plasma.phone.first_link(options) is .Some(link) { offered(this, link) }
-    }
+    } }
 }
 
 /// Checks one screen and says what is wrong with it, then asks to be told to check the next. One
@@ -200,7 +202,7 @@ test "how a job went crosses between threads as it was" {
 /// On a thread of its own: asks the team's server, saves, or fetches files. `words` is the place that was
 /// showing, or what was typed.
 @c_fn("garden_worked") pub fn worked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, job: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { std.sys.Env.Snapshot, garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let (m, words) = plasma.phone.job(job)
         let how = match m.kind {
             FETCH => {
@@ -214,16 +216,16 @@ test "how a job went crosses between threads as it was" {
                 }
                 How { at: words, done: garden.team.Done { changed: got, reached: true } }
             }
-            garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.PAGE => How { at: words, done: garden.team.act(book_path(), m.kind, words) }
+            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.PAGE => How { at: words, done: garden.team.act(book_path(), m.kind, words) }
             _ => {
                 let before = load()
-                let done = garden.team.act(book_path(), if m.kind == garden.app.SYNC { garden.app.REFRESH } else { m.kind }, words)
+                let done = garden.team.act(book_path(), if m.kind == garden.app.SYNC { garden.app.REFRESH } else { m.kind }, words, IPHONE)
                 let after = load()
                 How { at: words, done, was_ok: before.team.trouble == "", busy: before.team.page != "", same: same(before, after, words) }
             }
         }
         plasma.phone.answer(this, plasma.Msg { kind: WENT, arg: m.kind.to_u64() }, how.words())
-    }
+    } }
 }
 
 /// Shows how it went. The person may be somewhere else by now.
@@ -237,10 +239,10 @@ fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.C
 
     match kind {
         FETCH => { if done.changed && at == h.at && !writing(this) { redraw(this, at, toast) }; return }
-        garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => {
+        garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT => {
             if done.page != "" { plasma.phone.browse(done.page) }
             if at != "team" { return }
-            if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, h.at, done.why) }
+            if done.changed { redraw(this, "team", toast) } else { redraw(this, "team", toast, if kind == garden.app.OUT { plasma.phone.typed(this) } else { h.at }, done.why) }
             if done.page != "" { plasma.phone.later(this, plasma.Msg { kind: garden.app.TICK }, 3.0) }
             return
         }
@@ -273,17 +275,17 @@ fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasm
 
 /// Apps begins with a list of applications, the picks of its first choice, and Settings with one of its pages.
 @c_fn("garden_chosen") pub fn chosen(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, table: plasma.phone.Obj, path: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let row = plasma.phone.chosen_row(table, path)
         let model = load()
         let list = model.clone()
         if plasma.phone.list_view(table) is .Some(x) { garden.app.on(mut list, x) }
         if plasma.phone.row_message(garden.app.draw(list), row) is .Some(m) { go_in(this, model, m, true) }
-    }
+    } }
 }
 
 @c_fn("garden_pressed") pub fn pressed(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, control: plasma.phone.Obj) {
-    provide { std.sys.Host, plasma.phone.Kit } {
+    provide { std.sys.Host, plasma.phone.Kit } { provide { garden.team.Trust(garden.team.trusted("${plasma.phone.app_folder()}/records/cert.pem")) } {
         let m = plasma.phone.message_of(this, control) ?? return
         match m.kind {
             // Refresh says what it is doing first, and its toast asks for SYNC once it shows.
@@ -299,6 +301,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasm
                 // `went` leaves the screen alone then.
                 plasma.phone.beside(this, m, place(this))
             }
+            garden.app.PULL => if garden.app.pull_request(load(), m) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.phone.browse(page) }
             WENT => went(this, m.arg.to_u32(), How.read(plasma.phone.words_with(control)))
             garden.app.COPY_ID | garden.app.COPY_TITLE => {
                 let model = load()
@@ -321,7 +324,15 @@ fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasm
                 // It is safe on this phone; the team hears of it as soon as its server answers.
                 plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, at)
             }
-            garden.app.HUB | garden.app.SIGNIN | garden.app.SIGNOUT => plasma.phone.beside(this, m, plasma.phone.typed(this))
+            garden.app.MERGE => {
+                let done = garden.team.act(book_path(), m.kind, load().marking(m.arg) ?? return)
+                if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+                redraw(this, place(this), plasma.phone.showing_toast(this))
+                // Drawn first; then the server hears of it.
+                plasma.phone.beside(this, plasma.Msg { kind: garden.app.TICK }, place(this))
+            }
+            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST => plasma.phone.beside(this, m, plasma.phone.typed(this))
+            garden.app.OUT => plasma.phone.beside(this, m, load().device(m.arg))
             AUDIT => audit(this, m.arg)
             // A main view is a tab, not a page over this one.
             garden.app.VIEW => { plasma.phone.turn(this, m.arg); plasma.phone.home(this) }
@@ -336,7 +347,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { plasma.phone.Kit } { if plasm
                 go(this, m, true)
             }
         }
-    }
+    } }
 }
 
 /// Where the app begins: the linker is told so with `-e`.

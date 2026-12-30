@@ -2,7 +2,8 @@
 # The real apps in a team: links open them, nothing is joined unasked, and news arrives by itself.
 # A Mac and a simulated iPhone against a real Sync and Postgres, all on this Mac.
 # With `working`, only that what an agent works on shows in both within ten seconds.
-# usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR [working]   (needs garden and sync-service on PATH, Postgres and Java)
+# With `merged`, only that a ticket marked as merged in one leaves the list in the other as soon, and later when the hub was away.
+# usage: devices.sh MAC_APP IPHONE_APP IDENTIFIER OUT_DIR [working|merged]   (needs garden and sync-service on PATH, Postgres and Java)
 set -eu
 id=$3 only=${5:-}; mkdir -p "$4"; out=$(cd "$4" && pwd)
 # `open` takes a path without a / at the start for the name of an app.
@@ -21,7 +22,7 @@ PGPASSWORD=$(cat "$work/password") "$pg/psql" -q -h 127.0.0.1 -p 55432 -U postgr
 export SYNC_DATABASE="postgres://postgres:$(cat "$work/password")@127.0.0.1:55432/postgres" SYNC_KEY=$(openssl rand -hex 32) SYNC_AUDIENCE=garden SYNC_HOST=127.0.0.1 SYNC_PORT=18437 SYNC_RULES="$root/garden/hub/rules.yaml"
 sync-service > "$work/sync.log" 2>&1 & service=$!
 n=0; until grep -q 'listening' "$work/sync.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "Sync didn't start"; sleep 1; done
-# The same hub at another address, as after a move.
+# The same hub, which also lets people sign in.
 SYNC_PORT=18439 SYNC_LOGIN=http://127.0.0.1:18449/realms/garden SYNC_LOGIN_CLIENT=garden SYNC_LOGIN_OWN=team sync-service > "$work/other.log" 2>&1 & other=$!
 n=0; until grep -q 'listening' "$work/other.log"; do n=$((n+1)); [ $n -lt 20 ] || fail "the second Sync didn't start"; sleep 1; done
 key() { sync-service token "$1" 1 team=home; }
@@ -76,7 +77,53 @@ if [ "$only" = working ]; then
   exec 3>&-; both quiet team-gone
   echo "devices: ok"; exit 0
 fi
-HUB=12 SIGNIN=13 # garden/app/screens.blood
+if [ "$only" = merged ]; then
+  runtime=$(xcrun simctl list runtimes ios | awk '/^iOS (2[6-9]|[3-9][0-9])/ && !/unavailable/{id=$NF} END{print id}')
+  phone=$(xcrun simctl create Team "iPhone 17 Pro" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null; xcrun simctl install "$phone" "$app"
+  phonedb="$(xcrun simctl get_app_container "$phone" "$id" data)/Library/Application Support/garden.db"; mkdir -p "$(dirname "$phonedb")"
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_app","arguments":{"id":"shop","name":"Shop"}}}'
+    for t in "go It_sells" "ship Delivery"; do echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"save_ticket\",\"arguments\":{\"id\":\"${t%% *}\",\"name\":\"$(echo "${t#* }" | tr _ ' ')\",\"app\":\"shop\",\"criteria\":[\"It works\"]}}}"; done
+  } | desk mcp > "$work/said" 2>&1
+  GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; GARDEN_DB=$phonedb garden join "http://127.0.0.1:18437/#$(key phone)"
+  for d in "$macdb" "$phonedb"; do n=0; until GARDEN_DB=$d garden tickets | grep -q Delivery; do n=$((n+1)); [ $n -lt 20 ] || fail "the tickets don't arrive: $(cat "$work/said")"; sleep 1; done; done
+  place=track mac_open "$macdb"; phonepid=$(xcrun simctl launch --stderr="$out/team-phone.log" "$phone" "$id" -PlasmaOpen track | awk '{print $NF}'); sleep 8
+  marked="select count(*) from tickets where json_extract(ticket, '$.name') = 'It sells' and coalesce(json_extract(ticket, '$.merged'), '') <> ''"
+  # `reaches WHAT DATABASE 1|0 SECONDS`: counted from when it was chosen, in $at.
+  reaches() { python3 - "$1" "$2" "$marked" "$3" "$4" "$at" <<'EOP' || fail "$1: it isn't there in time"
+import sqlite3, sys, time
+what, db, ask, want, most, since = sys.argv[1:]
+while True:
+    c = sqlite3.connect(db, timeout=5); n = c.execute(ask).fetchone()[0]; c.close()
+    took = time.time() - float(since)
+    if n == int(want): print(f'{what}: {max(took, 0):.1f} seconds'); break
+    if took > float(most): sys.exit(1)
+    time.sleep(0.1)
+EOP
+  }
+  # The Mac app's window and the iPhone say what they should, and nothing of what they shouldn't.
+  says() { python3 "$here/screen.py" says "$1" "$out/$2.png" "$3" "$4" || fail "$2"; }
+  at=$(python3 "$here/lines.py" mac "$macpid" "It sells") || fail "the Mac's menu"; reaches "marked on the Mac, on the iPhone" "$phonedb" 1 10
+  sleep 1; says "$phone" merged-team-1-iphone Delivery "It sells"; says "$macpid" merged-team-2-mac Delivery "It sells"
+  # Taking it back is in apps.robot.
+  marked="select count(*) from tickets where json_extract(ticket, '$.name') = 'Delivery' and coalesce(json_extract(ticket, '$.merged'), '') <> ''"
+  at=$(python3 "$here/lines.py" iphone "$phonepid" Delivery) || fail "the iPhone's line"; reaches "marked on the iPhone, on the Mac" "$macdb" 1 10
+  sleep 1; says "$macpid" merged-team-3-mac "No ticket" Delivery
+  # With the hub away it is kept here, also when the app is closed, and sent once the hub is back.
+  mac_quit
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_ticket","arguments":{"id":"back","name":"Returns","app":"shop","criteria":["It works"]}}}'; } | desk mcp > "$work/said" 2>&1
+  n=0; until GARDEN_DB=$macdb garden tickets | grep -q Returns; do n=$((n+1)); [ $n -lt 20 ] || fail "the third ticket doesn't arrive"; GARDEN_DB=$macdb garden sync >/dev/null 2>&1 || true; sleep 1; done
+  place=track mac_open "$macdb"; sleep 6
+  marked="select count(*) from tickets where json_extract(ticket, '$.name') = 'Returns' and coalesce(json_extract(ticket, '$.merged'), '') <> ''"
+  kill "$service"; wait "$service" 2>/dev/null || true
+  at=$(python3 "$here/lines.py" mac "$macpid" Returns) || fail "the Mac's menu, with the hub away"; reaches "marked on the Mac with the hub away, there" "$macdb" 1 10
+  mac_quit; place=track mac_open "$macdb"; sleep 4; says "$macpid" merged-team-4-away "No ticket" Returns
+  sync-service >> "$work/sync.log" 2>&1 & service=$!
+  at=$(python3 -c 'import time; print(time.time())'); reaches "sent once the hub was back, on the iPhone" "$phonedb" 1 150
+  echo "devices: ok"; exit 0
+fi
+SIGNIN=13 # garden/app/screens.blood
 
 # People sign in with a real Keycloak, set up as on the hub.
 kc=26.7.5; mkdir "$work/kc"; kept="$HOME/.cache/garden-tests/keycloak-$kc.tar.gz"; mkdir -p "$(dirname "$kept")"; [ -s "$kept" ] || curl -fsSL -o "$kept" "https://github.com/keycloak/keycloak/releases/download/$kc/keycloak-$kc.tar.gz"
@@ -100,13 +147,11 @@ GARDEN_DB=$macdb garden join "http://127.0.0.1:18437/#$(key mac)"; mac_open "$ma
 add for-the-mac
 wait_for "an application added elsewhere reaches the open Mac app" "$macdb" "select count(*) from apps where id = 'for-the-mac'" 1 40
 mac_shot garden-mac-team
-mac_open "$macdb" 127.0.0.1:18439 $HUB
-moved="select count(*) from team where id = 1 and url = 'http://127.0.0.1:18439' and trouble = '' and synced <> ''"
-wait_for "the Mac app uses the hub whose address was typed" "$macdb" "$moved" 1 30; sleep 1; mac_shot garden-mac-moved; mac_quit
+mac_quit
 
 # Signing in, on a device that is in no team yet.
 n=0; until curl -fs -o /dev/null http://127.0.0.1:18449/realms/garden; do n=$((n+1)); [ $n -lt 120 ] || { tail -20 "$work/keycloak.log"; fail "Keycloak didn't start"; }; sleep 1; done
-logindb="$work/login.db"; mac_open "$logindb" 127.0.0.1:18439 $SIGNIN
+logindb="$work/login.db"; mac_open "$logindb" http://127.0.0.1:18439 $SIGNIN
 allow "$logindb" "the Mac app"; wait_for "somebody signed in on the Mac" "$logindb" "$signed_in" 1 40
 wait_for "what their team has is on the Mac" "$logindb" "select count(*) from apps where id = 'for-the-mac'" 1 10
 sleep 2; mac_shot garden-mac-signed-in; mac_quit
@@ -128,10 +173,8 @@ xcrun simctl terminate "$phone" "$id"; GARDEN_DB=$phonedb garden join "http://12
 add for-the-phone; launch -PlasmaOpen team
 wait_for "opening the iPhone app fetches the news" "$phonedb" "select count(*) from apps where id = 'for-the-phone'" 1 20
 sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-team.png"
-xcrun simctl terminate "$phone" "$id"; launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 12
-wait_for "the iPhone app uses the hub whose address was typed" "$phonedb" "$moved" 1 30; sleep 1; xcrun simctl io "$phone" screenshot "$out/garden-phone-moved.png"
 xcrun simctl terminate "$phone" "$id"; sqlite3 -cmd '.timeout 3000' "$phonedb" 'delete from team'
-launch -PlasmaOpen team -PlasmaType 127.0.0.1:18439 -PlasmaPress 13
+launch -PlasmaOpen team -PlasmaType http://127.0.0.1:18439 -PlasmaPress 13
 allow "$phonedb" "the iPhone app"; xcrun simctl io "$phone" screenshot "$out/garden-phone-browser.png"
 launch   # the browser is in front; this is somebody returning to the app
 wait_for "somebody signed in on the iPhone" "$phonedb" "$signed_in" 1 40; sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-signed-in.png"

@@ -2,6 +2,7 @@
 Documentation     Garden as an agent meets it: the real `garden mcp`, in an empty project with a database of its own.
 ...               Each test is tagged case:garden/SCENARIO/CASE for the use case in .garden/garden.toml it proves.
 Resource          steps/garden.resource
+Library           steps/teamwork.py
 Suite Setup       Build Garden
 
 *** Test Cases ***
@@ -61,10 +62,31 @@ Gates count only results from the newest commit
     [Tags]    case:garden/gates/newest
     Check    check.sh    gates
 
+A ticket keeps its gates while other branches run the same tests, or don't have them
+    [Tags]    case:garden/gates/branches
+    ${said}=    Check    check.sh    branches
+    Picture Of    A ticket keeps its gates while other branches run the same tests, or don't have them    gates-branches    What everybody sees    ${said}
+
 A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number
 
 One version of an application runs at a time, and a turn ends with its agent
     [Tags]    case:garden/queue/turns
-    Check    check.sh    queue
+    ${said}=    Check    check.sh    queue
+    Picture Of    One version of an application runs at a time, and a turn ends with its agent    queue-turns    What everybody sees    ${said}
+
+Agents hear when to give a turn up, and who waits for it
+    [Tags]    case:garden/queue/told
+    ${said}=    Check    check.sh    told
+    Picture Of    Agents hear when to give a turn up, and who waits for it    queue-told    What each agent was told    ${said}
+
+A turn that nobody uses passes to the next agent, and its holder hears it
+    [Tags]    case:garden/queue/unused
+    ${said}=    Check    check.sh    unused
+    Picture Of    A turn that nobody uses passes to the next agent, and its holder hears it    queue-unused    What each agent was told    ${said}
+
+An agent that stops asking holds nobody up, and keeps its place
+    [Tags]    case:garden/queue/silent
+    ${said}=    Check    check.sh    silent
+    Picture Of    An agent that stops asking holds nobody up, and keeps its place    queue-silent    What each agent was told    ${said}

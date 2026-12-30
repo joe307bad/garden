@@ -38,12 +38,13 @@ fn plain_part(text: str, slashes: bool) -> bool {
 const GITHUB: str = "https://api.github.com"
 
 /// Asks GitHub's API for `path`, as JSON or, with `raw`, a file's own text.
-fn ask_github(path: str, raw: bool, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+fn ask_github(path: str, raw: bool, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let accept = if raw { "application/vnd.github.raw" } else { "application/vnd.github+json" }
     let req = http.ClientRequest.get("$GITHUB$path").with_header("Accept", accept).with_header("User-Agent", "garden").with_header("X-GitHub-Api-Version", "2022-11-28") catch { _ => fail garden.records.Error { why: "GitHub can't be asked for $path" } }
     if token != "" { req = req.with_header("Authorization", "Bearer $token") catch { _ => fail garden.records.Error { why: "the GitHub token can't be sent" } } }
     req = req.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 15000, total_ms: 30000, idle_ms: 15000 })
-    provide { http.DnsLookup, http.tls.Live } {
+    let w = way(GITHUB)?
+    provide { Detour(w), Lookup(w), http.tls.Live } {
         let r = http.HttpStream.open(req, http.StreamConfig { allow_http: false, allow_private_ips: false, read_chunk_bytes: 65536 }) catch { e => fail garden.records.Error { why: "GitHub: $e" } }
         let status = r.status().to_u64()
         let text = r.read_all_text() catch { _ => "" }
@@ -57,7 +58,7 @@ fn ask_github(path: str, raw: bool, token: str) -> str needs { std.sys.Net, std.
 }
 
 /// The commit that `at` names in `repo`: a branch, a tag, or a commit's hash.
-pub fn commit_of(repo: str, at: str, token: str) -> Commit needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn commit_of(repo: str, at: str, token: str) -> Commit needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if !is_repo(repo) { fail garden.records.Error { why: "`$repo` isn't a GitHub repository as owner/name" } }
     if !plain_part(at, true) { fail garden.records.Error { why: "`$at` isn't a branch, tag or commit" } }
     let said = ask_github("/repos/$repo/commits/$at", false, token)?
@@ -67,13 +68,13 @@ pub fn commit_of(repo: str, at: str, token: str) -> Commit needs { std.sys.Net, 
 }
 
 /// `file` in `repo` as it was at commit `sha`.
-pub fn file_at(repo: str, sha: str, file: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn file_at(repo: str, sha: str, file: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if !is_repo(repo) || !plain_part(sha, false) || !plain_part(file, true) || file.starts_with("/") { fail garden.records.Error { why: "`$file` in $repo at $sha can't be asked for" } }
     ask_github("/repos/$repo/contents/$file?ref=$sha", true, token)?
 }
 
 /// The newest commit of a pull request, from its address: `https://github.com/OWNER/NAME/pull/N`.
-pub fn pull_head(pr: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.records.Error } {
+pub fn pull_head(pr: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let (repo, n) = pull_of(pr) ?? fail garden.records.Error { why: "$pr isn't a GitHub pull request's address" }
     let said = ask_github("/repos/$repo/pulls/$n", false, token)?
     let p = std.json.decode<Pull>(said) catch { _ => fail garden.records.Error { why: "GitHub's answer about $pr can't be read" } }
@@ -100,4 +101,29 @@ test "GitHub is only asked about plain repositories, commits and files" {
     assert is_repo("joe307bad/plasma") && !is_repo("plasma") && !is_repo("a/b/c") && !is_repo("a/../b") && !is_repo("a/b?x=1")
     assert pull_of("https://github.com/joe307bad/blood/pull/2#issuecomment-1") == .Some(("joe307bad/blood", "2"))
     assert pull_of("https://example.org/a/b/pull/2") is .None && pull_of("https://github.com/a/b/pull/") is .None
+}
+
+/// The bytes at an https address, following where it sends one on: GitHub keeps releases elsewhere.
+/// `here` also allows this machine's own http addresses.
+pub fn download(address: str, most: u64, here: bool) -> Vec<u8> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let at = address.clone()
+    for _ in 0..5 {
+        let plain = here && at.starts_with("http://127.0.0.1:")
+        if !at.starts_with("https://") && !plain { fail garden.records.Error { why: "$at isn't an https address" } }
+        let req = http.ClientRequest.get(at).with_header("User-Agent", "garden") catch { _ => fail garden.records.Error { why: "$at isn't an address" } }
+        req = req.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 20000, total_ms: 600000, idle_ms: 30000 })
+        let w = way(at)?
+        let (status, next, body): (u64, str, Vec<u8>) = provide { Detour(w), Lookup(w), http.tls.Live } {
+            let r = http.HttpStream.open(req, http.StreamConfig { allow_http: plain, allow_private_ips: plain, read_chunk_bytes: 65536, max_body_bytes: .Some(most) }) catch { e => fail garden.records.Error { why: "$at: $e" } }
+            let status = r.status().to_u64()
+            let next = r.header("location") ?? ""
+            let body: Vec<u8> = if status == 200 { r.read_all_bytes() catch { e => { r.close(); fail garden.records.Error { why: "$at: $e" } } } } else { [] }
+            r.close()
+            (status, next, body)
+        }
+        if status == 200 { return body }
+        if status < 300 || status > 399 || next == "" { fail garden.records.Error { why: "$at answered $status" } }
+        at = next
+    }
+    fail garden.records.Error { why: "$address sends one on without end" }
 }

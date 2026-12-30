@@ -8,6 +8,9 @@ namespace garden.core
 pub struct Turn {
     pub id: str, pub machine: str, pub app: str, pub branch: str = "", pub commit: str = "", pub ticket: str = "", pub agent: str = ""
     pub pid: u64 = 0, pub asked: str, pub started: str = ""
+    /// When its agent last asked for it or handed something in. Empty in a turn of a Garden from
+    /// before this was kept: then nobody can tell whether it is used.
+    pub heard: str = ""
     /// The Robot run that goes on in this turn, or the last one that did.
     pub live: Live = Live {}
 }
@@ -45,14 +48,46 @@ pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub 
 /// Two turns that can't run side by side: the same application's. Different ones never wait for each other.
 pub fn Turn.clashes(a: Turn, b: Turn) -> bool { a.app == b.app }
 
+/// How long an agent may do nothing with a turn, or not ask for one, before others go first.
+pub const PATIENCE: u64 = 600
+/// A run says something every quarter of a minute: one that has been silent this long is over,
+/// whatever it said last.
+pub const SILENT: u64 = 60
+
+/// Whether a Robot run goes on in this turn.
+pub fn Turn.reporting(t: Turn, now: str) -> bool { t.live.running && since(t.live.at, now) < SILENT }
+
+/// Seconds since anything was last heard of this turn: its agent, or a run in it. None if that isn't kept.
+pub fn Turn.quiet(t: Turn, now: str) -> Option<u64> {
+    if t.heard == "" { return .None }
+    let agent = since(t.heard, now)
+    .Some(if t.live.at == "" { agent } else { std.num.min(agent, since(t.live.at, now)) })
+}
+
+/// A turn that is held and not used. It ends when another agent asks for it, never by itself.
+pub fn Turn.unused(t: Turn, now: str) -> bool {
+    if t.started == "" || t.reporting(now) { return false }
+    if t.quiet(now) is .Some(s) { s >= PATIENCE } else { false }
+}
+
+/// A turn that waits, and whose agent has stopped asking. It keeps its place for when it asks again.
+pub fn Turn.gave_up(t: Turn, now: str) -> bool { t.started == "" && t.heard != "" && since(t.heard, now) >= PATIENCE }
+
 /// What a waiting turn waits for: the turns it clashes with that run, or that asked first and
-/// wait themselves, so nobody is passed over for ever. Empty means it may start.
-pub fn Turn.behind(t: Turn, all: Vec<Turn>) -> Vec<Turn> {
+/// still ask, so nobody is passed over for ever. Empty means it may start.
+pub fn Turn.behind(t: Turn, all: Vec<Turn>, now: str) -> Vec<Turn> {
     let out: Vec<Turn> = []
     for x in all {
-        if x.id == t.id || x.machine != t.machine || !t.clashes(x) { continue }
+        if x.id == t.id || x.machine != t.machine || !t.clashes(x) || x.gave_up(now) { continue }
         if x.started != "" || x.asked < t.asked || x.asked == t.asked && x.id < t.id { out.push(x.clone()) }
     }
+    out
+}
+
+/// The turns that wait for this one and still ask, first asked first.
+pub fn Turn.waited_for(t: Turn, all: Vec<Turn>, now: str) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for x in queue_of(t.machine, all) { if x.id != t.id && x.started == "" && t.clashes(x) && !x.gave_up(now) { out.push(x.clone()) } }
     out
 }
 
@@ -71,8 +106,50 @@ fn turn(id: str, app: str, asked: str, started: str) -> Turn { Turn { id: id.clo
 
 test "one version of an application at a time, and any number of applications" {
     let all: Vec<Turn> = [turn("a", "shop", "1", "1"), turn("b", "shop", "2", ""), turn("c", "blog", "3", ""), turn("d", "shop", "4", "")]
-    assert all[1].behind(all).len() == 1 && all[2].behind(all).is_empty()
+    assert all[1].behind(all, "").len() == 1 && all[2].behind(all, "").is_empty()
     // Whoever asked first goes first.
-    assert all[3].behind(all).len() == 2
+    assert all[3].behind(all, "").len() == 2
     assert queue_of("m", all)[0].id == "a"
+}
+
+test "a turn that nobody uses may be passed on, and one with a run in it never" {
+    let now = "2026-12-29T12:00:00Z"
+    let t = turn("a", "shop", "2026-12-29T10:00:00Z", "2026-12-29T10:00:00Z")
+    // A Garden from before this kept nothing of it.
+    assert !t.unused(now) && t.quiet(now) is .None
+    t.heard = "2026-12-29T11:50:01Z"
+    assert !t.unused(now)
+    t.heard = "2026-12-29T11:50:00Z"
+    assert t.unused(now)
+    // A run that goes on, however long ago its agent was heard. It counts from its end, too.
+    t.live = Live { running: true, at: "2026-12-29T11:59:45Z" }
+    assert !t.unused(now) && t.reporting(now)
+    t.live = Live { running: false, at: "2026-12-29T11:50:01Z" }
+    assert !t.unused(now)
+    // One that was killed never said that it ended.
+    t.live = Live { running: true, at: "2026-12-29T11:50:00Z" }
+    assert t.unused(now) && !t.reporting(now)
+    t.started = ""
+    assert !t.unused(now)
+}
+
+test "who has stopped asking holds nobody up, and has its place when it asks again" {
+    let now = "2026-12-29T12:00:00Z"
+    let all: Vec<Turn> = [turn("a", "shop", "2026-12-29T11:00:00Z", ""), turn("b", "shop", "2026-12-29T11:30:00Z", ""), turn("c", "shop", "2026-12-29T11:40:00Z", "")]
+    all[1].heard = "2026-12-29T11:59:00Z"
+    all[2].heard = "2026-12-29T11:59:00Z"
+    // An older Garden's agent can't be told to have stopped.
+    assert all[1].behind(all, now).len() == 1
+    all[0].heard = "2026-12-29T11:50:00Z"
+    assert all[1].behind(all, now).is_empty() && all[2].behind(all, now).len() == 1
+    all[0].heard = "2026-12-29T11:50:01Z"
+    assert all[1].behind(all, now).len() == 1 && all[0].behind(all, now).is_empty()
+    // It doesn't take a turn that has started.
+    all[1].started = "2026-12-29T11:59:00Z"
+    assert all[0].behind(all, now).len() == 1
+    // Who holds it hears of those that ask, in their order.
+    let w = all[1].waited_for(all, now)
+    assert w.len() == 2 && w[0].id == "a" && w[1].id == "c"
+    all[0].heard = "2026-12-29T11:50:00Z"
+    assert all[1].waited_for(all, now).len() == 1
 }

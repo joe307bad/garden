@@ -14,6 +14,9 @@ pub struct Model {
     pub missing: Vec<str> = []
     /// Whether the last look at the team and at the database is still under way.
     pub looking: bool = false
+    /// Tests whose files the checkout that was last read doesn't have, and every run: a ticket's gates
+    /// count what ran at its own commit.
+    pub away: Vec<garden.core.Test> = [], pub runs: Vec<garden.core.Recording> = []
     /// Which main view is showing: Track, until somebody turns to another.
     pub view: u64 = TRACK, pub ticket: Option<u64> = .None
     pub turns: Vec<garden.core.Turn> = [], pub machines: Vec<garden.core.Machine> = [], pub files: str = ""
@@ -58,15 +61,21 @@ pub fn Release.read(text: str) -> Release {
 }
 
 /// What Track shows on this device: every application, or only the `chosen` ones if any are,
-/// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. `sort` is
+/// open but for the `folded` ones, and maybe only tickets with a gate that isn't green. It shows
+/// either the tickets that aren't merged or, with `merged`, only those that are. `sort` is
 /// one of `SORTS`, and `rising` is oldest, A or least done first.
 @derive(Eq, Show, std.Json)
-pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false }
+pub struct Tracked { pub chosen: Vec<str> = [], pub folded: Vec<str> = [], pub unfinished: bool = false, pub sort: u64 = 0, pub rising: bool = false, pub merged: bool = false }
 
 /// What this device knows of its team. `hub` is empty without one; `offer` is a hub that a link
 /// leads to and that nobody has agreed to join yet.
 @derive(Eq, Show)
-pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = "" }
+pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, pub synced: str = "", pub trouble: str = "", pub typed: str = "", pub refused: str = "", pub team: str = "", pub who: str = "", pub page: str = ""
+    /// Of the server: its whole address, one that made its own certificate and waits to be trusted, and
+    /// the devices that are signed in. `me` is who is signed in here, and `device` is this one.
+    pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
+    /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
+    pub unsent: str = "", pub moving: str = "" }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -81,12 +90,17 @@ pub const DECLINE: u32 = 9
 pub const TICK: u32 = 10
 /// A link was opened.
 pub const LINK: u32 = 11
-/// Shares through the hub that was typed.
+/// Takes a link that was typed. Only older versions had a button for it.
 pub const HUB: u32 = 12
-/// Signs in at the hub that was typed, opens the page for it again, and signs out.
+/// Signs in at the server that was typed, opens the page for it again, and signs out.
 pub const SIGNIN: u32 = 13
 pub const PAGE: u32 = 14
 pub const SIGNOUT: u32 = 15
+/// Changes the server, once the person has read what that deletes; trusts a certificate that a server
+/// made itself; signs the device at `arg` in the list out; and asks about that first.
+pub const MOVE: u32 = 41
+pub const TRUST: u32 = 42
+pub const OUT: u32 = 43
 /// Syncs now, once the toast that says so shows: Refresh's work. The app does it itself.
 pub const SYNC: u32 = 25
 /// Takes the toast away.
@@ -100,7 +114,14 @@ pub const UNFINISHED: u32 = 27
 pub const TRACK_SORT: u32 = 28
 pub const TRACK_APP: u32 = 29
 pub const TRACK_FOLD: u32 = 30
-pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD }
+pub fn filters(kind: u32) -> bool { kind == UNFINISHED || kind == TRACK_SORT || kind == TRACK_APP || kind == TRACK_FOLD || kind == ONLY_MERGED }
+/// Shows only the merged tickets, or with `arg` 0 only the others.
+pub const ONLY_MERGED: u32 = 44
+/// Marks a ticket as merged, or takes that back; `arg` is twice the ticket, and one more to mark it.
+/// Like SAVE it needs the disk: see `Model.marking`.
+pub const MERGE: u32 = 45
+/// What MERGE is about: the ticket's id, a line break, and `merged` or nothing.
+pub fn Model.marking(m: Model, arg: u64) -> Option<str> { if arg / 2 < m.board.tickets.len() { .Some("${m.board.tickets[arg / 2].id}\n${if arg % 2 == 1 { "merged" } else { "" }}") } else { .None } }
 const SORTS: [str; 3] = ["Added", "Name", "Progress"]
 const BY_NAME: u64 = 1
 const BY_PROGRESS: u64 = 2
@@ -131,11 +152,14 @@ pub const SAVE_PLAN: u32 = 32
 /// Copies a ticket's id, or its id and title; `arg` is the ticket. The app puts `copied` on the clipboard.
 pub const COPY_ID: u32 = 33
 pub const COPY_TITLE: u32 = 34
+/// Opens a ticket's pull request in the browser; `arg` is the ticket. The app opens `pull_request` itself.
+/// Far from the others' numbers, as other branches add some too.
+pub const PULL: u32 = 60
 /// Shows part `arg` of the use case that is showing.
 pub const PART: u32 = 24
 
 /// The pages of Settings, as titled in its sidebar, and their paths.
-const SETTINGS_PAGES: [(str, str); 3] = [("Team", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
+const SETTINGS_PAGES: [(str, str); 3] = [("Server", "team"), ("Diagnostics", "settings/diagnostics"), ("About", "settings/about")]
 const TEAM_PAGE: u64 = 0
 const DIAGNOSTICS: u64 = 1
 
@@ -196,6 +220,8 @@ fn part_of(_m: Model, i: u64, part: u64) -> plasma.Msg { plasma.Msg { kind: PART
 fn show(m: Model, at: garden.core.Spot) -> plasma.Msg { plasma.Msg { kind: SHOW, arg: number(m, at) } }
 
 /// Whether the team's page is showing.
+/// The id of a signed-in device, by its place in the list.
+pub fn Model.device(m: Model, i: u64) -> str { if i < m.team.devices.len() { m.team.devices[i].id.clone() } else { "" } }
 pub fn Model.team_open(m: Model) -> bool { m.view == SETTINGS && m.settings == TEAM_PAGE }
 
 /// The path of what is showing, to find it again after a refresh or by name.
@@ -410,7 +436,7 @@ fn where_text(w: garden.core.Where, usual: str) -> str {
 
 fn ticket_link(m: Model, i: u64) -> plasma.View {
     let t = m.board.tickets[i]
-    let all = standing(m, i)
+    let all = standing(m, m.board.tickets[i])
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }
@@ -700,10 +726,13 @@ fn tasks(all: Vec<str>, title: str, none: str, mut body: Vec<plasma.View>) {
 
 // Track: the queues, and tickets with their gates.
 
-fn standing(m: Model, i: u64) -> Vec<garden.core.Standing> {
-    let t = m.board.tickets[i]
-    match m.board.app(t.app) { .Some(a) => garden.core.standings(m.board.apps[a], t, m.tests), .None => [] }
+/// How a ticket stands now, on Track as on its own page.
+fn standing(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Standing> {
+    let known = m.tests.clone()
+    for x in m.away { known.push(x.clone()) }
+    match m.board.app(t.app) { .Some(a) => garden.core.standings(m.board.apps[a], t, garden.core.own_tests(t, known, m.runs)), .None => [] }
 }
+fn is_green(m: Model, t: garden.core.Ticket) -> bool { garden.core.all_passed(standing(m, t)) }
 
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
@@ -734,10 +763,7 @@ fn queues(m: Model, mut s: plasma.Screen) {
     s.body.push(.Table { first: "Agent", columns: [plasma.Column { title: "Test" }, plasma.Column { title: "Step" }, plasma.Column { title: "For", about: "How long it has tested or waited" }], lines })
 }
 
-/// A run says something every quarter of a minute: one that has been silent this long is over,
-/// whatever it said last.
-const SILENT: u64 = 60
-fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + SILENT) }
+fn runs(m: Model, t: garden.core.Turn) -> bool { t.live.running && (m.now == "" || unix(m.now) < unix(t.live.at) + garden.core.SILENT) }
 /// Whether agents test, or say what they work on: then the apps ask for news often.
 pub fn Model.lively(m: Model) -> bool {
     for x in m.machines { for w in x.working { if w.goes_on(m.now) { return true } } }
@@ -747,7 +773,7 @@ pub fn Model.lively(m: Model) -> bool {
 /// nothing arrived.
 pub fn Model.fell_silent(m: Model, seconds: u64) -> bool {
     for x in m.machines { for w in x.working { let end = unix(w.at) + garden.core.GONE; if unix(m.now) >= end && unix(m.now) < end + seconds { return true } } }
-    for t in m.turns { let end = unix(t.live.at) + SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
+    for t in m.turns { let end = unix(t.live.at) + garden.core.SILENT; if t.live.running && unix(m.now) >= end && unix(m.now) < end + seconds { return true } }
     false
 }
 fn runs_now(m: Model) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..m.turns.len() { if runs(m, m.turns[i]) { out.push(i) } }; out }
@@ -830,7 +856,7 @@ fn recorded(m: Model, name: str, video: Option<garden.core.File>, no_video: str,
 }
 
 /// Every ticket in one list: a column for each gate any of them has, with a dot for how the ticket
-/// stood when its gates were last checked, then when it was added and when it turned all green.
+/// stands, then when it was added and when it turned all green.
 fn track_page(m: Model, mut s: plasma.Screen) {
     if m.board.tickets.is_empty() {
         s.body.push(plasma.text("No tickets yet", .Title2))
@@ -838,9 +864,9 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         return
     }
     let apps = track_apps(m)
-    let through: u64 = 0
-    for t in m.board.tickets { if t.green != "" { through += 1 } }
-    s.subtitle = "$through of ${count(m.board.tickets.len(), "ticket", "tickets")} all green"
+    let (of, through): (u64, u64) = (0, 0)
+    for t in m.board.tickets { if in_view(m, t) { of += 1; if is_green(m, t) { through += 1 } } }
+    s.subtitle = "$through of ${count(of, if m.tracked.merged { "merged ticket" } else { "ticket" }, if m.tracked.merged { "merged tickets" } else { "tickets" })} all green"
     // One line: which applications, whether only unfinished tickets, and the sort.
     let line: Vec<plasma.Toggle> = []
     if apps.len() > 1 { for i in 0..apps.len() {
@@ -848,6 +874,7 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         line.push(plasma.Toggle { title: app_name(m, apps[i]), on, message: plasma.Msg { kind: TRACK_APP, arg: i * 2 + (if on { 0 } else { 1 }) } })
     } }
     line.push(plasma.Toggle { title: "Not All Green", on: m.tracked.unfinished, apart: true, message: plasma.Msg { kind: UNFINISHED, arg: if m.tracked.unfinished { 0 } else { 1 } } })
+    line.push(plasma.Toggle { title: "Merged", on: m.tracked.merged, message: plasma.Msg { kind: ONLY_MERGED, arg: if m.tracked.merged { 0 } else { 1 } } })
     for n in 0..SORTS.len() {
         let on = m.tracked.sort == n
         line.push(plasma.Toggle { title: SORTS[n].clone(), on, caret: if on { .Some(m.tracked.rising) } else { .None }, apart: n == 0, lead: if n == 0 { "Sort by" } else { "" }, message: plasma.Msg { kind: TRACK_SORT, arg: n } })
@@ -860,11 +887,11 @@ fn track_page(m: Model, mut s: plasma.Screen) {
         if mine.is_empty() { continue }
         shown += mine.len()
         let (all, green): (u64, u64) = (0, 0)
-        for t in m.board.tickets { if t.app == app { all += 1; if t.green != "" { green += 1 } } }
+        for t in m.board.tickets { if t.app == app && in_view(m, t) { all += 1; if is_green(m, t) { green += 1 } } }
         let open = !garden.core.among(m.tracked.folded, app)
         s.body.push(.Fold { title: app_name(m, app), note: "$green of $all all green${if mine.len() < all { ", ${mine.len()} shown" } else { "" }}", open, message: plasma.Msg { kind: TRACK_FOLD, arg: x * 2 + (if open { 0 } else { 1 }) }, items: [ticket_table(m, mine)] })
     }
-    if shown == 0 { s.body.push(plasma.note("No ticket fits what is chosen above.")) }
+    if shown == 0 { s.body.push(plasma.note(if m.tracked.merged && of == 0 { "No ticket is marked as merged yet." } else { "No ticket fits what is chosen above." })) }
 }
 
 fn app_name(m: Model, id: str) -> str { match m.board.app(id) { .Some(a) => titled(if m.board.apps[a].name == "" { id } else { m.board.apps[a].name }), .None => id.clone() } }
@@ -877,11 +904,15 @@ fn track_apps(m: Model) -> Vec<str> {
     out
 }
 
+/// Whether a ticket is among those that Track shows now: the merged ones, or the others.
+fn in_view(m: Model, t: garden.core.Ticket) -> bool { (t.merged != "") == m.tracked.merged }
+
 /// How many of a ticket's gates are green, and how many it has.
 fn greens(m: Model, t: garden.core.Ticket) -> (u64, u64) {
     let mine = gates_of(m, t)
     let n: u64 = 0
-    for g in mine { for x in t.standings { if x.gate == g.id && x.passed { n += 1; break } } }
+    let now = standing(m, t)
+    for g in mine { for x in now { if x.gate == g.id && x.passed { n += 1; break } } }
     (n, mine.len())
 }
 
@@ -900,7 +931,7 @@ fn tracked_tickets(m: Model, app: str) -> Vec<u64> {
     let rows: Vec<(u64, u64, str)> = []
     for i in 0..m.board.tickets.len() {
         let t = m.board.tickets[i]
-        if t.app != app { continue }
+        if t.app != app || !in_view(m, t) { continue }
         let (n, of) = greens(m, t)
         if m.tracked.unfinished && n == of { continue }
         rows.push((i, match m.tracked.sort { BY_NAME => 0, BY_PROGRESS => if of == 0 { 1000 } else { n * 1000 / of }, _ => unix(t.created) }, if m.tracked.sort == BY_NAME { t.name.lower() } else { "" }))
@@ -928,27 +959,35 @@ fn ticket_table(m: Model, which: Vec<u64>) -> plasma.View {
         let t = m.board.tickets[i]
         let mine = gates_of(m, t)
         let cells: Vec<plasma.Cell> = []
-        // The acceptance criteria's dot opens the ticket; the others its first use case that isn't passing.
+        let now = standing(m, t)
+        // The acceptance criteria's dot opens the ticket; one about the pull request opens that, if there
+        // is one; the others the ticket's first use case that isn't passing.
+        let pull = plasma.Msg { kind: PULL, arg: i }
+        let has_pull = pull_request(m, pull) is .Some(_)
         let to_case = first_case(m, t) ?? plasma.Msg { kind: TICKET, arg: i }
         for j in 0..ids.len() {
             let id = ids[j]
             let applies = false
-            for g in mine { if g.id == id { applies = true } }
+            let own = false
+            for g in mine { if g.id == id { applies = true; own = has_pull && g.about_pull() } }
             let stood: Option<garden.core.Standing> = .None
-            for x in t.standings { if x.gate == id { stood = .Some(x.clone()) } }
-            let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else { to_case })
+            for x in now { if x.gate == id && x.passed { stood = .Some(x.clone()) } }
+            // Nobody has failed at a gate that was never checked.
+            if stood is .None { for y in t.standings { if y.gate == id { for x in now { if x.gate == id { stood = .Some(x.clone()) } } } } }
+            let message: Option<plasma.Msg> = .Some(if needs[j] == "criteria" { plasma.Msg { kind: TICKET, arg: i } } else if own { pull } else { to_case })
+            let leads = if own { ", opens the pull request" } else { "" }
             // Whoever works on it says nothing about how it stands, so the dot keeps its colour.
             let who = t.workers(id, m.machines, m.now)
             let busy = !who.is_empty()
             let also = if busy { ", in progress by ${garden.core.joined(who, " and ")}" } else { "" }
             cells.push(if !applies { plasma.Cell.Dot { color: .Secondary, spoken: "doesn't apply", message: .None } } else { match stood {
-                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$also", message, busy } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$also", message, busy } }
-                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also", message, busy }
+                .Some(x) => if x.passed { plasma.Cell.Dot { color: .Good, spoken: "passed$also$leads", message, busy, own } } else { plasma.Cell.Dot { color: .Bad, spoken: "failed: ${x.why}$also$leads", message, busy, own } }
+                .None => plasma.Cell.Dot { color: .Pending, spoken: "not checked yet$also$leads", message, busy, own }
             } })
         }
         cells.push(.Words { text: ago(m.now, t.created) })
-        cells.push(.Words { text: ago(m.now, t.green) })
-        lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i } })
+        cells.push(.Words { text: if garden.core.all_passed(now) { ago(m.now, t.green) } else { "" } })
+        lines.push(plasma.Line { title: titled(t.name), note: "${t.id}${if t.cases.is_empty() { "" } else { " · ${count(t.cases.len(), "use case", "use cases")}" }}", cells, message: plasma.Msg { kind: TICKET, arg: i }, acts: [plasma.Act { title: "Merged", on: t.merged != "", message: plasma.Msg { kind: MERGE, arg: i * 2 + (if t.merged == "" { 1 } else { 0 }) } }] })
     }
     columns.push(plasma.Column { title: "Added", about: "When the ticket was added" })
     columns.push(plasma.Column { title: "Green", about: "When every step last passed" })
@@ -992,7 +1031,7 @@ fn gates_of(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Gate> {
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
-    let all = standing(m, i)
+    let all = standing(m, m.board.tickets[i])
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }
@@ -1056,6 +1095,13 @@ pub fn copied(m: Model, msg: plasma.Msg) -> Option<str> {
     .Some(if msg.kind == COPY_ID { t.id.clone() } else { "${t.id} ${titled(t.name)}" })
 }
 
+/// The pull request a message opens, if it does. Only a plain https address is ever opened.
+pub fn pull_request(m: Model, msg: plasma.Msg) -> Option<str> {
+    if msg.kind != PULL || msg.arg >= m.board.tickets.len() { return .None }
+    let pr = m.board.tickets[msg.arg].pr
+    if garden.core.is_address(pr) { .Some(pr.clone()) } else { .None }
+}
+
 /// Text open to be edited, with what keeps it and what gives up. A screen has one at most.
 fn editor(label: str, value: str, save: str, kind: u32, i: u64) -> Vec<plasma.View> {
     [
@@ -1099,50 +1145,110 @@ fn settings_page(m: Model, mut s: plasma.Screen) {
     if m.settings == TEAM_PAGE { team_page(m, mut s) } else if m.settings == DIAGNOSTICS { diagnostics_page(m, mut s) } else { about_page(m, mut s) }
 }
 
+/// The server this device belongs to: whether it is reached, who is signed in and where, and what
+/// agents do. A question that waits for an answer comes first.
 fn team_page(m: Model, mut s: plasma.Screen) {
     let t = m.team
     if t.offer != "" {
         s.body.push(.Group { title: "Join This Team", items: [
             plasma.text(t.offer, .Headline)
-            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a hub you know.", .Body)
+            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
         ] })
+    }
+    if t.moving != "" {
+        s.body.push(.Group { title: "Change Server?", items: [
+            plasma.text(t.moving, .Headline)
+            plasma.text("Everything on this device that came from ${t.hub} will be deleted when you have signed in at the new server. ${t.hub} keeps it.", .Body)
+            if t.unsent == "" { plasma.note("Everything has been sent, so nothing is lost.") } else { plasma.View.Text { text: "Not sent yet, and lost for good: ${t.unsent}.", style: .Body, color: .Bad } }
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+        if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        return
+    }
+    if t.stranger != "" {
+        s.body.push(.Group { title: "Is This Your Server?", items: [
+            plasma.text(t.stranger, .Headline)
+            plasma.text("It made its own certificate, so nobody else vouches for it. Compare this fingerprint with the one the server printed when it started. If they differ, somebody else may be answering.", .Body)
+            plasma.text(t.fingerprint, .Headline)
+            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("They Are the Same", plasma.Msg { kind: TRUST }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: DECLINE }) }] }
+        ] })
+        return
     }
     if t.page != "" {
         let at = t.page.find("user_code=") ?? t.page.len()
         s.body.push(.Group { title: "Finish in the Browser", items: [
             plasma.text(if at < t.page.len() { t.page[at + 10..].clone() } else { "Waiting" }, .Title2)
-            plasma.text("Sign in on the page that opened, check that it shows this code, and allow Garden. This device joins your team by itself then.", .Body)
+            plasma.text("Sign in on the page that opened, check that it shows this code, and allow Garden. This device goes on by itself then.", .Body)
             .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Open the Page", plasma.Msg { kind: PAGE }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: DECLINE }) }] }
         ] })
         return
     }
     if t.hub == "" {
-        s.body.push(plasma.text("Not in a team", .Title2))
-        s.body.push(plasma.note("This device shows only what it has itself. To share, sign in at your team's hub, or paste a link that it made for this device."))
-        hub_setting(t, mut s)
+        s.body.push(plasma.text("Not signed in", .Title2))
+        s.body.push(plasma.note("This device shows only what it has itself. To follow your team's agents, type your server's address and sign in."))
+        server_setting(t, mut s)
         return
     }
     let good = t.trouble == ""
-    s.body.push(verdict(good, if good { "In step with the team" } else { "Can't reach the team now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    let ended = t.trouble.contains("sign in again")
+    s.body.push(verdict(good, if good { "Connected" } else if ended { "Signed out" } else { "Can't reach the server now" }, if t.synced == "" { "Not synced yet" } else { "Last synced ${moment(t.synced)}" }))
+    let about: Vec<plasma.View> = [plasma.text(t.hub, .Headline), plasma.note(if t.waiting == 0 { "Everything here has been sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
+    if t.address.starts_with("http://") { about.push(plasma.note("Not encrypted: whoever started the server allowed that.")) }
+    if !good { about.push(plasma.note(titled(t.trouble))) }
+    if ended { about.push(.Press { button: plasma.Button.new("Sign In Again", plasma.Msg { kind: SIGNIN }) }) }
+    s.body.push(.Group { title: "Server", items: about })
     if t.team != "" {
         let who: Vec<plasma.View> = [plasma.text(t.team, .Headline), plasma.note(if t.who == "" { "This device joined with a link" } else { "Signed in as ${t.who}" })]
-        who.push(.Press { button: plasma.Button.new(if t.who == "" { "Leave Team" } else { "Sign Out" }, plasma.Msg { kind: SIGNOUT }) })
-        who.push(plasma.note("This takes the team's applications and tickets off this device. The team keeps them."))
+        who.push(.Press { button: plasma.Button.new("Sign Out", plasma.Msg { kind: SIGNOUT }) })
+        who.push(plasma.note("This takes the team's applications and tickets off this device. The server keeps them."))
         s.body.push(.Group { title: "Team", items: who })
     }
-    let items: Vec<plasma.View> = [plasma.text(t.hub, .Body), plasma.note(if t.waiting == 0 { "Nothing is waiting to be sent" } else { "${count(t.waiting, "change", "changes")} waiting to be sent" })]
-    if !good { items.push(plasma.note(titled(t.trouble))) }
-    s.body.push(.Group { title: "Hub", items })
-    hub_setting(t, mut s)
+    working(m, mut s)
+    if t.devices.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for i in 0..t.devices.len() {
+            let d = t.devices[i]
+            let here_ = d.id == t.device
+            items.push(plasma.text(d.name, .Headline))
+            items.push(plasma.note("${system_name(d.system)}${d.who} · ${if here_ { "this device" } else { "last seen ${moment(d.seen)}" }}"))
+            if !here_ && d.user == t.me { items.push(.Press { button: plasma.Button.new("Sign Out This Device", plasma.Msg { kind: OUT, arg: i }) }) }
+        }
+        if t.refused != "" && t.typed == "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        s.body.push(.Group { title: "Signed-In Devices", items })
+    }
+    server_setting(t, mut s)
 }
 
-fn hub_setting(t: Team, mut s: plasma.Screen) {
-    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "Address and port, or a link" } else { "Address and port, or a new link" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "100.64.0.1:8437" }]
-    if t.refused != "" { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
-    items.push(.Press { button: if t.hub == "" { plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) } else { plasma.Button.new("Use This Hub", plasma.Msg { kind: HUB }) } })
-    if t.hub != "" && t.who == "" { items.push(.Press { button: plasma.Button.new("Sign In", plasma.Msg { kind: SIGNIN }) }) }
-    s.body.push(.Group { title: "Hub Address", items })
+fn system_name(system: str) -> str { match system { "mac" => "Mac · ", "linux" => "Linux · ", "windows" => "Windows · ", "iphone" => "iPhone · ", _ => "" } }
+
+/// The machines agents work on, and what each is doing.
+fn working(m: Model, mut s: plasma.Screen) {
+    if m.machines.is_empty() { return }
+    let items: Vec<plasma.View> = []
+    for x in m.machines {
+        items.push(plasma.text(x.name, .Headline))
+        let busy = false
+        for t in garden.core.queue_of(x.name, m.turns) {
+            if t.started == "" { continue }
+            busy = true
+            let step: str = if !runs(m, t) { "" } else { match t.live.test() { .Some(i) => {
+                let l = t.live.tests[i]
+                ", step ${std.num.min(l.step + 1, l.steps.len())} of ${l.steps.len()}${if l.step < l.steps.len() { ": ${l.steps[l.step]}" } else { "" }}"
+            }, .None => "" } }
+            items.push(plasma.note("${system_name(x.system)}${if t.agent == "" { "An agent" } else { t.agent.clone() }} tests ${app_name(m, t.app)}$step"))
+        }
+        if !busy { items.push(plasma.note("${system_name(x.system)}no agent is testing · last heard from ${moment(x.at)}")) }
+    }
+    s.body.push(.Group { title: "Agents' Machines", items })
+}
+
+fn server_setting(t: Team, mut s: plasma.Screen) {
+    let items: Vec<plasma.View> = [.Field { label: if t.hub == "" { "The server's address" } else { "Another server's address" }, value: if t.typed != "" { t.typed.clone() } else { t.hub.clone() }, hint: "garden.example.com" }]
+    if t.refused != "" && (t.typed != "" || t.devices.is_empty()) { items.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+    items.push(.Press { button: plasma.Button.new(if t.hub == "" { "Sign In" } else { "Change Server" }, plasma.Msg { kind: SIGNIN }) })
+    if t.hub != "" { items.push(plasma.note("A device belongs to one server. Garden asks before it deletes anything.")) }
+    s.body.push(.Group { title: if t.hub == "" { "Server" } else { "Change Server" }, items })
 }
 
 /// Whether the person is where `to` leads already: at any part of that use case, or in that view.
@@ -1208,6 +1314,7 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
         SORT => if msg.arg <= BY_CREATED { m.sort = msg.arg }
         FLIP => m.rising = !m.rising
         UNFINISHED => m.tracked.unfinished = msg.arg == 1
+        ONLY_MERGED => m.tracked.merged = msg.arg == 1
         // A new sort starts the way it is most use: newest first, but A to Z and least done first.
         TRACK_SORT => if msg.arg < SORTS.len() { m.tracked.rising = if msg.arg == m.tracked.sort { !m.tracked.rising } else { msg.arg != 0 }; m.tracked.sort = msg.arg }
         TRACK_APP | TRACK_FOLD => {
@@ -1260,9 +1367,9 @@ pub fn Model.synced(mut m: Model, asked: bool, was_ok: bool, ok: bool, why: str,
 fn reason(why: str) -> str {
     let w = why.lower()
     if w.contains("401") || w.contains("sign in") || w.contains("token") { return "sign in again in Settings" }
-    if w.contains("403") { return "the hub refused this device's changes" }
-    if w.contains("timed out") || w.contains("timeout") { return "the hub took too long" }
-    if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the hub isn't answering" }
+    if w.contains("403") { return "the server refused this device's changes" }
+    if w.contains("timed out") || w.contains("timeout") { return "the server took too long" }
+    if w.contains("refused") || w.contains("connect") || w.contains("unreachable") || w.contains("resolve") { return "the server isn't answering" }
     "see Team in Settings"
 }
 
@@ -1307,12 +1414,12 @@ test "every screen Garden can show passes Plasma's audit" {
     for m in mut all {
         for here in [false, true] {
             if here {
-                m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", refused: "it has an odd address in it", team: "home", who: "dev" }
+                m.team = Team { hub: "100.64.0.1:8437", offer: "100.64.0.2:8437", waiting: 1, synced: "2026-12-26T14:05:06Z", trouble: "it is asleep", typed: "nowhere", moving: "", devices: [garden.core.Device { id: "a", name: "box", system: "linux", who: "dev", user: "u", seen: "2026-12-26T14:05:06Z" }], me: "u", refused: "it has an odd address in it", team: "home", who: "dev" }
                 m.files = "/tmp/files"
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits", tags: ["case:engine/start/later"] }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
-            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); assert plasma.audit(draw(m)) == [] && m.here() == x || x.kind == VIEW }
+            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); if x.kind != VIEW { let odd = plasma.audit(draw(m)); if odd != [] { assert "" == "${m.path()}: $odd" }; assert m.here() == x } }
         }
     }
 }
@@ -1543,7 +1650,7 @@ test "Garden has nothing to press but Refresh, and keeps up while others work" {
     assert draw(m).follow is .Some(_)
     m.team.page = ""
     m.go("team")
-    assert "${draw(m).body}".contains("Not in a team") && !"${draw(m).body}".contains("kind: 8")
+    assert "${draw(m).body}".contains("Not signed in") && !"${draw(m).body}".contains("kind: 8")
     m.team.offer = "100.64.0.2:8437"
     assert "${draw(m).body}".contains("kind: 8")
     on(mut m, plasma.Msg { kind: VIEW, arg: 1 })
@@ -1557,10 +1664,14 @@ fn table(m: Model) -> (Vec<plasma.Column>, Vec<plasma.Line>) { for v in draw(m).
 test "Track lists every ticket with a dot for each gate, and when it was added and turned green" {
     let (g, tests) = sample()
     g.tickets[0].gates = [garden.core.Gate { id: "speed", name: "Fast", needs: "number", under: .Some(2.0), unit: "s" }]
-    g.tickets[0].standings = [garden.core.Standing { gate: "criteria", name: "AC written", passed: true, why: "2 written" }, garden.core.Standing { gate: "scenario", name: "Scenario written", passed: false, why: "no use cases chosen" }]
+    g.tickets[0].standings = [garden.core.Standing { gate: "criteria", name: "AC written", passed: true, why: "2 written" }, garden.core.Standing { gate: "passed", name: "Scenario passed", passed: true, why: "it did then" }]
     g.tickets[0].created = "2026-12-24T15:00:00Z"
     g.tickets[1].green = "2026-12-27T14:00:00Z"
     g.tickets[1].app = "engine"
+    g.tickets[1].plan.criteria = garden.core.criteria(["It runs"])
+    g.tickets[1].cases = ["engine/start/runs"]
+    g.tickets[1].pr = "https://example.org/pull/2"
+    g.tickets[1].evidence = [garden.core.Evidence { gate: "shots", address: "https://example.org/pull/2#1" }]
     let m = Model.new(g, tests)
     m.now = "2026-12-27T15:00:00Z"
     m.go("track")
@@ -1571,7 +1682,7 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     assert lines.len() == 2 && lines[0].title == "It goes" && lines[0].note == "go · 2 use cases"
     let first: Vec<str> = []
     for c in lines[0].cells { first.push(colour(c)) }
-    assert first == ["Good", "Bad", "Pending", "Pending", "Pending", "3d", ""]
+    assert first == ["Good", "Good", "Bad", "Pending", "Pending", "3d", ""]
     let second: Vec<str> = []
     for c in lines[1].cells { second.push(colour(c)) }
     assert second[4] == "Secondary" && second[6] == "1h" && draw(m).subtitle == "1 of 2 tickets all green" && draw(m).title_in_bar
@@ -1583,6 +1694,74 @@ test "Track lists every ticket with a dot for each gate, and when it was added a
     assert m.path() == "engine/start/later" && to(lines[1].cells[4]) is .None
     assert plasma.audit(draw(m)) == []
 }
+
+test "Track and a ticket's page say the same, also after another branch ran its tests or was looked at" {
+    let (g, tests) = sample()
+    g.tickets[0].cases = ["engine/start/runs"]
+    g.tickets[0].evidence = [garden.core.Evidence { gate: "shots", address: "https://example.org/pull/1#1" }]
+    let ran = tests[0].last ?? garden.core.Outcome { passed: false }
+    let run = garden.core.Recording { id: "r1", app: "engine", commit: "abcdef1234", at: ran.at.clone(), tests: [garden.core.Ran { test_id: "engine-1", name: "it runs", passed: true, shots: ran.shots.clone() }] }
+    // The test ran since on another branch, where it failed, and then its file was gone.
+    let x = tests[0].clone()
+    x.last = .Some(garden.core.Outcome { passed: false, commit: "9999999", at: "2026-12-28T13:00:00Z" })
+    x.missing = true
+    let m = Model.new(g, [tests[1].clone()])
+    m.away = [x]
+    m.go("track")
+    assert draw(m).subtitle == "0 of 2 tickets all green"
+    m.go("track/go")
+    assert "${draw(m).body}".contains("Not through every gate")
+    m.runs = [run]
+    assert "${draw(m).body}".contains("4 of 4 gates passed")
+    m.go("track")
+    assert draw(m).subtitle == "1 of 2 tickets all green"
+}
+
+test "the dot of a gate about the pull request opens it, however the gate stands" {
+    let (g, tests) = sample()
+    let pr = "https://github.com/o/r/pull/1"
+    // An application's usual gates, and two of the ticket's own: one is the pull request itself.
+    g.tickets[0].gates = [garden.core.Gate { id: "pr", name: "PR added", needs: "link" }, garden.core.Gate { id: "design", name: "Design", needs: "link" }]
+    let ways: [Option<bool>; 3] = [.None, .Some(true), .Some(false)]
+    for way in ways {
+        g.tickets[0].standings = match way { .None => [], .Some(passed) => [garden.core.Standing { gate: "shots", name: "", passed, why: "why" }, garden.core.Standing { gate: "pr", name: "", passed, why: "why" }] }
+        // Its screenshots are in the pull request, of use cases that passed, or they aren't.
+        let done = way == .Some(true)
+        g.tickets[0].cases = if done { ["engine/start/runs"] } else { ["engine/start/runs", "engine/start/later"] }
+        g.tickets[0].evidence = if done { [garden.core.Evidence { gate: "shots", address: "$pr#1" }] } else { [] }
+        g.tickets[0].pr = ""
+        let m = Model.new(g.clone(), tests.clone())
+        m.go("track")
+        let without = table(m).1[0].cells.clone()
+        g.tickets[0].pr = pr.clone()
+        m = Model.new(g.clone(), tests.clone())
+        m.go("track")
+        let cells = table(m).1[0].cells.clone()
+        for i in 0..6 {
+            let pull = i == 3 || i == 4
+            // Track works out how each stands: without a pull request neither gate about it has passed.
+            if pull {
+                assert colour(without[i]) == (if way is .None { "Pending" } else { "Bad" })
+                assert colour(cells[i]) == (if i == 4 || way == .Some(true) { "Good" } else if way is .None { "Pending" } else { "Bad" })
+            } else { assert colour(cells[i]) == colour(without[i]) }
+            assert !own(without[i]) && own(cells[i]) == pull
+            assert pull_request(m, to(without[i]) ?? plasma.Msg { kind: 0 }) is .None && !said(without[i]).contains("opens the pull request")
+            if pull {
+                assert pull_request(m, to(cells[i]) ?? plasma.Msg { kind: 0 }) == .Some(pr.clone()) && said(cells[i]).ends_with(", opens the pull request")
+                // The page behind the browser stays where it was.
+                let at = m.path()
+                on(mut m, to(cells[i]) ?? plasma.Msg { kind: 0 })
+                assert m.path() == at
+            } else { assert to(cells[i]) == to(without[i]) && said(cells[i]) == said(without[i]) }
+        }
+        assert plasma.audit(draw(m)) == []
+    }
+    // Nothing but a plain https address leaves the app.
+    g.tickets[0].pr = "file:///etc/hosts"
+    assert pull_request(Model.new(g.clone(), tests.clone()), plasma.Msg { kind: PULL }) is .None && pull_request(Model.new(g.clone(), tests.clone()), plasma.Msg { kind: PULL, arg: 99 }) is .None
+}
+fn own(c: plasma.Cell) -> bool { if c is .Dot { own, .. } { own } else { false } }
+fn said(c: plasma.Cell) -> str { if c is .Dot { spoken, .. } { spoken.clone() } else { "" } }
 
 fn busy(c: plasma.Cell) -> str { if c is .Dot { busy, spoken, .. } { if busy { spoken.clone() } else { "" } } else { "" } }
 
@@ -1666,7 +1845,7 @@ test "Refresh says it is syncing, then how it went, and a failure waits to be di
     assert draw(m).toast == .None
     on(mut m, plasma.Msg { kind: REFRESH })
     m.synced(true, true, false, "connect: 100.64.0.1:8447: Connection refused", 0, 0)
-    assert draw(m).toast == .Some(.Failed { text: "Couldn't sync: the hub isn't answering", dismiss: plasma.Msg { kind: HIDE } })
+    assert draw(m).toast == .Some(.Failed { text: "Couldn't sync: the server isn't answering", dismiss: plasma.Msg { kind: HIDE } })
     assert plasma.audit(draw(m)) == []
 }
 
@@ -1676,7 +1855,7 @@ test "a sync in the background speaks up only when the hub stops or starts answe
     m.synced(false, true, true, "", 0, 4)
     assert m.toast == .None
     m.synced(false, true, false, "403 writing to `apps` isn't allowed", 0, 0)
-    assert m.toast is .Some(.Failed { text: "Lost touch with the team: the hub refused this device's changes", .. })
+    assert m.toast is .Some(.Failed { text: "Lost touch with the team: the server refused this device's changes", .. })
     // Still failing: the same toast, not another.
     on(mut m, plasma.Msg { kind: HIDE })
     m.synced(false, false, false, "403", 0, 0)
@@ -1694,7 +1873,7 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert s.tabs.len() == 4 && s.tabs[3].title == "Settings" && s.tabs[3].symbol == .Gear && s.tabs[3].compact && s.tools.is_empty()
     on(mut m, s.tabs[3].message)
     assert m.team_open() && m.path() == "team" && draw(m).tab == 3
-    assert rows(m) == ["Team", "Diagnostics", "About"]
+    assert rows(m) == ["Server", "Diagnostics", "About"]
     for (i, path) in [(1u64, "settings/diagnostics"), (2, "settings/about"), (0, "team")] {
         on(mut m, draw(m).places[i].message)
         assert m.path() == path && draw(m).selected == i && draw(m).tab == 3 && m.team_open() == (i == 0)
@@ -1705,6 +1884,28 @@ test "Settings has the team, diagnostics and the app itself in its sidebar" {
     assert !m.team_open()
     on(mut m, plasma.Msg { kind: VIEW, arg: SETTINGS })
     assert m.path() == "settings/about"
+}
+
+fn server_page(m: Model, t: Team) -> str { let x = m.clone(); x.team = t.clone(); assert plasma.audit(draw(x)) == []; "${draw(x).body}" }
+test "the Server page asks before it trusts, changes or deletes anything" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.go("team")
+    let here = Team { hub: "garden.example.com", address: "https://garden.example.com", team: "home", who: "ann", me: "u", device: "a", synced: "2026-12-26T14:05:06Z", devices: [garden.core.Device { id: "a", name: "mac", system: "mac", who: "ann", user: "u" }, garden.core.Device { id: "b", name: "box", system: "linux", who: "ann", user: "u" }, garden.core.Device { id: "c", name: "pc", system: "windows", who: "bob", user: "v" }] }
+    let shown = server_page(m, here)
+    // Only one's own other devices can be signed out.
+    assert shown.contains("Connected") && shown.split("Sign Out This Device").len() == 2 && shown.contains("arg: 1")
+    let away = here.clone()
+    away.trouble = "sign in again: this device was signed out"
+    assert server_page(m, away).contains("Sign In Again")
+    let moving = here.clone()
+    moving.moving = "https://other.example.com"
+    moving.unsent = "2 tickets"
+    shown = server_page(m, moving)
+    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server")
+    shown = server_page(m, Team { stranger: "192.168.1.5:8437", fingerprint: "AB:CD" })
+    assert shown.contains("AB:CD") && shown.contains("They Are the Same")
+    assert server_page(m, Team { page: "https://x/device?user_code=ABCD-EFGH" }).contains("ABCD-EFGH")
 }
 
 fn titles(m: Model) -> Vec<str> { let out: Vec<str> = []; for v in draw(m).body { if v is .Group { title, .. } { out.push(title.clone()) } }; out }
@@ -1755,14 +1956,14 @@ fn tracked(m: Model) -> Vec<str> {
 }
 
 test "Track groups tickets by application, and any of them can be chosen, folded, narrowed and sorted" {
-    let passed = garden.core.Standing { gate: "g", name: "G", passed: true, why: "" }
+    let written = garden.core.Plan { criteria: garden.core.criteria(["It works"]) }
     let gate = garden.core.Gate { id: "g", name: "G", needs: "criteria" }
     let other = garden.core.Gate { id: "h", name: "H", needs: "cases" }
     let g = garden.core.Board {
         apps: [garden.core.App { id: "shop", name: "shop", gates: [gate.clone(), other.clone()] }, garden.core.App { id: "blog", name: "Blog", gates: [gate.clone()] }, garden.core.App { id: "bare", name: "Bare" }]
         tickets: [
-            garden.core.Ticket { id: "a", name: "Pay", app: "shop", created: "2026-12-01T00:00:00Z", standings: [passed.clone()] }
-            garden.core.Ticket { id: "b", name: "Write", app: "blog", created: "2026-12-02T00:00:00Z", standings: [passed.clone()], green: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "a", name: "Pay", app: "shop", created: "2026-12-01T00:00:00Z", plan: written.clone() }
+            garden.core.Ticket { id: "b", name: "Write", app: "blog", created: "2026-12-02T00:00:00Z", plan: written.clone(), green: "2026-12-03T00:00:00Z" }
             garden.core.Ticket { id: "c", name: "Browse", app: "shop", created: "2026-12-03T00:00:00Z" }
             garden.core.Ticket { id: "d", name: "cancel", app: "shop" }
         ]
@@ -1803,6 +2004,52 @@ test "Track groups tickets by application, and any of them can be chosen, folded
     assert tracked(m).len() == 2 && m.tracked.chosen.is_empty() && m.path() == "track" && plasma.audit(draw(m)) == []
     // One that is gone doesn't hide the others.
     m.tracked.chosen = ["gone"]
+    assert tracked(m).len() == 2
+}
+
+/// What can be done with the ticket called `ticket` from its line on Track.
+fn act(m: Model, ticket: str) -> plasma.Act {
+    for v in draw(m).body { if v is .Fold { items, .. } { for x in items { if x is .Table { lines, .. } { for l in lines { if l.title == ticket { assert l.acts.len() == 1; return l.acts[0].clone() } } } } } }
+    plasma.Act { title: "nothing", message: plasma.Msg { kind: 0 } }
+}
+test "a ticket marked as merged leaves Track, and a filter shows those that are" {
+    // Its gate asks for criteria: only Browse has any, so only it is green.
+    let written = garden.core.Plan { criteria: garden.core.criteria(["It works"]) }
+    let gate = garden.core.Gate { id: "g", name: "G", needs: "criteria" }
+    let g = garden.core.Board {
+        apps: [garden.core.App { id: "shop", name: "Shop", gates: [gate.clone()] }, garden.core.App { id: "blog", name: "Blog", gates: [gate.clone()] }]
+        tickets: [
+            garden.core.Ticket { id: "a", name: "Pay", app: "shop", created: "2026-12-01T00:00:00Z" }
+            garden.core.Ticket { id: "b", name: "Browse", app: "shop", created: "2026-12-02T00:00:00Z", plan: written.clone(), green: "2026-12-03T00:00:00Z" }
+            garden.core.Ticket { id: "c", name: "Write", app: "blog", created: "2026-12-03T00:00:00Z" }
+        ]
+    }
+    let m = Model.new(g, [])
+    m.go("track")
+    let one = act(m, "Pay")
+    assert one.title == "Merged" && !one.on && one.message == plasma.Msg { kind: MERGE, arg: 1 }
+    // Whatever its gates say, and without changing anything else of it.
+    let before = m.board.tickets[0].clone()
+    let what = m.marking(one.message.arg) ?? "none"
+    assert what == "a\nmerged" && m.marking(99) is .None
+    m.board = m.board.mark_merged("a", "2026-12-04T00:00:00Z")?
+    before.merged = "2026-12-04T00:00:00Z"
+    assert m.board.tickets[0] == before
+    assert tracked(m) == ["Shop, 1 of 1 all green: Browse", "Blog, 0 of 1 all green: Write"] && draw(m).subtitle == "1 of 2 tickets all green"
+    // Only the merged ones, along with the other filters.
+    on(mut m, plasma.Msg { kind: ONLY_MERGED, arg: 1 })
+    assert filters(ONLY_MERGED) && tracked(m) == ["Shop, 0 of 1 all green: Pay"] && draw(m).subtitle == "0 of 1 merged ticket all green" && plasma.audit(draw(m)) == []
+    m.board = m.board.mark_merged("b", "2026-12-05T00:00:00Z")?
+    assert tracked(m) == ["Shop, 1 of 2 all green: Browse, Pay"]
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 1 })
+    assert tracked(m) == ["Shop, 1 of 2 all green, 1 shown: Pay"]
+    on(mut m, plasma.Msg { kind: UNFINISHED, arg: 0 })
+    // The same option, with a check mark, takes it back.
+    let again = act(m, "Pay")
+    assert again.on && (m.marking(again.message.arg) ?? "none") == "a\n"
+    m.board = m.board.mark_merged("a", "")?.mark_merged("b", "")?
+    assert tracked(m).is_empty() && "${draw(m).body}".contains("No ticket is marked as merged yet") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: ONLY_MERGED, arg: 0 })
     assert tracked(m).len() == 2
 }
 
