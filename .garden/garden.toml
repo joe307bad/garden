@@ -136,6 +136,18 @@ name = "Machines take turns"
 id = "turns"
 name = "One version of an application runs at a time, and a turn ends with its agent"
 
+[[scenario.case]]
+id = "told"
+name = "Agents hear when to give a turn up, and who waits for it"
+
+[[scenario.case]]
+id = "unused"
+name = "A turn that nobody uses passes to the next agent, and its holder hears it"
+
+[[scenario.case]]
+id = "silent"
+name = "An agent that stops asking holds nobody up, and keeps its place"
+
 [[scenario]]
 id = "team"
 name = "A team shares it"

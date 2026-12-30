@@ -129,7 +129,7 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
         let g = book.board()?
         let tests = book.tests()?
         match argv[0] {
-            "status" => std.sys.Stdio.write_out(status(g, tests, book.turns()?, book.machines()?)) ?? ()
+            "status" => std.sys.Stdio.write_out(status(g, tests, book.turns()?, book.machines()?, now())) ?? ()
             "show" => { if argv.len() < 2 { return complain("which one? `garden show PATH`") }; std.sys.Stdio.write_out(show(g, tests, garden.core.Path.parse(argv[1])?)?) ?? () }
             "tickets" => for t in g.tickets {
                 let i = g.app(t.app) ?? continue
@@ -181,6 +181,9 @@ pub fn main() -> u8 {
     } }
 }
 
+/// What `progress` ends with when the turn has ended or was passed on: the run must not go on.
+const NO_TURN: u8 = 3
+
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     if argv.len() < 3 { return complain("usage: garden progress TURN FILE") }
@@ -192,7 +195,7 @@ fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         let had: Vec<garden.core.File> = []
         for t in book.turns()? { if t.id == argv[1] { had = t.live.files() } }
         let (known, all) = with_files(argv, mut book, live, had, false)
-        if !keep_progress(argv, mut book, argv[1], known)? { return complain("there is no turn ${argv[1]}") }
+        if !keep_progress(argv, mut book, argv[1], known)? { complain("there is no turn ${argv[1]}"); return NO_TURN }
         if !all { let (whole, _) = with_files(argv, mut book, live, had, true); let _ = keep_progress(argv, mut book, argv[1], whole)? }
         // The next step says it again, so a hub that is away costs nothing but this moment.
         let _ = garden.team.meet(mut book, 3000, 0)?
