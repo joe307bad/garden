@@ -177,7 +177,7 @@ The page shows all that Markdown can say
     FOR    ${device}    IN    Mac    iPhone
         An Agent Saves The Plan    ${device}    ${rest}
         ${pid}=    Write    ${device}
-        Should Show    ${device}    ${pid}    shown-rest-${device}    Nobody waits longer    till open --drawer 1    Counter
+        Should Show    ${device}    ${pid}    shown-rest-${device}    Nobody waits longer    till open    -drawer 1    Counter
     END
 
 Every button has a name, and nothing is cut at any text size
