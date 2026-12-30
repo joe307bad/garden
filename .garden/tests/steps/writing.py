@@ -7,6 +7,8 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 # What the page's buttons send: see garden/app/screens.blood and ticket.blood.
 EDIT, SAVE, CLOSE, EDIT_PLAN, SAVE_PLAN, DISCARD, TAKE_OTHER = 21, 22, 23, 31, 32, 51, 52
 PRESS = {'Edit': f'message {EDIT} 0', 'Save': f'message {SAVE} 0', 'Close': f'message {CLOSE} 0', 'Edit Plan': f'message {EDIT_PLAN} 0',
@@ -241,16 +243,11 @@ class writing:
         """Clicks each link in the Mac window the way AppKit does, and stops where macOS would hand
         the address to a browser: nobody's browser may come to the front for a test."""
         for a in addresses:
-            find = (f'@import AppKit; NSMutableArray *all = [NSMutableArray arrayWithObject:[[[NSApp windows] firstObject] contentView]]; NSTextView *hit = nil; NSUInteger at = 0; id to = nil; '
-                    'for (NSUInteger i = 0; i < [all count]; i++) { NSView *v = all[i]; [all addObjectsFromArray:[v subviews]]; if (![v isKindOfClass:[NSTextView class]]) continue; '
-                    'NSTextStorage *s = [(NSTextView *)v textStorage]; for (NSUInteger c = 0; c < [s length]; c++) { id l = [s attribute:@"NSLink" atIndex:c effectiveRange:NULL]; '
-                    f'if (l && [[l description] isEqualToString:@"{a}"]) {{ hit = (NSTextView *)v; at = c; to = l; }} }} }} ')
-            said = subprocess.run(['lldb', '--batch', '-p', str(pid), '-o', 'breakpoint set -n "-[NSWorkspace openURL:]"', '-o', 'breakpoint set -r "NSWorkspace openURL:.*configuration"',
-                                   '-o', f'expr -l objc++ -i false -- {find} if (hit) [hit clickedOnLink:to atIndex:at]; (id)to',
-                                   '-o', 'expr -l objc++ -O -- (id)$x2', '-o', 'process kill'], capture_output=True, text=True, timeout=180).stdout
-            logger.info(said[-1500:])
-            if a not in said.split('(id)$x2')[-1] or 'breakpoint' not in said:
-                raise AssertionError(f'{a} opened nothing: {said[-900:]}')
+            said = subprocess.run(['lldb', '--batch', '-p', str(pid), '-o', f'command script import "{os.path.join(HERE, "click.py")}"', '-o', f'click {a}'],
+                                  capture_output=True, text=True, timeout=180)
+            logger.info((said.stdout + said.stderr)[-2000:])
+            if f'handed to macOS: {a}' not in said.stdout.splitlines():
+                raise AssertionError(f'{a} opened nothing: {(said.stdout + said.stderr)[-900:]}')
 
 
 def find_plan(x):
