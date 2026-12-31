@@ -79,14 +79,19 @@ Track, clicked while one of its tickets shows, leads to Track itself
     Mac Window Should Say    ${app.pid}    mac-ticket-to-track    Track    It sells    Not All Green
     [Teardown]    Terminate Process    ${app}
 
+The gear on a Mac opens Settings, where the team's button was
+    [Tags]    case:garden/apps/settings    AC-1    AC-2
+    # The gear is a tab as Track is; pressed from there, by its message.
+    Mac Scrolls    ${OPEN}    ${DB}    track    mac-settings-gear    ${{['Server', 'Teams', 'Diagnostics', 'About', 'Not signed in']}}    2000 3 3
+
 Settings opens on a Mac, with its pages in a sidebar
-    [Tags]    case:garden/apps/settings
+    [Tags]    case:garden/apps/settings    AC-1    AC-2    AC-3    AC-4
     The Mac App Shows    team    mac-settings-team    Server    Teams    Diagnostics    About    Not signed in
     The Mac App Shows    settings/diagnostics    mac-settings-diagnostics    1 thing is missing    workbench    A licence    Ask the shopkeeper    Not Checked Yet    Blog
     The Mac App Shows    settings/about    mac-settings-about    Version    Built by hand    New Since
 
 Settings opens on an iPhone, and each row of its list opens that page
-    [Tags]    case:garden/apps/settings
+    [Tags]    case:garden/apps/settings    AC-2    AC-3    AC-4
     Open iPhone At    settings
     iPhone Should Say    iphone-settings    Settings    Server    Teams    Diagnostics    About
     A Row Opens    settings    0    iphone-settings-team    Not signed in
