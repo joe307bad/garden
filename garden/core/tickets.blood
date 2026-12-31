@@ -58,6 +58,7 @@ pub struct Standing { pub gate: str, pub name: str, pub passed: bool, pub why: s
 /// pull request that Garden knows of; results from any other don't count. `created` is when it was
 /// added and `green` when its gates last all passed, empty while they don't, both as RFC 3339.
 /// `merged` is when somebody said that it is merged, or empty; no gate depends on it.
+/// `main` is the main branch's newest commit when its gates were last checked, and `behind` whether `head` lacked it.
 /// `listed` is the tests for it that commit `listed_at` has, and `relied` the recordings its results are from.
 @derive(Eq, Show, std.Json)
 pub struct Ticket {
@@ -66,6 +67,7 @@ pub struct Ticket {
     pub standings: Vec<Standing> = [], pub checked: str = "", pub relied: Vec<str> = []
     pub created: str = "", pub green: str = "", pub merged: str = ""
     pub listed: Vec<Test> = [], pub listed_at: str = ""
+    pub main: str = "", pub behind: bool = false
 }
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
@@ -187,6 +189,20 @@ pub fn Board.mark_merged(g: Board, id: str, at: str) -> Board fails { Invalid } 
     let i = out.ticket(id) ?? fail bad(id, "there is no such ticket")
     if at == "" || out.tickets[i].merged == "" { out.tickets[i].merged = at.clone() }
     out
+}
+/// The main branch's newest commit, if ticket `i` doesn't have it, or "". Whichever ticket of the application was
+/// checked last knows where main is, so all of them say it once one was checked. A run of another branch changes nothing.
+pub fn Board.main_moved(g: Board, i: u64) -> str requires i < g.tickets.len() {
+    let t = g.tickets[i]
+    if t.merged != "" || t.main == "" { return "" }
+    let last = i
+    for k in 0..g.tickets.len() { let x = g.tickets[k]; if x.app == t.app && x.main != "" && x.checked > g.tickets[last].checked { last = k } }
+    if t.behind || g.tickets[last].main != t.main { g.tickets[last].main.clone() } else { "" }
+}
+/// The same as a sentence, or "".
+pub fn Board.moved_text(g: Board, i: u64) -> str requires i < g.tickets.len() {
+    let at = g.main_moved(i)
+    if at == "" { "" } else { "Main has moved to ${at[..std.num.min(7, at.len())]}, which this doesn't have: merge main and run the tests again" }
 }
 pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {
     let out = g.clone()

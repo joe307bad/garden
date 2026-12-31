@@ -260,6 +260,7 @@ fn describe_ticket(g: garden.core.Board, known: Vec<garden.core.Test>, runs: Vec
     if t.plan.text != "" { out.push("plan:\n${t.plan.text}\n") }
     if t.pr != "" { out.push("pull request: ${t.pr}${if t.head == "" { "" } else { ", newest commit ${short(t.head)}" }}\n") }
     if t.branch != "" { out.push("branch: ${t.branch}\n") }
+    if g.moved_text(i) != "" { out.push("${g.moved_text(i)}.\n") }
     out.push("gates:\n")
     for s in all { out.push("  ${if s.passed { "passed" } else { "not passed" }}: ${s.name} (${s.gate}), ${s.why}${{ let who = at_work(t, s.gate, machines, at); if who == "" { "" } else { "; $who" } }}\n") }
     if !t.plan.criteria.is_empty() { out.push("acceptance criteria:\n") }
@@ -881,12 +882,17 @@ fn hand_in(argv: Vec<str>, x: Hand) -> str needs { std.sys.Env, std.sys.Fs, std.
 /// Whether `old` is in what `at` names, in the checkout `project`.
 fn is_in(old: str, at: str, project: str) -> bool needs { std.sys.Process, std.sys.Clock } { git(["merge-base", "--is-ancestor", old.clone(), at.clone()], project).code == 0 }
 
+/// What the checkout `project` calls the main branch, or "".
+fn main_branch(project: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    for b in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] { if git(["rev-parse", "--verify", "-q", b.clone()], project).code == 0 { return b.clone() } }
+    ""
+}
+
 /// The newest few commits of the main branch at which tests ran and which have `commit`, the newest first.
 fn merged_into(commit: str, app: str, runs: Vec<garden.core.Recording>, project: str) -> Vec<str> needs { std.sys.Process, std.sys.Clock } {
     let out: Vec<str> = []
     if commit == "" { return out }
-    let main_: str = ""
-    for b in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] { if main_ == "" && git(["rev-parse", "--verify", "-q", b.clone()], project).code == 0 { main_ = b.clone() } }
+    let main_ = main_branch(project)
     if main_ == "" || !is_in(commit, main_, project) { return out }
     let seen: Vec<str> = [commit.clone()]
     for r in runs {
@@ -945,6 +951,16 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
         if green { break }
     }
     after.tickets[i].checked = now()
+    // Whether main has moved on without it. GitHub knows best; a checkout knows what it last fetched.
+    let (at_main, behind): (str, bool) = if head == "" || merged != "" { ("", false) } else {
+        try { garden.team.main_beside(t.pr, head, token())? } catch { _ => {
+            let b = if where_.project == "" { "" } else { main_branch(where_.project) }
+            let r = if b == "" { "" } else { last_line(git(["rev-parse", b.clone()], where_.project).output) }
+            (r.clone(), r != "" && !is_in(r, head, where_.project))
+        } }
+    }
+    after.tickets[i].main = at_main
+    after.tickets[i].behind = behind
     // When it turned all green: kept while it stays so, and forgotten when a gate fails.
     let green = garden.core.all_passed(after.tickets[i].standings)
     if !green { after.tickets[i].green = "" } else if t.green == "" || !garden.core.all_passed(t.standings) { after.tickets[i].green = after.tickets[i].checked.clone() }

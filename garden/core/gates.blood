@@ -312,6 +312,26 @@ test "which tests a ticket has is what its own commit has" {
     assert own_tests(t, tests, runs).len() == 2
 }
 
+test "a ticket says when main has moved, whichever ticket heard of it" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }, App { id: "blog", name: "Blog" }], tickets: [
+        Ticket { id: "a", app: "shop", main: "1111111aaaa", checked: "2026-12-31T10:00:00Z" }
+        Ticket { id: "b", app: "shop", main: "1111111aaaa", behind: true, checked: "2026-12-31T10:00:00Z" }
+        Ticket { id: "c", app: "blog", main: "9999999aaaa", checked: "2026-12-31T12:00:00Z" }
+        Ticket { id: "d", app: "shop" }
+    ] }
+    // One has it and one doesn't; another application's main is its own, and one never checked says nothing.
+    assert g.main_moved(0) == "" && g.main_moved(1) == "1111111aaaa" && g.main_moved(2) == "" && g.main_moved(3) == ""
+    assert g.moved_text(1).starts_with("Main has moved to 1111111, ") && g.moved_text(0) == ""
+    // It moves, and only one ticket is checked: the other says it too.
+    g.tickets[1].main = "2222222aaaa"
+    g.tickets[1].behind = false
+    g.tickets[1].checked = "2026-12-31T11:00:00Z"
+    assert g.main_moved(0) == "2222222aaaa" && g.main_moved(1) == ""
+    // One that is merged is in main already.
+    g.tickets[0].merged = "2026-12-31T11:30:00Z"
+    assert g.main_moved(0) == ""
+}
+
 test "runs that tickets or branches still need are kept" {
     let (_, t, tests) = sample()
     t.head = "aaaaaaa1"

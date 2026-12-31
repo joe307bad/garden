@@ -153,6 +153,11 @@ id = "merged"
 name = "Once a pull request is merged, its tests can pass on the main branch"
 
 [[scenario.case]]
+id = "moved"
+name = "A ticket says when main has moved since its tests passed"
+about = "Two pull requests can each pass alone and break together. Merging main and testing again takes it away."
+
+[[scenario.case]]
 id = "number"
 name = "A benchmark is a gate with a number and a limit"
 

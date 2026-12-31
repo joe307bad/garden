@@ -79,6 +79,18 @@ Track, clicked while one of its tickets shows, leads to Track itself
     Mac Window Should Say    ${app.pid}    mac-ticket-to-track    Track    It sells    Not All Green
     [Teardown]    Terminate Process    ${app}
 
+A ticket's page says that main has moved, in both apps
+    [Tags]    case:garden/gates/moved    AC-1    AC-4
+    ${moved}=    Set Variable    ${ROOT}/target/robot-moved.db
+    Copy File    ${DB}    ${moved}
+    In The Checkout    sqlite3    ${moved}    update tickets set ticket \= json_set(ticket, '$.main', '1a2b3c4d5e6f', '$.behind', json('true'), '$.checked', '2026-12-31T10:00:00Z') where id like '%go'
+    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track/go    env:GARDEN_DB=${moved}
+    Mac Window Should Say    ${app.pid}    mac-main-moved    It sells    Main has moved to 1a2b3c4    merge main and run the tests again
+    iPhone Uses    ${moved}
+    Open iPhone At    track/go
+    iPhone Should Say    iphone-main-moved    It sells    Main has moved to    merge main
+    [Teardown]    Run Keywords    Terminate Process    ${app}    AND    iPhone Uses    ${DB}
+
 The gear on a Mac opens Settings, where the team's button was
     [Tags]    case:garden/apps/settings    AC-1    AC-2
     # The gear is a tab as Track is; pressed from there, by its message.

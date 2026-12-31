@@ -98,6 +98,11 @@ Once a pull request is merged, its tests can pass on the main branch
     ${said}=    Check    check.sh    merged
     Picture Of    Once a pull request is merged, its tests can pass on the main branch    gates-merged    What everybody sees    ${said}
 
+A ticket says when main has moved since its tests passed, until main is merged and they pass again
+    [Tags]    case:garden/gates/moved    AC-1    AC-2    AC-3    AC-4
+    ${said}=    Check    check.sh    moved
+    Picture Of    A ticket says when main has moved since its tests passed    gates-moved    What agents and people are told    ${said}
+
 A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number
