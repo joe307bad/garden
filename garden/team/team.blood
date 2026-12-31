@@ -144,20 +144,21 @@ pub fn missing(db: str, files: Vec<garden.core.File>) -> Vec<garden.core.File> n
 
 /// Saves what was typed for a ticket: `what` is its id, a line break, and its acceptance criteria or its plan
 /// as markdown. What others saved comes first, so theirs isn't replaced unseen; a slow server gets only so long.
-fn save_typed(mut b: garden.records.Book, path: str, kind: u32, what: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+fn save_typed(mut b: garden.records.Book, path: str, kind: u32, what: str, asked: i64 = 0) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
     let _ = try { meet(mut b, 3000, 0)?.trouble } catch { garden.records.Error { why } => why }
-    write_text(mut b, path, what[..at].clone(), kind == garden.app.SAVE_PLAN, what[at + 1..].clone())?
+    write_text(mut b, path, what[..at].clone(), kind == garden.app.SAVE_PLAN, what[at + 1..].clone(), asked)?
 }
 
 /// The same on the database at `path`, without telling the team: that takes as long as its server does. With
 /// `TAKE_OTHER`, `what` is an editor's name, and the version that was replaced is saved instead. The draft of what
-/// was saved stays, saying nothing new, until the editor is closed: somebody may be writing in it still.
-pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
+/// was saved stays, saying nothing new, until the editor is closed: somebody may be writing in it still. Where
+/// two of these can run at once, `asked` says which was pressed later: see `ask_to_save`.
+pub fn save(path: str, kind: u32, what: str, asked: i64 = 0) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
         defer b.close()
-        if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)? } else { save_typed(mut b, path, kind, what)? }
+        if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)? } else { save_typed(mut b, path, kind, what, asked)? }
         Done { changed: true, reached: true }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }

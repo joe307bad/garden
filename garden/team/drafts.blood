@@ -62,8 +62,10 @@ pub fn lost(mut b: garden.records.Book, db: str) -> str needs { std.sys.Fs, std.
 
 /// Saves one of a ticket's two texts as it was typed. If somebody changed it since the editor
 /// opened, theirs is kept as a draft beside it, until a person chooses. The draft of this one stays with what
-/// its editor holds, from here on compared with what was saved.
-fn write_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
+/// its editor holds, from here on compared with what was saved. `asked` is what `ask_to_save`
+/// gave, if several of these can run at once: once Save was pressed again, or the text was given up, this one is
+/// left alone, so an older text never takes the place of a newer one.
+fn write_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: str, asked: i64 = 0) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
     let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => fail garden.records.Error { why: "what is written can't be kept right now; try again" } }
     defer held.release()
     let before = b.board()?
@@ -75,6 +77,7 @@ fn write_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: st
     for d in drafts(db) {
         if d.ticket != id || d.plan != plan { left.push(d.clone()) } else if !d.other { base = d.base.clone(); mine = .Some(d.clone()) } else if d.text != text { left.push(d.clone()) }
     }
+    if asked > 0 { if mine is .Some(d) { if d.asked > asked { return } } else { return } }
     let theirs = now != base && now != text
     if theirs {
         let others: Vec<garden.app.Draft> = []
@@ -91,8 +94,21 @@ fn write_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: st
         if plan { change.plan = .Some(text.clone()) } else { change.ac = .Some(text.clone()) }
         b.keep(before, before.save_ticket(change, .None)?)?
     }
-    if mine is .Some(d) { left.push(garden.app.Draft { ticket: id.clone(), plan, text: d.text.clone(), base: text.clone() }) }
+    if mine is .Some(d) { left.push(garden.app.Draft { ticket: id.clone(), plan, text: d.text.clone(), base: text.clone(), asked: d.asked }) }
     let _ = keep_drafts(db, left)
+}
+/// Somebody pressed Save in the editor called `name`. Answers the number of that press, which is above those before
+/// it, or 0 if it can't be kept.
+pub fn ask_to_save(db: str, name: str) -> i64 needs { std.sys.Fs, std.sys.Clock } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return 0 }
+    defer held.release()
+    let (ticket, plan) = garden.app.edited(name)
+    let all = drafts(db)
+    // The time, so that a draft that was given up and begun again doesn't count anew.
+    let n = std.sys.Clock.wall().ns
+    let found = false
+    for d in mut all { if d.ticket == ticket && d.plan == plan && !d.other { if d.asked >= n { n = d.asked + 1 }; d.asked = n; found = true } }
+    if found && keep_drafts(db, all) { n } else { 0 }
 }
 /// Takes the draft of a text that was saved away, once its editor is closed. Answers whether it may close: not
 /// if more was written in it since.
@@ -125,6 +141,40 @@ fn take_other(mut b: garden.records.Book, db: str, id: str, plan: bool) needs { 
 fn save_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
     write_text(mut b, db, id, plan, text)?
     let _ = settled(db, garden.app.editor_name(id, plan))
+}
+
+test "of two saves that run at once the one pressed last counts, whichever ends first" {
+    provide { std.sys.Host } {
+        for older_first in [true, false] {
+            let db = "/tmp/garden-order-${std.sys.Clock.wall().ns}.db"
+            let b = garden.records.Book.open(db)?
+            defer b.close()
+            let shop = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+            b.keep(b.board()?, shop.save_ticket(garden.core.TicketChange { id: "go", name: .Some("Go"), app: .Some("shop"), plan: .Some("old") }, .None)?)?
+            let id = b.board()?.tickets[0].id.clone()
+            let name = garden.app.editor_name(id, true)
+            assert change_drafts(db, [], [garden.app.Draft { ticket: id.clone(), plan: true, text: "old", base: "old" }])
+            assert keep_typed(db, name, "older")
+            let one = ask_to_save(db, name)
+            assert one > 0 && keep_typed(db, name, "newer")
+            let two = ask_to_save(db, name)
+            assert two > one
+            if older_first {
+                write_text(mut b, db, id, true, "older", one)?
+                // Closed in between, the app still has what was written.
+                assert !settled(db, name) && drafts(db)[0].text == "newer"
+                write_text(mut b, db, id, true, "newer", two)?
+            } else {
+                write_text(mut b, db, id, true, "newer", two)?
+                write_text(mut b, db, id, true, "older", one)?
+            }
+            assert b.board()?.tickets[0].plan.text == "newer" && settled(db, name) && drafts(db).is_empty()
+            // And if its editor has closed by then.
+            write_text(mut b, db, id, true, "older", one)?
+            assert b.board()?.tickets[0].plan.text == "newer"
+            for x in ["", "-wal", "-shm", ".drafts.json", ".drafts.lock"] { std.sys.Fs.remove("$db$x") ?? () }
+        }
+    }
 }
 
 test "what is typed while a text is being saved is kept, and so is what others wrote" {

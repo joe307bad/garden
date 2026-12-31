@@ -10,7 +10,7 @@ import back, device, many, pages, pretend_hub, screen
 
 TRACK_APP, EDIT, SAVE = 29, 21, 22
 NEWS_WITHIN = 10.0
-EDITOR = {'mac': 800, 'phone': 1700}  # how far down a ticket's page its editor is
+EDITOR = {'mac': 800, 'phone': 1600}  # how far down a ticket's page its editor is
 LABEL = 'each list item is one criterion'  # the editor's own
 SCROLL = {'mac': '0', 'phone': 'scroll'}
 

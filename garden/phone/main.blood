@@ -218,9 +218,12 @@ test "how a job went crosses between threads as it was" {
                 }
                 How { at: words, done: garden.team.Done { changed: got, reached: true } }
             }
-            garden.app.SAVE | garden.app.SAVE_PLAN | garden.app.TAKE_OTHER => {
-                let of = if m.kind == garden.app.TAKE_OTHER { garden.app.edited(words).0 } else { words[..words.find("\n") ?? words.len()].clone() }
-                How { at: "track/$of", done: garden.team.save(book_path(), m.kind, words) }
+            garden.app.TAKE_OTHER => How { at: "track/${garden.app.edited(words).0}", done: garden.team.save(book_path(), m.kind, words) }
+            garden.app.SAVE | garden.app.SAVE_PLAN => {
+                // The number of the press, then the ticket and its text.
+                let n = words.find(" ") ?? return
+                let what = words[n + 1..].clone()
+                How { at: "track/${what[..what.find("\n") ?? what.len()]}", done: garden.team.save(book_path(), m.kind, what, std.num.parse_i64(words[..n]) ?? 0) }
             }
             garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.PAGE => How { at: words, done: garden.team.act(book_path(), m.kind, words) }
             _ => {
@@ -382,7 +385,12 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
             // What others saved is asked for first, so it is done beside the page: `saved` closes the editor.
             garden.app.SAVE | garden.app.SAVE_PLAN => {
                 let at = place(this)
-                if at.starts_with("track/") { plasma.phone.beside(this, m, "${at[6..]}\n${plasma.phone.typed(this)}") }
+                if !at.starts_with("track/") { return }
+                let text = plasma.phone.typed(this)
+                let name = garden.app.editor_name(at[6..], m.kind == garden.app.SAVE_PLAN)
+                // Each of these has a thread of its own, and the first may end last: the number says which counts.
+                let asked = if type_on(name, text) { garden.team.ask_to_save(book_path(), name) } else { 0 }
+                if asked > 0 { plasma.phone.beside(this, m, "$asked ${at[6..]}\n$text") } else { std.sys.Stdio.eprintln("garden: what was written can't be kept, so it isn't saved yet") }
             }
             garden.app.MERGE => {
                 let done = garden.team.act(book_path(), m.kind, load().marking(m.arg) ?? return)

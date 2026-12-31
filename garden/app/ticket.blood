@@ -16,9 +16,9 @@ pub const LEAVE: u32 = 54
 /// database, so closing the app loses nothing.
 ///
 /// `base` is what the text was when somebody began to write. With `other`, `text` is a version that
-/// was replaced: somebody else had saved it while this one was written.
+/// was replaced: somebody else had saved it while this one was written. `asked` is when Save was pressed last.
 @derive(Eq, Show, std.Json)
-pub struct Draft { pub ticket: str, pub plan: bool, pub text: str, pub base: str = "", pub other: bool = false }
+pub struct Draft { pub ticket: str, pub plan: bool, pub text: str, pub base: str = "", pub other: bool = false, pub asked: i64 = 0 }
 
 /// One of the ticket's two texts, as the board has it.
 pub fn written(t: garden.core.Ticket, plan: bool) -> str { if plan { t.plan.text.clone() } else { t.plan.ac_text() } }
