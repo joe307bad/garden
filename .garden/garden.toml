@@ -438,6 +438,11 @@ name = "On an iPhone, going back returns to where the page was left"
 about = "Also when it was drawn again while another page was open. A page that got shorter shows its end."
 
 [[scenario.case]]
+id = "track-filled"
+name = "On an iPhone, Track has its tickets from the first moment"
+about = "Whichever tab was open before, and after Back."
+
+[[scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
 

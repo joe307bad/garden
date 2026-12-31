@@ -51,6 +51,8 @@ case $1 in
     # More than one encrypted record holds, and more than a socket takes at once.
     long=$(head -c 300000 /dev/zero | tr '\0' 'x')
     on desk agent 'save_app {"id":"shop","name":"Shop"}' "save_ticket {\"id\":\"go\",\"name\":\"Go\",\"app\":\"shop\",\"plan\":\"# Long $long the end\"}" >/dev/null
+    # A busy computer may still have the long text to send.
+    sent=$(on desk garden sync) || fail "the ticket didn't reach the server: $sent"
     joined=$(on away garden join "$url/#$(key away)"); has "$joined" "received"; echo "garden, on another machine: $joined"; has "$(on away garden status)" "Shop (shop)"
     has "$(on away garden ticket go || true)" "xxx the end"
     out=$(SSL_CERT_FILE="$work/stranger.pem" on lost garden join "$url/#$(key lost)" 2>&1) || true; case "$out" in *"received"*) fail "Garden took a stranger's certificate: $out" ;; esac

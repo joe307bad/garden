@@ -320,9 +320,10 @@ class screen:
             raise AssertionError(f'the bar stands {bar - clock:g} points lower, not {points}')
 
     @keyword
-    def every_iphone_screen_should_follow_the_guidelines(self, at_least):
+    def every_iphone_screen_should_follow_the_guidelines(self, at_least, place=None):
         """Has the app check the layout of all it can show, with the smallest, usual and largest text:
-        for words cut off, things too small to tap, and what VoiceOver can't name."""
+        for words cut off, things too small to tap, and what VoiceOver can't name. The page at `place`
+        is photographed at each size."""
         wrong, said = [], []
         for size in ('extra-small', 'large', 'accessibility-extra-extra-extra-large'):
             run('xcrun', 'simctl', 'ui', self.phone, 'content_size', size)
@@ -351,6 +352,11 @@ class screen:
                 raise AssertionError(f'{size}: only {said[-1].split()[2]} screens were checked')
             if ', 0 problems' not in said[-1]:
                 wrong += [f'{size}: {l}' for l in said if ': at screen' not in l]
+            if place:
+                self.open_iphone_at(place)
+                name = f'text-iphone-{size}'
+                run('xcrun', 'simctl', 'io', self.phone, 'screenshot', self._picture(name))
+                logger.info(f'<img src="shots/{name}.png" width="300px">', html=True)
         run('xcrun', 'simctl', 'ui', self.phone, 'content_size', 'large')
         if wrong:
             raise AssertionError('\n'.join(wrong))

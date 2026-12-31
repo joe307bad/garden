@@ -47,3 +47,45 @@ def measure(d, rounds):
         return read(asked, d.wait_for(len(asked)))
     finally:
         d.stop()
+
+
+def both_ways(rounds):
+    """The same tickets, opened from the top of Track and then from its end, on an iPhone."""
+    dice = random.Random(9)
+    tickets = [dice.randrange(many.APPS * many.TICKETS) for _ in range(rounds)]
+    out = []
+    for where, y in (('top', 0), ('end', END)):
+        out.append((f'to the {where}', 'scroll', y))
+        for t in tickets:
+            out += [(where, pages.TICKET, t), ('Back', 0, 0)]
+    return out
+
+
+def opening(d, rounds):
+    """Milliseconds that opening a ticket took from the top of Track, and from its end."""
+    d.fill()
+    asked = both_ways(rounds)
+    d.start('track', '1500 ' + pages.script(asked, d.least).split(' ', 1)[1])
+    try:
+        clicks = [l.split() for l in d.wait_for(len(asked)) if l.startswith('click ')]
+    finally:
+        d.stop()
+    same = [page for (page, _, _), c in zip(asked, clicks) if c[4] != 'drawn' and not page.startswith('to ')]
+    if same:
+        raise AssertionError(f'{len(same)} presses changed nothing')
+    return tuple([float(c[3]) / 1000 for (page, _, _), c in zip(asked, clicks) if page == where] for where in ('top', 'end'))
+
+
+def drags(d, step, back_to=0):
+    """Drags Track from its top to its end, `step` points at a time as fast as the app takes them, and back up. Gives
+    each place: points down, points of what shows that wait for their lines, and lines on the page and taken out."""
+    d.fill()
+    down = [('Track', 'drag', y) for y in range(step, 40000, step)]
+    up = [("Track", "drag", y) for y in [*range(40000, back_to, -step), back_to]]
+    d.start('track', '1500 drag 1,' + ','.join(f'16 {kind} {y}' for _, kind, y in down + up))
+    try:
+        said = d.wait_for(1 + len(down) + len(up))
+    finally:
+        d.stop()
+    places = [l.split() for l in said if l.startswith('scrolled ')]
+    return [(int(p[1]), int(p[3]), int(p[5]), int(p[7])) for p in places]

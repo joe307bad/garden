@@ -78,12 +78,25 @@ def report(pages):
     return '\n'.join(lines)
 
 
+def filled(presses, said):
+    """On an iPhone, Track has its tickets each time it shows, to the end of the screen: an empty page is drawn sooner."""
+    seen = [l.split() for l in said if l.startswith('scrolled ')]
+    here = None
+    for (page, _, _), l in zip(presses, seen):
+        here = 'Track' if page == 'Track' or page == 'Back' and here == 'A ticket' else page
+        if here == 'Track' and (int(l[3]) or not int(l[5])):
+            raise AssertionError(f'{page}: Track showed with {l[5]} tickets, and {l[3]} points of it empty')
+
+
 def measure(d, rounds, how):
     d.fill(server(how))
     presses = walk(rounds, isinstance(d, device.Phone))
     d.start('queues', script(presses, d.least))
     try:
-        return table(presses, d.wait_for(len(presses)))
+        said = d.wait_for(len(presses))
+        if isinstance(d, device.Phone):
+            filled(presses, said)
+        return table(presses, said)
     finally:
         d.stop()
 

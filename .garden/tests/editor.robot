@@ -184,7 +184,7 @@ The page shows all that Markdown can say
 Every button has a name, and nothing is cut at any text size
     [Tags]    case:garden/editor/names    AC-18
     Make The Ticket
-    Every iPhone Screen Should Follow The Guidelines    at_least=15
+    Every iPhone Screen Should Follow The Guidelines    at_least=15    place=track/go
 
 *** Keywords ***
 Build The Apps
