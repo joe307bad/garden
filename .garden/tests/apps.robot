@@ -17,6 +17,9 @@ ${OPEN}           ${ROOT}/target/open/Garden.app
 ${PHONE}          ${ROOT}/target/phone/Garden.app
 ${ID}             com.joebad.garden
 ${MERGED}         ${ROOT}/target/merged
+# From garden/app/screens.blood: the message that opens a ticket, and Track's place among the views.
+${OPENS TICKET}    4
+${TRACK}          1
 
 *** Test Cases ***
 The Mac app opens as people get it, sealed in its sandbox
@@ -58,6 +61,17 @@ An outline turns around the dot on an iPhone too, and stands still for people wh
     Nothing Should Turn    iphone    within=10
     An Outline Should Stand Still    iphone-track-quiet    iphone-track-still
     [Teardown]    Run Keywords    Reduce Motion On iPhone    no    AND    Agent Leaves
+
+Track, clicked while one of its tickets shows, leads to Track itself
+    [Documentation]    On Track a ticket is opened, as a press on it does, then Track is clicked again in the switch.
+    [Tags]    case:garden/apps/tabs    AC-1
+    ${app}=    Start Process    ${OPEN}/Contents/MacOS/Garden    --show    track    env:GARDEN_DB=${DB}    env:PLASMA_PRESS=${OPENS TICKET}
+    ...    env:DYLD_INSERT_LIBRARIES=${ROOT}/target/click.dylib    env:CLICK_VIEW=${TRACK}
+    Mac Window Should Say    ${app.pid}    mac-ticket-open    It sells    Write a Plan
+    # steps/click.m clicks the view when it is told to.
+    Send Signal To Process    SIGUSR1    ${app}
+    Mac Window Should Say    ${app.pid}    mac-ticket-to-track    Track    It sells    Not All Green
+    [Teardown]    Terminate Process    ${app}
 
 Settings opens on a Mac, with its pages in a sidebar
     [Tags]    case:garden/apps/settings
