@@ -1,0 +1,47 @@
+/// What takes long is done beside the window, on threads of its own: asking the team's server, reading the
+/// database again, fetching pictures. The window's thread only sends jobs and puts in place what comes back,
+/// so a page always opens at once, however slow the server is.
+namespace garden.mac
+
+/// What `garden.team.act` does for a message; `what` is what was typed, or the place that is showing.
+struct Job { kind: u32, what: str }
+
+/// How a job went, with everything as the database has it now. `kind` is `FETCHED` for files.
+struct News { kind: u32, what: str = "", done: garden.team.Done = garden.team.Done { changed: false, reached: true }, model: Option<garden.app.Model> = .None }
+const FETCHED: u32 = 1000
+/// Only reads the database again.
+const READ: u32 = 1001
+
+/// Does one job after the other, until no more can come.
+fn work(path: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, plasma.mac.Waker } {
+    loop {
+        let Job { kind, what } = jobs.recv() catch { _ => return }
+        let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN || kind == garden.app.TAKE_OTHER
+        let done = if kind == READ { garden.team.Done { changed: true, reached: true } } else if saves { garden.team.save(path, kind, what) } else { garden.team.act(path, if kind == garden.app.SYNC { garden.app.REFRESH } else { kind }, what) }
+        let kept = saves && done.changed
+        tell(news, News { kind, what, done, model: .Some(load(path)) })
+        // What was typed is safe now, so the team may hear of it as slowly as it likes.
+        if kept { let after = garden.team.act(path, garden.app.TICK, ""); tell(news, News { kind: garden.app.TICK, done: after, model: .Some(load(path)) }) }
+    }
+}
+
+/// Fetches files until no more can be asked for, those of the page that was opened last first. Each shows
+/// as soon as it is here.
+fn fetch_all(path: str, jobs: std.sync.Channel<Vec<garden.core.File>>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.tasks.Tasks, plasma.mac.Waker } {
+    let left: Vec<garden.core.File> = []
+    loop {
+        // The last is next.
+        if left.is_empty() { turned(jobs.recv() catch { _ => return }, mut left) }
+        loop { turned(jobs.try_recv() catch { _ => break }, mut left) }
+        let f = left.pop() catch { _ => continue }
+        if garden.team.fetch_shown(path, [f]) { tell(news, News { kind: FETCHED }) }
+    }
+}
+
+/// Puts a page's files on `left`, its first one last.
+fn turned(files: Vec<garden.core.File>, mut left: Vec<garden.core.File>) { for i in 0..files.len() { left.push(files[files.len() - 1 - i].clone()) } }
+
+fn tell(news: std.sync.Channel<News>, move n: News) needs { std.tasks.Tasks, plasma.mac.Waker } {
+    let _ = news.try_send(n)
+    plasma.mac.wake()
+}

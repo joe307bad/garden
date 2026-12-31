@@ -74,6 +74,22 @@ fn Model.close(mut m: Model, i: u64) {
     for plan in [false, true] { if m.draft(i, plan, false) is .Some(d) { if d.text == d.base { m.drop(i, plan, false) } } }
 }
 
+/// The drafts once this device's database was read again. `kept` is what is beside the database now: whoever
+/// saves or leaves a team changes that. What an editor holds is newest here.
+pub fn Model.keep_writing(mut m: Model, old: Vec<Draft>, kept: Vec<Draft>) {
+    let all = kept.clone()
+    for d in mut all { if !d.other { for o in old { if !o.other && o.ticket == d.ticket && o.plan == d.plan { d.text = o.text.clone() } } } }
+    m.drafts = all
+}
+/// After a text was saved. Answers whether its editor closes: not if somebody went on writing meanwhile, for
+/// what they wrote since isn't saved yet.
+pub fn Model.settle(mut m: Model, i: u64, plan: bool) -> bool {
+    let d = m.draft(i, plan, false) ?? return true
+    if d.text != d.base { return false }
+    m.drop(i, plan, false)
+    true
+}
+
 /// A picture in somebody's text, which is on the web: the file it becomes on this device.
 pub fn web_picture(address: str) -> garden.core.File {
     let h = std.crypto.Sha256.new()
@@ -87,7 +103,9 @@ const MOST_PICTURES: u64 = 12
 fn pictures(m: Model, text: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     if m.files == "" { return out }
-    for a in plasma.pictures_in(text) { if out.len() < MOST_PICTURES { out.push((a.clone(), "${m.files}/${web_picture(a).name}")) } }
+    let n: u64 = 0
+    // One that isn't here yet stays a link: when it comes the page is another, and shows it.
+    for a in plasma.pictures_in(text) { if n < MOST_PICTURES { n += 1; let file = kept(m, web_picture(a)); if file != "" { out.push((a.clone(), file)) } } }
     out
 }
 
@@ -142,7 +160,7 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
-    let all = standing(m, t)
+    let all = standing_of(m, i)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }

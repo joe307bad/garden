@@ -4,6 +4,7 @@
 # usage: sh .garden/bench.sh vessel|sync|marrow|garden [--only BENCHMARK] [--samples N]
 # The first three need Docker and target/linux (sh .garden/linux.sh). `garden` measures the Mac app,
 # which takes over the screen: windows of it and of Apple's apps open and close in front of yours.
+# Not so with `--only "pages on a Mac"` and the others that begin with `pages on`.
 set -eu
 product=$1; shift
 cd "$(dirname "$0")/.."
@@ -12,10 +13,13 @@ now=$(git rev-parse --short HEAD) record=target/records/$product.json
 quoted=; for a in "$@"; do quoted="$quoted '$(printf %s "$a" | sed "s/'/'\\\\''/g")'"; done
 
 if [ "$product" = garden ]; then
-  # Every round kills these to start them fresh, so nobody may be using them.
-  for a in Garden TextEdit Calculator 'Activity Monitor'; do
-    ! pgrep -xq "$a" || { echo "quit $a first: measuring kills it and opens it again, many times" >&2; exit 1; }
-  done
+  # Every round kills these to start them fresh, so nobody may be using them. The pages are clicked through in
+  # a copy of its own, behind everything else.
+  case " $* " in *" --only pages on "*) ;; *)
+    for a in Garden TextEdit Calculator 'Activity Monitor'; do
+      ! pgrep -xq "$a" || { echo "quit $a first: measuring kills it and opens it again, many times" >&2; exit 1; }
+    done ;;
+  esac
   [ -d target/Garden.app ] || sh .garden/tests/steps/apps.sh
   mkdir -p target/bin; blood build checks.main -o target/bin/checks
   PATH="$PWD/target/plasma/target:$PWD/target:$PATH"; export PATH

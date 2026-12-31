@@ -64,8 +64,12 @@ case $1 in
     phone=$(xcrun simctl create "Garden HTTPS $$" "iPhone 17" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" >/dev/null; xcrun simctl install "$phone" "$app"
     [ -s "$app/records/cert.pem" ] || fail "the app doesn't bring the certificates it trusts"
     where="$(xcrun simctl get_app_container "$phone" "$id" data)"
-    start() { xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; SIMCTL_CHILD_SSL_CERT_FILE=$1 xcrun simctl launch "$phone" "$id" -PlasmaOpen "$2" >/dev/null; }
+    # It says how much of its stack it uses: see stack.m and stack.py.
+    start() { xcrun simctl terminate "$phone" "$id" 2>/dev/null || true; cert=$1 place=$2; shift 2; pid=$(SIMCTL_CHILD_SSL_CERT_FILE=$cert SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$root/target/stack.dylib" xcrun simctl launch "$phone" "$id" -PlasmaOpen "$place" "$@" | awk '{print $NF}'); }
+    lives() { kill -0 "$pid" 2>/dev/null || fail "the app ended while it $1"; }
     start "" team; n=0; until book=$(find "$where" -name 'garden.db' | head -1) && [ -n "$book" ]; do n=$((n+1)); [ $n -lt 30 ] || fail "the app keeps nothing"; sleep 1; done
+    # Signing in asks the server beside the page, over HTTPS. 13 is SIGNIN in garden/app/screens.blood.
+    start "$work/ca.pem" team -PlasmaType "$url" -PlasmaPress 13; n=0; until grep -q '^beside 13 ' "$where/tmp/stack.txt" 2>/dev/null; do lives "signed in"; n=$((n+1)); [ $n -lt 30 ] || fail "nobody was asked to sign in"; sleep 1; done
     xcrun simctl terminate "$phone" "$id"; GARDEN_DB=$book on phone true; GARDEN_DB=$book garden join "$url/#$(key phone)" >/dev/null
     sqlite3 -cmd '.timeout 3000' "$book" "update team set synced = ''"; on desk agent 'save_app {"id":"later","name":"Later, over HTTPS"}' >/dev/null
     got() { sqlite3 -cmd '.timeout 3000' "$book" "select count(*) from apps where id = 'later'"; }
@@ -73,7 +77,8 @@ case $1 in
     start "" team; n=0; until [ -n "$(sqlite3 -cmd '.timeout 3000' "$book" 'select trouble from team')" ]; do n=$((n+1)); [ $n -lt 30 ] || fail "the app doesn't say that it refuses"; sleep 1; done
     [ "$(got)" = 0 ] || fail "the app took a stranger's certificate"
     start "$work/ca.pem" team; n=0; until [ "$(got)" = 1 ]; do n=$((n+1)); [ $n -lt 90 ] || fail "nothing came over HTTPS: $(sqlite3 "$book" 'select trouble from team')"; sleep 1; done
-    sleep 2; xcrun simctl io "$phone" screenshot "$out/garden-phone-https.png" 2>/dev/null; start "$work/ca.pem" apps; sleep 3; xcrun simctl io "$phone" screenshot "$out/garden-phone-https-apps.png" 2>/dev/null ;;
+    sleep 2; lives "read what came over HTTPS"; python3 "$root/.garden/tests/steps/stack.py" "$where/tmp/stack.txt" 10 13 || fail "too little of the stack is left"
+    xcrun simctl io "$phone" screenshot "$out/garden-phone-https.png" 2>/dev/null; start "$work/ca.pem" apps; sleep 3; xcrun simctl io "$phone" screenshot "$out/garden-phone-https-apps.png" 2>/dev/null ;;
   *) fail "there is no test $1" ;;
 esac
 echo "$1: ok"
