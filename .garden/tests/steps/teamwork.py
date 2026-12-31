@@ -131,6 +131,14 @@ class teamwork:
             self.keycloak.stop()
             shutil.rmtree(self.root, ignore_errors=True)
 
+    def _writes(self, m):
+        """Leaves text in a machine's one ticket that isn't saved, as the app does. Answers the file it is in."""
+        drafts = m.db + '.drafts.json'
+        [(ticket,)] = rows(m.db, 'select id from tickets')
+        with open(drafts, 'w') as f:
+            json.dump({'drafts': [{'ticket': ticket, 'plan': True, 'text': 'Never Saved', 'base': 'one', 'other': False}]}, f)
+        return drafts
+
     def _page(self, db, user):
         page = until('a page to sign in on', lambda: one(db, 'select page from login where id = 2'), 30)
         sign_in_page(page, user, user)
@@ -304,19 +312,25 @@ class teamwork:
         # One thing never reached the old server.
         old.stop()
         ann.agent(('save_app', {'id': 'unsent', 'name': 'Never Sent'}))
+        # And one text was written in the app and not saved.
+        ann.agent(('save_ticket', {'id': 'go', 'name': 'Go Faster', 'app': 'older', 'plan': 'one'}))
+        drafts = self._writes(ann)
         refused = ann.garden('login', new.url, ok=False)
-        says(refused, 'will be deleted', '--delete-old')
+        says(refused, 'will be deleted', 'not saved, and lost for good: Go Faster', '--delete-old')
         old.start()
         old.stop()
         app = self._mac(ann.db).open(new.url, SIGNIN)
         until('the question', lambda: one(ann.db, 'select count(*) from moving'), 20)
-        self._shot(app, 'change-1-asks', 'Change Server?', 'will be deleted', 'Delete and Change', 'Keep This Server')
+        self._shot(app, 'change-1-asks', 'Change Server?', 'will be deleted', 'lost for good: Go Faster', 'Delete and Change', 'Keep This Server')
         kept = [r[0] for r in rows(ann.db, 'select id from apps order by id')]
         assert kept == ['older', 'unsent'], 'something was deleted before anybody agreed: %s' % kept
+        with open(drafts) as f:
+            assert 'Never Saved' in f.read(), 'what was written was deleted before anybody agreed'
         app.open('', MOVE)
         self._page(ann.db, 'ann')
         until('being on the new server', lambda: one(ann.db, "select count(*) from apps where id = 'newer'"), 40)
         assert [r[0] for r in rows(ann.db, 'select id from apps')] == ['newer'], 'something of the old server is left'
+        until('what was written going too', lambda: not os.path.exists(drafts), 10)
         app.quit()
         self._mac(ann.db)
         self._shot(self.running[-1].open(), 'change-2-moved', 'Connected', new.url[7:])

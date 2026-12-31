@@ -81,10 +81,10 @@ fn place_of(mut b: garden.records.Book, url: str) -> Where needs { std.sys.Net, 
 
 /// Begins to sign in at the server with this address. Answers the page to open. A device that is
 /// signed in at another server loses everything it has from there once somebody signed in at the new
-/// one, so whoever asks has to have `agreed`.
-pub fn sign_in(mut b: garden.records.Book, typed: str, agreed: bool = false) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
+/// one, so whoever asks has to have `agreed`. `db` is where the book is: what isn't saved is beside it.
+pub fn sign_in(mut b: garden.records.Book, db: str, typed: str, agreed: bool = false) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
     let url = server_url(typed)?
-    if !agreed { if b.team()? is .Some(j) { if j.team.url != url { fail garden.records.Error { why: moving(mut b, j.team.host(), url)? } } } }
+    if !agreed { if b.team()? is .Some(j) { if j.team.url != url { fail garden.records.Error { why: moving(mut b, db, j.team.host(), url)? } } } }
     let place = place_of(mut b, url)?
     let pem = pin_for(mut b, url, place.issuer)?
     let (code, answer) = fetch("${place.issuer}/protocol/openid-connect/auth/device", [("client_id", place.client.clone()), ("scope", "openid offline_access")], 8000, 8000, pem)?
@@ -95,17 +95,14 @@ pub fn sign_in(mut b: garden.records.Book, typed: str, agreed: bool = false) -> 
 }
 
 /// What changing the server does, for the person to agree to.
-pub fn moving(mut b: garden.records.Book, old: str, new: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
-    let left = unsent(mut b)?
-    "Everything on this device that came from $old will be deleted when you have signed in at the new server. $old keeps it.${if left == "" { "" } else { " Not sent yet, and lost for good: $left." }}"
+pub fn moving(mut b: garden.records.Book, db: str, old: str, new: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    "Everything on this device that came from $old will be deleted when you have signed in at the new server. $old keeps it.${lost(mut b, db)?}"
 }
 /// What hasn't been sent, in words, or "".
 pub fn unsent(mut b: garden.records.Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let out: Vec<str> = []
     for (kind, name) in b.waiting_rows()? { if name != "" { out.push("$kind $name") } else if !garden.core.among(out, kind) { out.push(kind.clone()) } }
-    let most = std.num.min(out.len(), 6)
-    let some = std.text.join(out.slice(0, most), ", ")
-    if out.len() > most { "$some and ${out.len() - most} more" } else { some }
+    garden.app.first_few(out)
 }
 
 /// Trusts the certificate that the server at `typed` made itself, if this is its fingerprint.

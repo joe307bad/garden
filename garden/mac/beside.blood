@@ -16,7 +16,7 @@ const READ: u32 = 1001
 fn work(path: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, plasma.mac.Waker } {
     loop {
         let Job { kind, what } = jobs.recv() catch { _ => return }
-        let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN
+        let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN || kind == garden.app.TAKE_OTHER
         let done = if kind == READ { garden.team.Done { changed: true, reached: true } } else if saves { garden.team.save(path, kind, what) } else { garden.team.act(path, if kind == garden.app.SYNC { garden.app.REFRESH } else { kind }, what) }
         let kept = saves && done.changed
         tell(news, News { kind, what, done, model: .Some(load(path)) })

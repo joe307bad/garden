@@ -44,6 +44,10 @@ fn login_values(id: i64, l: Login) -> Vec<bsqlite.OwnedVal> {
 pub fn Book.begin_login(mut b: Book, l: Option<Login>) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let _ = match l { .Some(x) => b.change("INSERT OR REPLACE INTO login VALUES (?, ?, ?, ?, ?, ?, ?)", login_values(2, x), "", "", false)?, .None => b.change("DELETE FROM login WHERE id = 2", [], "", "", false)? }
 }
+/// Whether somebody pressed Sign Out and has yet to agree to what that deletes. It is a question like
+/// `moving`, so `move_to("")` ends both.
+pub fn Book.leaving(mut b: Book) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT url FROM moving WHERE id = 2", [])? != "" }
+pub fn Book.ask_to_leave(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } { let _ = b.change("INSERT OR REPLACE INTO moving VALUES (2, 'out')", [], "", "", false)? }
 /// The server somebody wants to change to, until they agreed to what that deletes; "" for none.
 pub fn Book.moving(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT url FROM moving WHERE id = 1", [])? }
 pub fn Book.move_to(mut b: Book, url: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
@@ -104,23 +108,28 @@ pub fn Book.renewed(mut b: Book, token: str, l: Login) needs { std.sys.Fs, std.s
 /// to that before; for another team on the same server it refuses while something hasn't been sent.
 /// Answers whether it forgot everything.
 pub fn Book.join(mut b: Book, t: garden.core.Team, login: Option<Login> = .None, device: str = "", place: str = "", known: garden.core.Orgs = garden.core.Orgs {}) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } {
-    let old = b.team()?
-    let shown = b.place()?
-    let (same_server, other_team) = match old {
-        .Some(o) => { let (was, now) = (if shown != "" { shown.clone() } else { o.team.holder().team_id() }, if place != "" { place.clone() } else { t.holder().team_id() }); (o.team.url == t.url, was != "" && now != "" && was != now) }
-        .None => (false, false)
-    }
-    let moves = old is .Some(_) && !same_server
+    let (same_server, moves, other_team) = b.compared(t, place)?
     if other_team && !moves { b.all_sent()? }
     b.replace_team(.Some(t.clone()), login.clone(), device, !same_server, other_team || moves, place, known)?
     other_team || moves
 }
+/// Whether it is the same server, another one than this device has, and another team. `place` is the
+/// team there, where the server keeps who is in which.
+fn Book.compared(mut b: Book, t: garden.core.Team, place: str) -> (bool, bool, bool) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let o = b.team()? ?? return (false, false, false)
+    let shown = b.place()?
+    let (was, now) = (if shown != "" { shown } else { o.team.holder().team_id() }, if place != "" { place.clone() } else { t.holder().team_id() })
+    (o.team.url == t.url, o.team.url != t.url, was != "" && now != "" && was != now)
+}
+/// Whether joining this team would make the device forget everything it has.
+pub fn Book.forgets(mut b: Book, t: garden.core.Team) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { let (_, moves, other_team) = b.compared(t, "")?; moves || other_team }
 /// Leaves the team, and takes what it shared off this device.
 pub fn Book.leave(mut b: Book, anyway: bool = false) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     if !anyway { b.all_sent()? }
     b.replace_team(.None, .None, "", true, true, "", garden.core.Orgs {})?
 }
-fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+/// Fails while something hasn't been sent, and says how much.
+pub fn Book.all_sent(mut b: Book) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let n = b.waiting()?
     if n > 0 { fail Error { why: "$n ${if n == 1 { "change hasn't" } else { "changes haven't" }} reached the team yet; sync first, or they would be lost" } }
 }
@@ -129,6 +138,8 @@ fn Book.replace_team(mut b: Book, t: Option<garden.core.Team>, login: Option<Log
     let done = false
     defer { if !done { let _ = try { let _ = b.db.exec("ROLLBACK")?; true } catch { _ => false } } }
     if forget { for x in OURS { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } } }
+    // Whatever was asked about the old team has been answered.
+    if forget { let _ = b.db.exec("DELETE FROM moving") catch { e => fail from_db(e) } }
     if restart || forget { sync.local.restart(mut b.db, synced()) catch { e => fail from_sync(e) } }
     for x in ["team", "login", "device", "place"] { let _ = b.db.exec("DELETE FROM $x") catch { e => fail from_db(e) } }
     if t is .Some(x) { let _ = b.db.exec_params("INSERT INTO team VALUES (1, ?, ?, '', '')", [bsqlite.OwnedVal.text(x.url), bsqlite.OwnedVal.text(x.token)]) catch { e => fail from_db(e) } }

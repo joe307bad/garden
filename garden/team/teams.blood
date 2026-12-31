@@ -29,8 +29,9 @@ pub fn look_at_teams(mut b: garden.records.Book, patience: u64) -> bool needs { 
 pub fn is_out(trouble: str) -> bool { trouble.contains("aren't in this team") }
 
 /// Shows another team on this device, whose database is at `db`. What the old one shared goes, once all
-/// of it was sent. Agents on this machine work in the new one from here on.
-pub fn show_team(mut b: garden.records.Book, db: str, team: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+/// of it was sent. So does what somebody wrote and didn't save, which is on this device alone: unless
+/// they `agreed`, it fails and names that. Agents on this machine work in the new one from here on.
+pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = false) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if b.place()? == team { return }
     // An agent that is changing something here finishes first: it would write the old team's into the new.
     let held = std.sys.Fs.lock_path_within("$db.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
@@ -40,6 +41,9 @@ pub fn show_team(mut b: garden.records.Book, db: str, team: str) needs { std.sys
     // Its pictures go the same way as its rows.
     let files = if out { 0 } else { send_waiting(mut b, db) }
     if files > 0 { fail garden.records.Error { why: "$files pictures and videos aren't at the server yet; they would be lost" } }
+    if !out { b.all_sent()? }
+    let left = garden.app.unsaved(drafts(db), b.board()?)
+    if left != "" && !agreed { fail garden.records.Error { why: "written but not saved, and lost for good: $left. Save or discard it first" } }
     // A team one was taken out of takes nothing any more, so waiting for it is no use.
     b.choose(team, out)?
     wipe(db)
@@ -55,8 +59,8 @@ pub fn change_teams(mut b: garden.records.Book, db: str, what: str) -> str needs
     if p.len() < 4 { fail garden.core.Invalid { at: "teams", why: "nothing was asked for" } }
     let (verb, at, who, text) = (p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone())
     let here = b.place()?
-    if verb == "show" {
-        show_team(mut b, db, at)?
+    if verb == "show" || verb == "show-anyway" {
+        show_team(mut b, db, at, verb == "show-anyway")?
         let _ = meet(mut b, 8000, 0)?
         let _ = look_at_teams(mut b, 4000)?
         return "settings/teams/t/$at"
@@ -66,7 +70,8 @@ pub fn change_teams(mut b: garden.records.Book, db: str, what: str) -> str needs
     if verb == "out-team" && at == here && who == me { let _ = meet(mut b, 4000, 0)?; let _ = send_waiting(mut b, db) }
     let now = ask_teams(mut b, std.json.encode(Change { do: verb.clone(), at: at.clone(), who: who.clone(), text }), 8000)? ?? fail garden.records.Error { why: "this server knows no organizations; update it first" }
     let _ = b.know(now)?
-    // The team that showed is gone for this person, by their own doing: show their usual one.
+    // The team that showed is gone for this person, by their own doing: show their usual one. The page
+    // they pressed on named what wasn't saved.
     let still = if now.find(here) is .Some((i, k)) { now.orgs[i].teams[k].mine } else { false }
     if here != "" && !still && (verb == "delete-team" || (verb == "out-team" || verb == "out-org") && who == me) {
         b.choose(now.team, true)?

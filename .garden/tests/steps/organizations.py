@@ -204,12 +204,23 @@ class organizations(teamwork):
         assert one(eve.db, "select count(*) from apps where id = 'late'") == 1, 'what was never sent is gone'
         app.quit()
         s.start()
+        # Text that the app hasn't saved is named first, and stays until somebody agrees.
+        says(eve.agent(('save_ticket', {'id': 'go', 'name': 'Go Faster', 'app': 'own', 'plan': 'one'})), 'server has it')
+        drafts = self._writes(eve)
+        unsaved = eve.garden('teams', 'use', 'Tills', ok=False)
+        says(unsaved, 'not saved, and lost for good: Go Faster', '--delete-unsaved')
+        app.open(show=ROOT + '/t/%s/show' % tills)
+        self._shot(app, 'change-team-4-asks', 'Show Tills?', 'lost for good: Go Faster', 'Delete and Show')
+        app.quit()
+        with open(drafts) as f:
+            assert 'Never Saved' in f.read(), 'what was written was deleted before anybody agreed'
         agent, watcher = eve.session(), subprocess.Popen(['garden', 'sync', '--watch'], env=eve.env, cwd=eve.shop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.running.append(agent)
         try:
             # Agents and a sync go on on this machine while the app changes the team.
             says(agent.call('save_app', id='more', name='More of Her Own'), 'server has it')
-            self._press(app, '/t/' + tills, None, 'the other team showing', lambda: one(eve.db, "select count(*) from apps where id = 'till'"))
+            self._press(app, '/t/%s/show' % tills, None, 'the other team showing', lambda: one(eve.db, "select count(*) from apps where id = 'till'"))
+            assert not os.path.exists(drafts), 'what was written in the team before is still there'
             self._shot(app, 'change-team-2-shows', 'Tills', 'This device shows it')
             says(agent.call('save_app', id='both', name='From Eve'), 'server has it')
             time.sleep(6)  # the sync that was under way has ended by now
@@ -236,6 +247,7 @@ class organizations(teamwork):
         assert [r[0] for r in rows(ann.db, "select json_extract(login, '$.who') from logins")] == ['ann']
         picture('A device changes from team to team, and nothing of one is left in the other', [
             ('The server is away and something waits: garden teams use Tills', refused),
+            ('A ticket has text that isn\'t saved: garden teams use Tills', unsaved),
             ('The app changed to Tills. ann, in the same team: garden status', theirs),
             ('eve goes back: garden teams use "eve\'s team"', back), ('garden status', mine)], 'change-team-3-command-line')
 

@@ -4,13 +4,14 @@
 ///   settings/teams                 which team shows here, invitations, every organization
 ///   settings/teams/new             a new organization
 ///   settings/teams/o/ORG           one, with /new for a team, /name, /leave and /p/USER for somebody in it
-///   settings/teams/t/TEAM          a team, with /invite, /name, /leave, /delete and /p/USER
+///   settings/teams/t/TEAM          a team, with /invite, /name, /leave, /delete and /p/USER, and /show
+///                                  while showing it would lose what somebody wrote and didn't save
 namespace garden.app
 
 const TEAMS_ROOT: str = "settings/teams"
 
 /// What a button of these pages does: a `verb` that the server knows, or `show`, which is this device's
-/// own business; the organization, team or invitation it is about; and who.
+/// own business, and `show-anyway` once somebody has read what that loses; the organization, team or invitation it is about; and who.
 @derive(Eq, Show)
 struct Deed { verb: str, at: str, who: str = "" }
 fn Deed.key(d: Deed) -> str { "${d.verb}\n${d.at}\n${d.who}" }
@@ -37,6 +38,7 @@ fn to_page(sub: str) -> plasma.Msg { if sub == "" { plasma.Msg { kind: SETTING, 
 fn team_pages(m: Model) -> Vec<str> {
     if m.orgs.user == "" { return [] }
     let out: Vec<str> = ["/new"]
+    let writing = unsaved(m.drafts, m.board) != ""
     for o in m.orgs.orgs {
         out.push("/o/${o.id}")
         for x in ["new", "name"] { if o.owner { out.push("/o/${o.id}/$x") } }
@@ -46,6 +48,7 @@ fn team_pages(m: Model) -> Vec<str> {
             out.push("/t/${t.id}")
             for x in ["invite", "name", "delete"] { if o.owner { out.push("/t/${t.id}/$x") } }
             if t.mine { out.push("/t/${t.id}/leave") }
+            if t.mine && t.id != m.place && writing { out.push("/t/${t.id}/show") }
             for u in t.people { out.push("/t/${t.id}/p/$u") }
         }
     }
@@ -78,6 +81,7 @@ fn teams_title(m: Model) -> str {
         "name" => "Rename $name"
         "invite" => "Invite to $name"
         "leave" => "Leave $name"
+        "show" => "Show $name"
         "delete" => "Delete $name"
         "p" => if o.person(p[4]) is .Some(n) { o.people[n].called() } else { "Somebody" }
         _ => name
@@ -173,6 +177,7 @@ fn org_place(m: Model, o: garden.core.Org, last: str, user: str, mut t: Teams, m
         "name" => { s.body.push(form(m, mut t, "Rename", "The organization's name", o.name, "Riverside Shop", "Everybody in it sees the new name.", "Rename", Deed { verb: "rename-org", at: o.id.clone() })); return }
         "leave" => {
             let items: Vec<plasma.View> = [plasma.text("You leave ${o.name} and all its teams. What you did there stays with them. To come back, somebody has to invite you.", .Body)]
+            for x in o.teams { if x.id == m.place { not_saved(m, mut items) } }
             refused(m, mut items)
             items.push(t.press("Leave Organization", Deed { verb: "out-org", at: o.id.clone(), who: m.orgs.user.clone() }))
             s.body.push(.Group { title: "Leave ${o.name}?", items })
@@ -220,6 +225,9 @@ fn org_place(m: Model, o: garden.core.Org, last: str, user: str, mut t: Teams, m
     if items.len() > 0 { s.body.push(.Group { title: "Organization", items }) }
 }
 
+/// What showing the team `x` does.
+fn leaves_for(m: Model, x: garden.core.OrgTeam) -> str { "What this device has of ${if m.team.team == "" { "the team before" } else { m.team.team.clone() }} goes off it; the server keeps that. Agents on this machine work in ${x.name} then." }
+
 fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, user: str, mut t: Teams, mut s: plasma.Screen) {
     let sub = "/t/${x.id}"
     match last {
@@ -227,9 +235,18 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
         "name" => { s.body.push(form(m, mut t, "Rename", "The team's name", x.name, "Web Shop", "Everybody in ${o.name} sees the new name.", "Rename", Deed { verb: "rename-team", at: x.id.clone() })); return }
         "leave" => {
             let items: Vec<plasma.View> = [plasma.text("You leave ${x.name} and stay in ${o.name}. What you did there stays with the team.", .Body)]
+            if x.id == m.place { not_saved(m, mut items) }
             refused(m, mut items)
             items.push(t.press("Leave Team", Deed { verb: "out-team", at: x.id.clone(), who: m.orgs.user.clone() }))
             s.body.push(.Group { title: "Leave ${x.name}?", items })
+            return
+        }
+        "show" => {
+            let items: Vec<plasma.View> = [plasma.text(leaves_for(m, x), .Body)]
+            not_saved(m, mut items)
+            refused(m, mut items)
+            items.push(t.press("Delete and Show", Deed { verb: "show-anyway", at: x.id.clone() }))
+            s.body.push(.Group { title: "Show ${x.name}?", items })
             return
         }
         "delete" => {
@@ -237,6 +254,7 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
                 plasma.text("Its applications, tickets, results, pictures and videos are deleted for all ${count(x.people.len(), "person", "people")} in it. This can't be undone.", .Body)
                 plasma.note("The server's own daily backups keep it for up to 14 days more.")
             ]
+            if x.id == m.place { not_saved(m, mut items) }
             refused(m, mut items)
             items.push(t.press("Delete Team", Deed { verb: "delete-team", at: x.id.clone() }))
             s.body.push(.Group { title: "Delete ${x.name}?", items })
@@ -259,8 +277,8 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
     let about: Vec<plasma.View> = [plasma.text(x.name, .Headline), plasma.note("A team of ${o.name}")]
     refused(m, mut about)
     if x.id == m.place { about.push(plasma.note("This device shows it.")) } else if x.mine {
-        about.push(t.press("Show This Team", Deed { verb: "show", at: x.id.clone() }))
-        about.push(plasma.note("What this device has of ${if m.team.team == "" { "the team before" } else { m.team.team.clone() }} goes off it; the server keeps that. Agents on this machine work in ${x.name} then."))
+        if unsaved(m.drafts, m.board) == "" { about.push(t.press("Show This Team", Deed { verb: "show", at: x.id.clone() })) } else { about.push(.Link { title: "Show This Team", note: "Something isn't saved, so it asks first", symbol: .People, color: .Accent, spoken: .Decorative, message: to_page("$sub/show") }) }
+        about.push(plasma.note(leaves_for(m, x)))
     } else { about.push(plasma.note("You aren't in this team, so its work isn't shown to you.")) }
     s.body.push(.Group { title: "Team", items: about })
     let people: Vec<plasma.View> = []
@@ -334,6 +352,29 @@ test "the Teams page leads to every organization, team and person, and offers on
     m.orgs.orgs[0].teams[0].mine = false
     m.go(TEAMS_ROOT)
     assert body(m).contains("any more")
+}
+
+test "whatever takes the team that shows off this device names what isn't saved first" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.team = Team { hub: "garden.example.com", team: "Tills" }
+    m.orgs = some_orgs()
+    m.place = "home"
+    let named = "Written but not saved, and lost for good: It goes."
+    m.go("$TEAMS_ROOT/t/web")
+    assert m.deed(0) == "show\nweb\n" && !garden.core.among(team_pages(m), "/t/web/show")
+    for x in ["t/home/leave", "t/home/delete", "o/shop/leave"] { assert !page_of(m, "$TEAMS_ROOT/$x").contains("not saved") }
+    m.drafts = [Draft { ticket: "go", plan: true, text: "mine", base: "was" }]
+    // It takes a page of its own to agree.
+    m.go("$TEAMS_ROOT/t/web")
+    assert m.deed(0) == "" && body(m).contains("it asks first")
+    on(mut m, to_page("/t/web/show"))
+    assert m.path() == "$TEAMS_ROOT/t/web/show" && m.deed(0) == "show-anyway\nweb\n" && body(m).contains(named) && draw(m).title == "Show Web"
+    for x in ["t/home/leave", "t/home/delete", "o/shop/leave"] { assert page_of(m, "$TEAMS_ROOT/$x").contains(named) }
+    // Another team's page takes nothing off this device.
+    for x in ["t/web/leave", "t/web/delete", "o/club/leave"] { assert !page_of(m, "$TEAMS_ROOT/$x").contains("not saved") }
+    // The team that shows can't be shown again, nor one that the person isn't in.
+    assert !garden.core.among(team_pages(m), "/t/home/show") && !garden.core.among(team_pages(m), "/t/van/show")
 }
 
 test "a button is about somebody, not about a place in a list" {

@@ -40,15 +40,18 @@ pub fn meet(mut b: garden.records.Book, patience: u64, idle: u64) -> News needs 
 /// Whether somebody has to sign in before this device is heard again.
 pub fn needs_login(trouble: str) -> bool { trouble.contains("sign in again") }
 
-/// Takes away what is beside the database at `db`, after the rows in it: pictures and what this
-/// device chose to show. Only files that Garden made, for the folder may hold others.
-pub fn wipe(db: str) needs { std.sys.Fs } {
+/// Takes away what is beside the database at `db`, after the rows in it: pictures, what this device
+/// chose to show and what was written but not saved. Only once the rows are gone, and somebody has
+/// agreed to lose what `lost` names. Only files that Garden made, for the folder may hold others.
+pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove(view_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
+    forget_drafts(db)
     let folder = files_folder(db)
     for e in std.sys.Fs.list(folder) ?? [] {
         let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
-        if name.len() == 64 && garden.core.is_plain(name, "") { std.sys.Fs.remove("$folder/${e.name}") ?? () }
+        // Named by what is in it, or, from the web, by its address: see `garden.app.web_picture`.
+        if name.len() == 64 && garden.core.is_plain(name, "") || name.starts_with("web-") && name.len() == 36 && garden.core.is_plain(name[4..], "") { std.sys.Fs.remove("$folder/${e.name}") ?? () }
     }
 }
 
@@ -68,6 +71,7 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     m.machines = b.machines()?
     m.files = files_folder(db)
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
+    m.drafts = drafts(db)
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     m.orgs = b.orgs()?
     m.place = b.place()?
@@ -76,12 +80,13 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     let (unknown, pem) = b.unpinned()?
     if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
     m.team.moving = b.moving()?
+    m.team.leaving = b.leaving()?
     m.team.unsent = unsent(mut b)?
     m.team.devices = b.devices()?
     if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
     let mine = b.device()?
     if mine != "" { m.team.device = std.enc.hex_32(sha(mine))[..16].clone() }
-    if b.offer()? is .Some(t) { m.team.offer = t.host() }
+    if b.offer()? is .Some(t) { m.team.offer = t.host(); m.team.forgets = b.forgets(t)? }
     m
 }
 
@@ -110,6 +115,12 @@ pub fn read_judged(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Cl
 pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     let missing = missing(db, files)
     if missing.is_empty() { return false }
+    let came = false
+    let hub: Vec<garden.core.File> = []
+    // A page waits for these, so a slow web gets only so long; the rest come when it opens again.
+    let begun = std.sys.Clock.now()
+    for f in missing { if !f.name.starts_with("web-") { hub.push(f.clone()) } else if std.sys.Clock.now() - begun < 8_000_000_000 { if fetch_web(db, f) { came = true } } }
+    if hub.is_empty() { return came }
     try {
         // Without a team there is nowhere to get them, and nothing to open the database for.
         let r = garden.records.Book.open_to_read(db)?
@@ -118,10 +129,10 @@ pub fn fetch_shown(db: str, files: Vec<garden.core.File>) -> bool needs { std.sy
         if team is .None { return false }
         let b = garden.records.Book.open(db)?
         defer b.close()
-        let got = false
-        for f in missing { let _ = fetch_file(mut b, db, f)?; got = true }
+        let got = came
+        for f in hub { let _ = fetch_file(mut b, db, f)?; got = true }
         got
-    } catch { _ => false }
+    } catch { _ => came }
 }
 
 /// Those of a page's files that this device doesn't have yet.
@@ -131,23 +142,23 @@ pub fn missing(db: str, files: Vec<garden.core.File>) -> Vec<garden.core.File> n
     out
 }
 
-/// Keeps what was typed for a ticket: `what` is its id, a line break, and its acceptance criteria or its
-/// plan as markdown.
-fn keep_typed(mut b: garden.records.Book, kind: u32, what: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+/// Saves what was typed for a ticket: `what` is its id, a line break, and its acceptance criteria or its plan
+/// as markdown. What others saved comes first, so theirs isn't replaced unseen; a slow server gets only so long.
+fn save_typed(mut b: garden.records.Book, path: str, kind: u32, what: str, asked: i64 = 0) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     let at = what.find("\n") ?? fail garden.core.Invalid { at: "ticket", why: "nothing was typed" }
-    let before = b.board()?
-    let typed: Option<str> = .Some(what[at + 1..].clone())
-    let change = garden.core.TicketChange { id: what[..at].clone() }
-    if kind == garden.app.SAVE { change.ac = typed } else { change.plan = typed }
-    b.keep(before, before.save_ticket(change, .None)?)?
+    let _ = try { meet(mut b, 3000, 0)?.trouble } catch { garden.records.Error { why } => why }
+    write_text(mut b, path, what[..at].clone(), kind == garden.app.SAVE_PLAN, what[at + 1..].clone(), asked)?
 }
 
-/// The same on the database at `path`, without telling the team: that takes as long as its server does.
-pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } {
+/// The same on the database at `path`, without telling the team: that takes as long as its server does. With
+/// `TAKE_OTHER`, `what` is an editor's name, and the version that was replaced is saved instead. The draft of what
+/// was saved stays, saying nothing new, until the editor is closed: somebody may be writing in it still. Where
+/// two of these can run at once, `asked` says which was pressed later: see `ask_to_save`.
+pub fn save(path: str, kind: u32, what: str, asked: i64 = 0) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } {
     try {
         let b = garden.records.Book.open(path)?
         defer b.close()
-        keep_typed(mut b, kind, what)?
+        if kind == garden.app.TAKE_OTHER { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)? } else { save_typed(mut b, path, kind, what, asked)? }
         Done { changed: true, reached: true }
     } catch { garden.core.Invalid { at, why } => Done { changed: false, reached: true, why: "$at $why" }, garden.records.Error { why } => Done { changed: false, reached: true, why } }
 }
@@ -194,12 +205,13 @@ fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Nam
 fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     match kind {
         garden.app.LINK | garden.app.DECLINE | garden.app.JOIN => answer_link(mut b, path, kind, what)?
-        garden.app.SIGNIN => to_sign_in(mut b, what)?
-        garden.app.MOVE | garden.app.TRUST => to_other(mut b, kind)?
-        garden.app.OUT | garden.app.SIGNOUT => to_leave(mut b, path, kind, what)?
+        garden.app.SIGNIN => to_sign_in(mut b, path, what)?
+        garden.app.MOVE | garden.app.TRUST => to_other(mut b, path, kind)?
+        garden.app.OUT | garden.app.SIGNOUT | garden.app.LEAVE => to_leave(mut b, path, kind, what)?
         garden.app.DEED => Option.Some(Done { changed: true, reached: true, go: change_teams(mut b, path, what)? })
         garden.app.PAGE => Option.Some(Done { changed: false, reached: true, page: if b.signing_in()? is .Some(l) { l.page.clone() } else { "" } })
-        garden.app.SAVE | garden.app.SAVE_PLAN => { keep_typed(mut b, kind, what)?; .None }
+        garden.app.SAVE | garden.app.SAVE_PLAN => { save_typed(mut b, path, kind, what)?; .None }
+        garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; .None }
         garden.app.MERGE => to_merge(mut b, what)?
         _ => .None
     }
@@ -212,26 +224,28 @@ fn answer_link(mut b: garden.records.Book, path: str, kind: u32, what: str) -> O
 }
 
 /// `page` is for the browser. A login belongs to its hub, so another address needs a new one.
-fn to_sign_in(mut b: garden.records.Book, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+fn to_sign_in(mut b: garden.records.Book, path: str, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     // Somebody whose login has ended signs in where they were, whatever the field holds.
     let (was, ended) = if b.team()? is .Some(j) { (j.team.url.clone(), needs_login(j.trouble)) } else { ("", false) }
     let url = if ended && (what.trim() == "" || was.ends_with("//${what.trim()}")) { was.clone() } else { server_url(what)? }
     if was != "" && was != url { b.move_to(url)?; return .Some(Done { changed: true, reached: true }) }
-    .Some(Done { changed: true, reached: true, page: sign_in(mut b, url)? })
+    .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url)? })
 }
 
 /// The person has read what is deleted, or has compared the fingerprint.
-fn to_other(mut b: garden.records.Book, kind: u32) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+fn to_other(mut b: garden.records.Book, path: str, kind: u32) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     let url: str = ""
     if kind == garden.app.MOVE { url = b.moving()? } else { let (stranger, _) = b.unpinned()?; url = stranger }
     if url == "" { return .Some(Done { changed: true, reached: true }) }
     if kind == garden.app.MOVE { b.move_to("")? } else { b.trust(url)? }
-    .Some(Done { changed: true, reached: true, page: sign_in(mut b, url, true)? })
+    .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? })
 }
 
 fn to_leave(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.OUT { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return .Some(Done { changed: true, reached: true }) }
     let _ = meet(mut b, 4000, 0)?
+    // What isn't saved is on this device alone. A person agrees to lose it first, unless leaving would fail.
+    if kind == garden.app.SIGNOUT && garden.app.unsaved(drafts(path), b.board()?) != "" { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
     b.leave()?
     wipe(path)
     .Some(Done { changed: true, reached: true })

@@ -1,0 +1,362 @@
+/// What somebody writes in a ticket's editor before it is saved: kept on this device alone, beside its
+/// database, with every change. And saving it, when somebody else may have changed the same text.
+namespace garden.team
+
+@derive(std.Json)
+struct Drafts { drafts: Vec<garden.app.Draft> = [] }
+
+fn drafts_file(db: str) -> str { "$db.drafts.json" }
+pub fn drafts(db: str) -> Vec<garden.app.Draft> needs { std.sys.Fs } {
+    let all = try { std.json.decode<Drafts>(std.sys.Fs.read_text(drafts_file(db))?)? } catch { _ => Drafts {} }
+    all.drafts.clone()
+}
+/// Answers whether they are kept. The old file stays until the new one is whole.
+pub fn keep_drafts(db: str, all: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs } {
+    let here = drafts_file(db)
+    try { std.sys.write_text("$here.new", std.json.encode(Drafts { drafts: all.clone() }))?; std.sys.Fs.rename("$here.new", here)?; true } catch { _ => false }
+}
+
+/// The window keeps what is typed while a thread beside it saves, so whoever changes the file reads it anew and
+/// changes only what is its own, one at a time: this is how long it waits for the other.
+const TURN: i64 = 2
+/// Keeps what the editor called `name` holds. The editor's opening kept a draft already, which says
+/// what the text was before.
+pub fn keep_typed(db: str, name: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
+    defer held.release()
+    let (ticket, plan) = garden.app.edited(name)
+    let all = drafts(db)
+    let found = false
+    for d in mut all { if d.ticket == ticket && d.plan == plan && !d.other { d.text = text.clone(); found = true } }
+    found && keep_drafts(db, all)
+}
+fn same_text(a: garden.app.Draft, b: garden.app.Draft) -> bool { a.ticket == b.ticket && a.plan == b.plan && a.other == b.other }
+/// Keeps what somebody changed about the drafts, from `had` to `now`, and leaves the others as they are.
+pub fn change_drafts(db: str, had: Vec<garden.app.Draft>, now: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if had == now { return true }
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
+    defer held.release()
+    let out: Vec<garden.app.Draft> = []
+    for d in drafts(db) {
+        let touched = false
+        for x in had { if same_text(x, d) && !among(now, x) { touched = true } }
+        for x in now { if same_text(x, d) && !among(had, x) { touched = true } }
+        if !touched { out.push(d.clone()) }
+    }
+    for x in now { if !among(had, x) { out.push(x.clone()) } }
+    keep_drafts(db, out)
+}
+fn among(all: Vec<garden.app.Draft>, x: garden.app.Draft) -> bool { for d in all { if d == x { return true } }; false }
+
+/// Takes them all away, but not while the window keeps what is typed: that would put them back.
+fn forget_drafts(db: str) needs { std.sys.Fs, std.sys.Clock } {
+    try { let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN))?; remove_drafts(db); held.release() } catch { _ => remove_drafts(db) }
+}
+fn remove_drafts(db: str) needs { std.sys.Fs } { for x in ["", ".new"] { std.sys.Fs.remove("${drafts_file(db)}$x") ?? () } }
+
+/// What would be lost for good with this device's data, in sentences for a command line, or "".
+pub fn lost(mut b: garden.records.Book, db: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let (left, written_) = (unsent(mut b)?, garden.app.unsaved(drafts(db), b.board()?))
+    "${if left == "" { "" } else { " Not sent yet, and lost for good: $left." }}${if written_ == "" { "" } else { " Written but not saved, and lost for good: $written_." }}"
+}
+
+/// Saves one of a ticket's two texts as it was typed. If somebody changed it since the editor
+/// opened, theirs is kept as a draft beside it, until a person chooses. The draft of this one stays with what
+/// its editor holds, from here on compared with what was saved. `asked` is what `ask_to_save`
+/// gave, if several of these can run at once: once Save was pressed again, or the text was given up, this one is
+/// left alone, so an older text never takes the place of a newer one.
+fn write_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: str, asked: i64 = 0) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => fail garden.records.Error { why: "what is written can't be kept right now; try again" } }
+    defer held.release()
+    let before = b.board()?
+    let i = before.ticket(id) ?? fail garden.core.Invalid { at: id.clone(), why: "there is no such ticket" }
+    let now = garden.app.written(before.tickets[i], plan)
+    let left: Vec<garden.app.Draft> = []
+    let mine: Option<garden.app.Draft> = .None
+    let base = now.clone()
+    for d in drafts(db) {
+        if d.ticket != id || d.plan != plan { left.push(d.clone()) } else if !d.other { base = d.base.clone(); mine = .Some(d.clone()) } else if d.text != text { left.push(d.clone()) }
+    }
+    if asked > 0 { if mine is .Some(d) { if d.asked > asked { return } } else { return } }
+    let theirs = now != base && now != text
+    if theirs {
+        let others: Vec<garden.app.Draft> = []
+        for d in left { if !(d.ticket == id && d.plan == plan) { others.push(d.clone()) } }
+        others.push(garden.app.Draft { ticket: id.clone(), plan, text: now.clone(), other: true })
+        left = others
+        // Theirs has to be safe before it is replaced, and what is being written stays beside it.
+        let both = left.clone()
+        if mine is .Some(d) { both.push(d.clone()) }
+        if !keep_drafts(db, both) { fail garden.records.Error { why: "somebody else changed this meanwhile, and their version can't be kept, so yours isn't saved yet" } }
+    }
+    if now != text {
+        let change = garden.core.TicketChange { id: id.clone() }
+        if plan { change.plan = .Some(text.clone()) } else { change.ac = .Some(text.clone()) }
+        b.keep(before, before.save_ticket(change, .None)?)?
+    }
+    if mine is .Some(d) { left.push(garden.app.Draft { ticket: id.clone(), plan, text: d.text.clone(), base: text.clone(), asked: d.asked }) }
+    let _ = keep_drafts(db, left)
+}
+/// Somebody pressed Save in the editor called `name`. Answers the number of that press, which is above those before
+/// it, or 0 if it can't be kept.
+pub fn ask_to_save(db: str, name: str) -> i64 needs { std.sys.Fs, std.sys.Clock } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return 0 }
+    defer held.release()
+    let (ticket, plan) = garden.app.edited(name)
+    let all = drafts(db)
+    // The time, so that a draft that was given up and begun again doesn't count anew.
+    let n = std.sys.Clock.wall().ns
+    let found = false
+    for d in mut all { if d.ticket == ticket && d.plan == plan && !d.other { if d.asked >= n { n = d.asked + 1 }; d.asked = n; found = true } }
+    if found && keep_drafts(db, all) { n } else { 0 }
+}
+/// Takes the draft of a text that was saved away, once its editor is closed. Answers whether it may close: not
+/// if more was written in it since.
+pub fn settled(db: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let (ticket, plan) = garden.app.edited(name)
+    let (had, left): (Vec<garden.app.Draft>, Vec<garden.app.Draft>) = (drafts(db), [])
+    for d in had {
+        if d.ticket != ticket || d.plan != plan || d.other { left.push(d.clone()) } else if d.text != d.base { return false }
+    }
+    let _ = change_drafts(db, had, left)
+    true
+}
+
+/// Saves the version that was replaced, instead.
+fn take_other(mut b: garden.records.Book, db: str, id: str, plan: bool) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => fail garden.records.Error { why: "what is written can't be kept right now; try again" } }
+    defer held.release()
+    let left: Vec<garden.app.Draft> = []
+    let text: Option<str> = .None
+    for d in drafts(db) { if d.ticket == id && d.plan == plan && d.other { text = .Some(d.text.clone()) } else { left.push(d.clone()) } }
+    let t = text ?? return
+    let before = b.board()?
+    let change = garden.core.TicketChange { id: id.clone() }
+    if plan { change.plan = .Some(t) } else { change.ac = .Some(t) }
+    b.keep(before, before.save_ticket(change, .None)?)?
+    let _ = keep_drafts(db, left)
+}
+
+/// The same as pressing Save, which closes the editor.
+fn save_text(mut b: garden.records.Book, db: str, id: str, plan: bool, text: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
+    write_text(mut b, db, id, plan, text)?
+    let _ = settled(db, garden.app.editor_name(id, plan))
+}
+
+test "of two saves that run at once the one pressed last counts, whichever ends first" {
+    provide { std.sys.Host } {
+        for older_first in [true, false] {
+            let db = "/tmp/garden-order-${std.sys.Clock.wall().ns}.db"
+            let b = garden.records.Book.open(db)?
+            defer b.close()
+            let shop = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+            b.keep(b.board()?, shop.save_ticket(garden.core.TicketChange { id: "go", name: .Some("Go"), app: .Some("shop"), plan: .Some("old") }, .None)?)?
+            let id = b.board()?.tickets[0].id.clone()
+            let name = garden.app.editor_name(id, true)
+            assert change_drafts(db, [], [garden.app.Draft { ticket: id.clone(), plan: true, text: "old", base: "old" }])
+            assert keep_typed(db, name, "older")
+            let one = ask_to_save(db, name)
+            assert one > 0 && keep_typed(db, name, "newer")
+            let two = ask_to_save(db, name)
+            assert two > one
+            if older_first {
+                write_text(mut b, db, id, true, "older", one)?
+                // Closed in between, the app still has what was written.
+                assert !settled(db, name) && drafts(db)[0].text == "newer"
+                write_text(mut b, db, id, true, "newer", two)?
+            } else {
+                write_text(mut b, db, id, true, "newer", two)?
+                write_text(mut b, db, id, true, "older", one)?
+            }
+            assert b.board()?.tickets[0].plan.text == "newer" && settled(db, name) && drafts(db).is_empty()
+            // And if its editor has closed by then.
+            write_text(mut b, db, id, true, "older", one)?
+            assert b.board()?.tickets[0].plan.text == "newer"
+            for x in ["", "-wal", "-shm", ".drafts.json", ".drafts.lock"] { std.sys.Fs.remove("$db$x") ?? () }
+        }
+    }
+}
+
+test "what is typed while a text is being saved is kept, and so is what others wrote" {
+    provide { std.sys.Host } {
+        let db = "/tmp/garden-meanwhile-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        let shop = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+        let first = shop.save_ticket(garden.core.TicketChange { id: "go", name: .Some("Go"), app: .Some("shop"), plan: .Some("one") }, .None)?
+        b.keep(b.board()?, first)?
+        let id = first.tickets[0].id.clone()
+        let name = garden.app.editor_name(id, true)
+        // Two threads of one app wait for each other too.
+        let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN))?
+        let both = try { let second = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.millis(20))?; second.release(); true } catch { _ => false }
+        assert !both
+        held.release()
+        // Save is pressed with "mine", and more is typed before that is done. Meanwhile an agent saved the plan.
+        let opened: Vec<garden.app.Draft> = [garden.app.Draft { ticket: id.clone(), plan: true, text: "one", base: "one" }]
+        assert change_drafts(db, [], opened) && keep_typed(db, name, "mine, and more")
+        let now = b.board()?
+        b.keep(now, now.save_ticket(garden.core.TicketChange { id: id.clone(), plan: .Some("theirs") }, .None)?)?
+        write_text(mut b, db, id, true, "mine")?
+        let other = garden.app.Draft { ticket: id.clone(), plan: true, text: "theirs", other: true }
+        let mine = garden.app.Draft { ticket: id.clone(), plan: true, text: "mine, and more", base: "mine" }
+        assert b.board()?.tickets[0].plan.text == "mine" && drafts(db) == [other.clone(), mine.clone()]
+        // The editor may not close, and typing goes on; the window didn't know of the other version yet.
+        assert !settled(db, name) && keep_typed(db, name, "mine, and even more")
+        let second = garden.app.Draft { ticket: id.clone(), plan: false, text: "", base: "" }
+        mine.text = "mine, and even more"
+        assert change_drafts(db, opened, [opened[0].clone(), second.clone()]) && drafts(db) == [other.clone(), mine.clone(), second.clone()]
+        // Saved again, it isn't taken for somebody else's change.
+        write_text(mut b, db, id, true, "mine, and even more")?
+        assert settled(db, name) && drafts(db) == [other, second] && b.board()?.tickets[0].plan.text == "mine, and even more"
+        for x in ["", "-wal", "-shm", ".drafts.json", ".drafts.lock"] { std.sys.Fs.remove("$db$x") ?? () }
+    }
+}
+
+test "what is typed is kept, and saving over somebody else's change keeps both" {
+    provide { std.sys.Host } {
+        let db = "/tmp/garden-drafts-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        let empty = b.board()?
+        let shop = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+        let first = shop.save_ticket(garden.core.TicketChange { id: "go", name: .Some("Go"), app: .Some("shop"), plan: .Some("one\n\n") }, .None)?
+        b.keep(empty, first)?
+        let id = first.tickets[0].id.clone()
+        assert keep_drafts(db, [garden.app.Draft { ticket: id.clone(), plan: true, text: "one\n\n", base: "one\n\n" }])
+        assert keep_typed(db, garden.app.editor_name(id, true), "mine") && drafts(db)[0].text == "mine"
+        // Nothing opened the criteria, so there is no draft of them.
+        assert !keep_typed(db, garden.app.editor_name(id, false), "x")
+        // An agent saves the plan meanwhile.
+        let now = b.board()?
+        b.keep(now, now.save_ticket(garden.core.TicketChange { id: id.clone(), plan: .Some("theirs") }, .None)?)?
+        save_text(mut b, db, id, true, "mine")?
+        assert b.board()?.tickets[0].plan.text == "mine"
+        assert drafts(db) == [garden.app.Draft { ticket: id.clone(), plan: true, text: "theirs", other: true }]
+        take_other(mut b, db, id, true)?
+        assert b.board()?.tickets[0].plan.text == "theirs" && drafts(db).is_empty()
+        // Without anybody else's change nothing is asked.
+        assert keep_drafts(db, [garden.app.Draft { ticket: id.clone(), plan: true, text: "last\n", base: "theirs" }])
+        save_text(mut b, db, id, true, "last\n")?
+        assert b.board()?.tickets[0].plan.text == "last\n" && drafts(db).is_empty()
+        for x in ["", "-wal", "-shm", ".drafts.json"] { std.sys.Fs.remove("$db$x") ?? () }
+    }
+}
+
+/// A device that is in a team whose server is away, with everything sent, and one text that isn't saved.
+fn writing_in_a_team(mut b: garden.records.Book, db: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
+    let empty = b.board()?
+    let shop = garden.core.Board { apps: [garden.core.App { id: "shop", name: "Shop" }] }
+    let first = shop.save_ticket(garden.core.TicketChange { id: "go", name: .Some("Go Faster"), app: .Some("shop"), plan: .Some("one") }, .None)?
+    b.keep(empty, first)?
+    let _ = b.join(garden.core.Team { url: "http://127.0.0.1:1", token: "key" })?
+    all_went(mut b)?
+    assert keep_drafts(db, [garden.app.Draft { ticket: first.tickets[0].id.clone(), plan: true, text: "mine", base: "one" }])
+}
+fn all_went(mut b: garden.records.Book) needs { std.sys.Fs } fails { garden.records.Error } { sync.local.sent(mut b.db, 1_000_000) catch { sync.local.Error { why } => fail garden.records.Error { why } } }
+fn server_page_of(mut b: garden.records.Book, db: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { let m = model(mut b, db)?; m.go("team"); "${garden.app.draw(m).body}" }
+const NAMED: str = "Written but not saved, and lost for good: Go Faster."
+
+test "signing out asks about what isn't saved, and deletes it only when somebody agreed and it worked" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let db = "/tmp/garden-leave-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let typed = drafts(db)
+        // It asks, and nothing is gone.
+        assert act(db, garden.app.SIGNOUT, "").changed && b.leaving()? && b.team()? is .Some(_) && drafts(db) == typed
+        let asked = server_page_of(mut b, db)?
+        assert asked.contains("Sign Out?") && asked.contains(NAMED)
+        // Changing one's mind keeps it.
+        assert act(db, garden.app.DECLINE, "").changed && !b.leaving()? && b.team()? is .Some(_) && drafts(db) == typed
+        // With something that never reached the server, leaving fails: before it asks, and after.
+        assert act(db, garden.app.SIGNOUT, "").changed
+        let now = b.board()?
+        b.keep(now, now.save_ticket(garden.core.TicketChange { id: typed[0].ticket.clone(), name: .Some("Go Faster"), plan: .Some("two") }, .None)?)?
+        let failed = act(db, garden.app.LEAVE, "")
+        assert !failed.changed && failed.why.contains("sync first") && b.team()? is .Some(_) && drafts(db) == typed
+        assert act(db, garden.app.DECLINE, "").changed
+        failed = act(db, garden.app.SIGNOUT, "")
+        assert !failed.changed && failed.why.contains("sync first") && !b.leaving()? && drafts(db) == typed
+        all_went(mut b)?
+        assert act(db, garden.app.SIGNOUT, "").changed && act(db, garden.app.LEAVE, "").changed
+        assert b.team()? is .None && !b.leaving()? && drafts(db).is_empty() && !(std.sys.Fs.exists(drafts_file(db)) ?? true)
+        // Without anything unsaved it doesn't ask.
+        let _ = b.join(garden.core.Team { url: "http://127.0.0.1:1", token: "key" })?
+        all_went(mut b)?
+        assert act(db, garden.app.SIGNOUT, "").changed && b.team()? is .None
+        for x in ["", "-wal", "-shm"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}
+
+test "changing the server names what isn't saved, and deletes it only when somebody agreed and it worked" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let db = "/tmp/garden-move-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let typed = drafts(db)
+        let other = garden.core.Team { url: "http://127.0.0.1:2", token: "key" }
+        // By its address: the app asks, and so does the command line.
+        assert act(db, garden.app.SIGNIN, other.url).changed
+        let asked = server_page_of(mut b, db)?
+        assert asked.contains("Change Server?") && asked.contains(NAMED) && drafts(db) == typed
+        assert moving(mut b, db, "old", "new")?.contains(NAMED)
+        assert act(db, garden.app.DECLINE, "").changed && b.moving()? == "" && drafts(db) == typed
+        // Somebody agrees, but the new server doesn't answer.
+        assert act(db, garden.app.SIGNIN, other.url).changed && !act(db, garden.app.MOVE, "").changed
+        assert (b.team()? ?? return assert false).team.url == "http://127.0.0.1:1" && drafts(db) == typed
+        // By a link.
+        b.offered(other)?
+        asked = server_page_of(mut b, db)?
+        assert asked.contains("Delete and Join") && asked.contains(NAMED)
+        assert act(db, garden.app.DECLINE, "").changed && drafts(db) == typed
+        b.offered(other)?
+        let _ = act(db, garden.app.JOIN, "")
+        assert (b.team()? ?? return assert false).team.url == other.url && b.board()?.tickets.is_empty() && drafts(db).is_empty() && !(std.sys.Fs.exists(drafts_file(db)) ?? true)
+        for x in ["", "-wal", "-shm"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}
+
+test "showing another team names what isn't saved, and deletes it only when somebody agreed and it worked" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let db = "/tmp/garden-show-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let typed = drafts(db)
+        let teams: Vec<garden.core.OrgTeam> = [garden.core.OrgTeam { id: "home", name: "Tills", mine: true, people: ["u"] }, garden.core.OrgTeam { id: "web", name: "Web", mine: true, people: ["u"] }]
+        let _ = b.know(garden.core.Orgs { user: "u", team: "home", orgs: [garden.core.Org { id: "shop", name: "Shop", owner: true, people: [garden.core.OrgPerson { user: "u", name: "ann", owner: true }], teams }] })?
+        assert b.place()? == "home"
+        // A button or a command that didn't ask is refused, and says why.
+        let failed = act(db, garden.app.DEED, "show\nweb\n\n")
+        assert !failed.changed && failed.why.contains("not saved, and lost for good: Go Faster") && b.place()? == "home" && drafts(db) == typed
+        // Somebody agreed, but something never reached the server; or the server can't take them out.
+        let now = b.board()?
+        b.keep(now, now.save_ticket(garden.core.TicketChange { id: typed[0].ticket.clone(), plan: .Some("two") }, .None)?)?
+        failed = act(db, garden.app.DEED, "show-anyway\nweb\n\n")
+        assert !failed.changed && failed.why.contains("sync first") && b.place()? == "home" && drafts(db) == typed
+        all_went(mut b)?
+        for x in ["out-team\nhome\nu\n", "delete-team\nhome\n\n", "out-org\nshop\nu\n"] { assert !act(db, garden.app.DEED, x).changed && b.place()? == "home" && drafts(db) == typed }
+        let done = act(db, garden.app.DEED, "show-anyway\nweb\n\n")
+        assert done.changed && done.go == "settings/teams/t/web" && b.place()? == "web" && b.board()?.tickets.is_empty() && drafts(db).is_empty() && !(std.sys.Fs.exists(drafts_file(db)) ?? true)
+        for x in ["", "-wal", "-shm", ".lock"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}
+
+test "joining a first team keeps what isn't saved" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let db = "/tmp/garden-join-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let typed = drafts(db)
+        b.leave(true)?
+        b.offered(garden.core.Team { url: "http://127.0.0.1:2", token: "key" })?
+        assert !server_page_of(mut b, db)?.contains("lost for good")
+        let _ = act(db, garden.app.JOIN, "")
+        assert b.team()? is .Some(_) && drafts(db) == typed
+        for x in ["", "-wal", "-shm", ".drafts.json"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}

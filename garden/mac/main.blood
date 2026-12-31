@@ -50,12 +50,16 @@ pub fn main() {
             let files_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { fetch_all(path, files, news) } }
             plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
                 match msg.kind {
-                    garden.app.NEWS => loop { hear(mut m, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                    // Kept with every change, before anything else is done.
+                    garden.app.DRAFT => if msg.arg / 2 < m.board.tickets.len() { if type_on(mut m, path, msg.arg / 2, msg.arg % 2 == 1, plasma.mac.typed()) { plasma.mac.autosaved() } }
+                    garden.app.NEWS => loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
                     garden.app.TICK => {
                         // While agents are at work, the queues are worth asking about often; otherwise news can wait,
                         // and a server that didn't answer gets a minute's peace. It goes on while somebody writes, so
                         // that saving doesn't put back what the team has changed since: `hear` leaves the page alone.
                         if m.looking || std.sys.Clock.now() < m.rest_until { return }
+                        // Signing in elsewhere would delete what is being written: that waits until it isn't.
+                        if m.editing && m.team.page != "" { return }
                         m.looking = true
                         let _ = looks.try_send(Job { kind: msg.kind, what: m.path() })
                     }
@@ -68,13 +72,20 @@ pub fn main() {
                         m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
                         m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_)
                     }
+                    // The other version of a text that two people wrote.
+                    garden.app.TAKE_OTHER => if msg.arg / 2 < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: garden.app.editor_name(m.board.tickets[msg.arg / 2].id, msg.arg % 2 == 1) }) }
+                    // Somebody has read what this deletes, so nothing more may be written until it is done.
+                    garden.app.LEAVE => if !m.changing { m.changing = asks.try_send(Job { kind: msg.kind, what: m.path() }) is .Ok(_) }
+                    garden.app.EDIT | garden.app.EDIT_PLAN if m.changing => {}
                     garden.app.OUT => { let _ = asks.try_send(Job { kind: msg.kind, what: m.device(msg.arg) }) }
                     garden.app.MERGE => if m.marking(msg.arg) is .Some(what) { let _ = asks.try_send(Job { kind: msg.kind, what }) }
                     // A page that was opened is said in the log too: a test can't let a browser come to the front.
                     garden.app.PULL => if garden.app.pull_request(m, msg) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.mac.browse(page) }
                     _ => {
                         if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }
+                        let had = m.drafts.clone()
                         garden.app.on(mut m, msg)
+                        let _ = garden.team.change_drafts(path, had, m.drafts)
                         if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }
                         fetch(mut m, path, files)
                         // What came while somebody was writing hasn't been shown yet.
@@ -101,18 +112,18 @@ fn fetch(mut m: garden.app.Model, path: str, files: std.sync.Channel<Vec<garden.
 }
 
 /// Puts in place what was done beside the window.
-fn hear(mut m: garden.app.Model, move n: News) needs { std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
+fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
     // Only which files are there has changed: `fetch` looks.
     if n.kind == FETCHED { return }
     let News { kind, what, done, model } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
     let deed = kind == garden.app.DEED
-    if deed { m.changing = false }
+    if deed || kind == garden.app.LEAVE { m.changing = false }
     if done.page != "" { plasma.mac.browse(done.page) }
     if kind == garden.app.PAGE { return }
     let types = kind == garden.app.HUB || kind == garden.app.SIGNIN
-    if (types || kind == garden.app.SIGNOUT || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || deed && m.path().starts_with("settings/teams")) && !done.changed { m.team.refused = done.why; return }
+    if (types || kind == garden.app.SIGNOUT || kind == garden.app.LEAVE || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || deed && m.path().starts_with("settings/teams")) && !done.changed { m.team.refused = done.why; return }
     if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
     let was_ok = m.team.trouble == ""
     // How long depends on what this look found: an agent that just started is worth following at once. What
@@ -121,22 +132,43 @@ fn hear(mut m: garden.app.Model, move n: News) needs { std.sys.Clock, std.sys.St
     let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN
     // Drawing again would take away what somebody is writing, or typing on the team's page.
     if looked && (m.editing || m.teams_form() || m.team_open() && m.team.page == "" && plasma.mac.typed() != (if m.team.typed != "" { m.team.typed.clone() } else { m.team.hub.clone() })) { return }
+    // The editor whose text this was, if it is still open: it closes, unless somebody went on writing in it.
+    let plan = kind == garden.app.SAVE_PLAN
+    let mine = saves && m.editing && m.planning == plan && m.path() == "track/${what[..what.find("\n") ?? what.len()]}"
+    let open = m.editing
     if model is .Some(new) {
+        let now = if m.editing { plasma.mac.typed() } else { "" }
         let (at, rest) = (m.path(), m.rest_until)
         let in_teams = at.starts_with("settings/teams")
         let typed = if m.teams_form() && !deed { plasma.mac.typed() } else { "" }
         let old = std.mem.replace(mut m, new.clone())
         m.stay(old)
+        // Not what the thread read: more may be written by now.
+        m.keep_writing(old.drafts, garden.team.drafts(path))
         // Whoever has left Teams meanwhile isn't taken back.
         m.go(if done.go != "" && in_teams { done.go } else { at })
-        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if looked { m.team.refused = old.team.refused.clone() } }
+        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !deed { m.team.refused = old.team.refused.clone() } }
         m.rest_until = rest
         // The application's own page keeps the scenario that was chosen, if it is still there.
         if m.spots.len() > 0 && m.spots[m.showing].scenario is .None && !m.all { if old.scenario is .Some(i) { if i < m.board.apps[m.spots[m.showing].app].scenarios.len() { m.scenario = old.scenario } } }
-        // A save that didn't take keeps what was written open.
-        m.editing = old.editing && !(saves && done.why == "")
+        // A save that didn't take keeps what was written open. A hub that is away is no reason: it gets this later.
+        m.editing = open
         m.planning = old.planning
+        if mine && done.changed { if m.ticket is .Some(i) {
+            // The last letters may not have been kept yet.
+            if now != what[(what.find("\n") ?? 0) + 1..] { let _ = type_on(mut m, path, i, plan, now) }
+            m.editing = !m.settle(i, plan)
+            if !m.editing { let _ = garden.team.settled(path, garden.app.editor_name(m.board.tickets[i].id, plan)) }
+        } }
         if kind == garden.app.LINK && m.team.offer != "" { m.go("team") }
     }
     if kind == garden.app.SYNC || looked && m.team.hub != "" { m.synced(kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
+}
+
+/// Keeps what an editor holds, in this window and beside the database. Answers whether it is safe there.
+fn type_on(mut m: garden.app.Model, path: str, i: u64, plan: bool, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } requires i < m.board.tickets.len() {
+    m.wrote(i, plan, text)
+    if garden.team.keep_typed(path, garden.app.editor_name(m.board.tickets[i].id, plan), text) { return true }
+    // Its draft is gone, or was never kept.
+    if m.draft(i, plan, false) is .Some(d) { garden.team.change_drafts(path, [], [d.clone()]) } else { false }
 }

@@ -1,0 +1,280 @@
+/// A ticket's page: what it is and how far along first, then what it is for, and the rest below. Its
+/// plan and its acceptance criteria are markdown, which opens to be edited where it stands.
+namespace garden.app
+
+/// The editor has something new to keep. What it holds is read where the app is drawn.
+pub const DRAFT: u32 = 50
+/// Takes away what was written and not saved. `arg` is the ticket's number twice, and one more for its plan.
+pub const DISCARD: u32 = 51
+/// Two versions were written at once: takes the other one instead, or lets it go.
+pub const TAKE_OTHER: u32 = 52
+pub const KEEP_MINE: u32 = 53
+/// Signs out, once the person has read which texts that deletes. `SIGNOUT` asks only if there are any.
+pub const LEAVE: u32 = 54
+
+/// A text of a ticket that isn't what the board has. Kept on this device alone, in a file beside the
+/// database, so closing the app loses nothing.
+///
+/// `base` is what the text was when somebody began to write. With `other`, `text` is a version that
+/// was replaced: somebody else had saved it while this one was written. `asked` is when Save was pressed last.
+@derive(Eq, Show, std.Json)
+pub struct Draft { pub ticket: str, pub plan: bool, pub text: str, pub base: str = "", pub other: bool = false, pub asked: i64 = 0 }
+
+/// One of the ticket's two texts, as the board has it.
+pub fn written(t: garden.core.Ticket, plan: bool) -> str { if plan { t.plan.text.clone() } else { t.plan.ac_text() } }
+
+pub fn Model.draft(m: Model, i: u64, plan: bool, other: bool) -> Option<Draft> {
+    for d in m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && d.other == other { return .Some(d.clone()) } }
+    .None
+}
+/// The tickets with something written on this device alone, by their titles as pages show them, or "".
+/// That goes when the server's data does, so whoever asks about the one names the other.
+pub fn unsaved(drafts: Vec<Draft>, board: garden.core.Board) -> str {
+    let out: Vec<str> = []
+    for d in drafts {
+        // An editor that was only opened has nothing new.
+        if !d.other && d.text == d.base { continue }
+        let title = if board.ticket(d.ticket) is .Some(i) { titled(board.tickets[i].name) } else { d.ticket.clone() }
+        let what = if d.other { "the other version of $title" } else { title }
+        if !garden.core.among(out, what) { out.push(what) }
+    }
+    first_few(out)
+}
+/// The first six, and how many more there are.
+pub fn first_few(all: Vec<str>) -> str {
+    let most = std.num.min(all.len(), 6)
+    let some = std.text.join(all.slice(0, most), ", ")
+    if all.len() > most { "$some and ${all.len() - most} more" } else { some }
+}
+/// Takes a draft away.
+pub fn Model.drop(mut m: Model, i: u64, plan: bool, other: bool) {
+    let left: Vec<Draft> = []
+    for d in m.drafts { if !(d.ticket == m.board.tickets[i].id && d.plan == plan && d.other == other) { left.push(d.clone()) } }
+    m.drafts = left
+}
+/// Somebody begins to write: what the text is now is remembered, to see later whether it changed.
+fn Model.begin(mut m: Model, i: u64, plan: bool) {
+    // One that says nothing new gives way: the text may have changed since.
+    if m.draft(i, plan, false) is .Some(d) { if d.text != d.base { return } }
+    m.drop(i, plan, false)
+    let now = written(m.board.tickets[i], plan)
+    m.drafts.push(Draft { ticket: m.board.tickets[i].id.clone(), plan, text: now.clone(), base: now })
+}
+/// The name of a text's editor, and whose text one is.
+pub fn editor_name(ticket: str, plan: bool) -> str { "$ticket ${if plan { "plan" } else { "criteria" }}" }
+pub fn edited(name: str) -> (str, bool) { let at = name.find(" ") ?? return ("", false); (name[..at].clone(), name[at + 1..] == "plan") }
+
+/// What the editor holds now.
+pub fn Model.wrote(mut m: Model, i: u64, plan: bool, text: str) {
+    m.begin(i, plan)
+    for d in mut m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && !d.other { d.text = text.clone() } }
+}
+/// The editor is closed: a draft that says nothing new isn't one.
+fn Model.close(mut m: Model, i: u64) {
+    for plan in [false, true] { if m.draft(i, plan, false) is .Some(d) { if d.text == d.base { m.drop(i, plan, false) } } }
+}
+
+/// The drafts once this device's database was read again. `kept` is what is beside the database now: whoever
+/// saves or leaves a team changes that. What an editor holds is newest here.
+pub fn Model.keep_writing(mut m: Model, old: Vec<Draft>, kept: Vec<Draft>) {
+    let all = kept.clone()
+    for d in mut all { if !d.other { for o in old { if !o.other && o.ticket == d.ticket && o.plan == d.plan { d.text = o.text.clone() } } } }
+    m.drafts = all
+}
+/// After a text was saved. Answers whether its editor closes: not if somebody went on writing meanwhile, for
+/// what they wrote since isn't saved yet.
+pub fn Model.settle(mut m: Model, i: u64, plan: bool) -> bool {
+    let d = m.draft(i, plan, false) ?? return true
+    if d.text != d.base { return false }
+    m.drop(i, plan, false)
+    true
+}
+
+/// A picture in somebody's text, which is on the web: the file it becomes on this device.
+pub fn web_picture(address: str) -> garden.core.File {
+    let h = std.crypto.Sha256.new()
+    h.update(address)
+    let sum = std.enc.hex_32(h.finish())
+    garden.core.File { name: "web-${sum[..32]}", address: address.clone() }
+}
+/// More pictures than these in one text stay links: each is fetched when the page opens.
+const MOST_PICTURES: u64 = 12
+
+fn pictures(m: Model, text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if m.files == "" { return out }
+    let n: u64 = 0
+    // One that isn't here yet stays a link: when it comes the page is another, and shows it.
+    for a in plasma.pictures_in(text) { if n < MOST_PICTURES { n += 1; let file = kept(m, web_picture(a)); if file != "" { out.push((a.clone(), file)) } } }
+    out
+}
+
+/// A pull request in a few words: "Pull Request 8", from its address.
+fn pr_name(address: str) -> str {
+    let at = address.rfind("/") ?? return "Pull Request"
+    let n = address[at + 1..].clone()
+    for i in 0..n.len() { let b = n.byte(i).to_u64(); if b < 48 || b > 57 { return "Pull Request" } }
+    if n == "" { "Pull Request" } else { "Pull Request $n" }
+}
+
+fn row(move what: plasma.View, move b: plasma.Button) -> plasma.View { .Row { space: .Regular, items: [what, .Gap, .Press { button: b }] } }
+
+/// One of the two texts: open, or shown with what opens it, and with what waits for a decision.
+fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
+    let t = m.board.tickets[i]
+    let (title, which) = (if plan { "Plan" } else { "Acceptance Criteria" }, i * 2 + (if plan { 1 } else { 0 }))
+    let text = written(t, plan)
+    let mine = m.draft(i, plan, false)
+    if m.editing && m.planning == plan {
+        let begun = match mine { .Some(d) => d.text.clone(), .None => text.clone() }
+        body.push(.Column { space: .Regular, items: [
+            .Editor { label: title, name: editor_name(t.id, plan), value: begun, draft: .Some(plasma.Msg { kind: DRAFT, arg: which }), pictures: pictures(m, text) }
+            .Row { space: .Regular, items: [
+                .Press { button: plasma.Button.new(if plan { "Save Plan" } else { "Save" }, plasma.Msg { kind: if plan { SAVE_PLAN } else { SAVE }, arg: i }) }
+                .Press { button: plasma.Button.new("Close", plasma.Msg { kind: CANCEL, arg: i }) }
+                .Press { button: plasma.Button.new("Discard", plasma.Msg { kind: DISCARD, arg: which }) }
+            ] }
+        ] })
+        return
+    }
+    let items: Vec<plasma.View> = []
+    let edit = plasma.Msg { kind: if plan { EDIT_PLAN } else { EDIT }, arg: i }
+    let about = if plan { if text.trim() == "" { "How it will be done" } else { count(plasma.counts(plasma.Written { text: text.clone(), from: 0, to: 0 }).words, "word", "words") } } else { count(t.plan.criteria.len(), "criterion", "criteria") }
+    items.push(row(plasma.note(about), plasma.Button.new(if plan { if text.trim() == "" { "Write a Plan" } else { "Edit Plan" } } else { "Edit" }, edit)))
+    if mine is .Some(d) { if d.text != d.base {
+        items.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Not saved" } }, plasma.text("What you wrote here isn't saved yet", .Body)] })
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Continue Writing", edit) }, .Press { button: plasma.Button.new("Discard Changes", plasma.Msg { kind: DISCARD, arg: which }) }] })
+    } }
+    if m.draft(i, plan, true) is .Some(d) {
+        items.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Two versions" } }, plasma.text("Somebody else changed this while you wrote. Yours is saved; this is the other version:", .Body)] })
+        items.push(.Quoted { items: [plasma.markdown_with(d.text, pictures(m, d.text))] })
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Use This Instead", plasma.Msg { kind: TAKE_OTHER, arg: which }) }, .Press { button: plasma.Button.new("Keep Mine", plasma.Msg { kind: KEEP_MINE, arg: which }) }] })
+    }
+    if plan {
+        if t.plan.goal != "" { items.push(plasma.text(t.plan.goal, .Body)) }
+        if t.plan.users_see != "" { items.push(plasma.text("What people will see", .Headline)); items.push(plasma.text(t.plan.users_see, .Body)) }
+    }
+    if text.trim() != "" { items.push(plasma.markdown_with(text, pictures(m, text))) }
+    body.push(.Group { title, items })
+}
+
+fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
+    let t = m.board.tickets[i]
+    let all = standing_of(m, i)
+    let good = garden.core.all_passed(all)
+    let through: u64 = 0
+    for x in all { if x.passed { through += 1 } }
+    s.subtitle = t.id.clone()
+    // People write these titles, and they can be long.
+    s.title_in_page = true
+    // All that says where it stands, on one line: its application, its gates and its pull request.
+    let (symbol, color) = mark(if good { State.Passing } else { State.Untested })
+    let first: Vec<plasma.Words> = [plasma.Words { text: app_name(m, t.app), bold: true }, plasma.Words { text: "  ·  $through of ${all.len()} gates passed" }]
+    if t.pr != "" { first.push(plasma.Words { text: "  ·  " }); first.push(plasma.Words { text: pr_name(t.pr), link: if garden.core.is_address(t.pr) { t.pr.clone() } else { "" } }) }
+    let top: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }]
+    // Not while somebody writes: on an iPhone the editor and its buttons need the room.
+    if !m.editing {
+        top.push(.Links { label: "Copy", items: [
+            plasma.Toggle { title: "Copy ID", on: false, message: plasma.Msg { kind: COPY_ID, arg: i } }
+            plasma.Toggle { title: "Copy ID and Title", on: false, apart: true, message: plasma.Msg { kind: COPY_TITLE, arg: i } }
+        ] })
+    }
+    s.body.push(.Column { space: .Snug, items: top })
+    // What is being written comes first: nobody should have to look for it.
+    if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
+    if all.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for x in all {
+            let (symbol, color) = mark(if x.passed { State.Passing } else { State.Failing })
+            // The reason under the name: it can be long, as the use cases' tests each say what is left.
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.passed { "passed" } else { "not passed" } } }, .Column { space: .Tight, items: [plasma.text(x.name, .Body), plasma.note(x.why)] }] })
+        }
+        s.body.push(.Group { title: "Gates", items })
+    }
+    let cases: Vec<plasma.View> = []
+    for x in t.cases {
+        let at = try { m.board.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
+        let a = m.board.apps[at.app]
+        let one = a.scenarios[at.scenario ?? 0]
+        let state = case_state(m, a, one, one.cases[at.case ?? 0])
+        let (symbol, color) = mark(state)
+        cases.push(.Link { title: titled(one.cases[at.case ?? 0].name), note: titled(one.name), symbol, color, spoken: says(state), message: show(m, at) })
+    }
+    if cases.len() > 0 { s.body.push(.Group { title: "Use Cases", items: cases }) }
+    if t.plan.mockups.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for f in t.plan.mockups { if f.address != "" { items.push(.Rich { words: [plasma.Words { text: if f.about == "" { f.address.clone() } else { f.about.clone() }, link: if garden.core.is_link(f.address) || f.address.starts_with("https://") { f.address.clone() } else { "" } }], style: .Body, color: .Label }) } else { items.push(.Picture { file: kept(m, f), spoken: .Says { text: if f.about == "" { "A mockup" } else { f.about.clone() } } }) } }
+        s.body.push(.Group { title: "Mockups", items })
+    }
+    // What is seldom looked for, small and last.
+    let small: Vec<str> = []
+    if t.branch != "" { small.push("Branch ${t.branch}") }
+    if t.head != "" { small.push("Newest commit ${short(t.head)}") }
+    if t.checked != "" { small.push("Gates last checked ${moment(t.checked)}") }
+    let lines: Vec<plasma.View> = []
+    for x in small { lines.push(plasma.View.Text { text: x.clone(), style: .Footnote, color: .Secondary }) }
+    if lines.len() > 0 { s.body.push(.Column { items: lines, space: .Tight }) }
+}
+
+fn sample_open() -> Model { let (g, tests) = sample(); let m = Model.new(g, tests); m.board.tickets[0].plan.text = "# Steps\n\n- Build the piston"; on(mut m, plasma.Msg { kind: TICKET, arg: 0 }); m }
+fn shown_text(m: Model) -> str { "${draw(m).body}" }
+
+test "a ticket's page begins with what it is, where it stands and its pull request" {
+    let m = sample_open()
+    let s = draw(m)
+    assert s.title == "It goes" && s.subtitle == "go" && s.title_in_page
+    let first = "${s.body[0]}"
+    assert first.contains("Engine") && first.contains("gates passed") && first.contains("Pull Request 1") && first.contains("https://example.org/pull/1")
+    assert first.contains("Copy ID") && first.contains("Copy ID and Title")
+    // The two texts come before the gates.
+    assert titles(m)[..2].to_vec() == ["Plan", "Acceptance Criteria"] && plasma.audit(s) == []
+    assert pr_name("https://github.com/a/b/pull/12") == "Pull Request 12" && pr_name("https://github.com/a/b") == "Pull Request"
+}
+
+test "what was written stays until it is saved or discarded" {
+    let m = sample_open()
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    // Opened and closed again, there is nothing to keep.
+    on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
+    assert m.drafts.is_empty() && !shown_text(m).contains("isn't saved yet")
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    m.wrote(0, true, "# Steps\n\n- Build two")
+    // Another page and back: the page says so, and the editor opens with it.
+    on(mut m, plasma.Msg { kind: VIEW, arg: TRACK })
+    on(mut m, plasma.Msg { kind: TICKET, arg: 0 })
+    assert !m.editing && shown_text(m).contains("isn't saved yet") && shown_text(m).contains("Continue Writing") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    assert shown_text(m).contains("- Build two") && (m.draft(0, true, false) ?? return assert false).base == "# Steps\n\n- Build the piston"
+    // The criteria have a draft of their own.
+    assert m.draft(0, false, false) is .None
+    on(mut m, plasma.Msg { kind: DISCARD, arg: 1 })
+    assert !m.editing && m.drafts.is_empty() && shown_text(m).contains("Build the piston")
+}
+
+test "what is written and not saved is named by its ticket, once" {
+    let (g, _) = sample()
+    let d = Draft { ticket: "go", plan: true, text: "mine", base: "was" }
+    assert unsaved([], g) == "" && unsaved([Draft { ticket: "go", plan: true, text: "was", base: "was" }], g) == ""
+    assert unsaved([d.clone(), Draft { ticket: "go", plan: false, text: "- Mine" }], g) == "It goes"
+    assert unsaved([d, Draft { ticket: "go", plan: true, text: "theirs", other: true }], g) == "It goes, the other version of It goes"
+    // One whose ticket is gone is still somebody's text.
+    assert unsaved([Draft { ticket: "gone", plan: true, text: "mine" }], g) == "gone"
+    assert first_few(["a", "b", "c", "d", "e", "f", "g", "h"]) == "a, b, c, d, e, f and 2 more"
+}
+
+test "a version that somebody else wrote is shown until one is chosen" {
+    let m = sample_open()
+    m.drafts.push(Draft { ticket: "go", plan: false, text: "- Theirs", other: true })
+    assert shown_text(m).contains("Theirs") && shown_text(m).contains("Use This Instead") && plasma.audit(draw(m)) == []
+    on(mut m, plasma.Msg { kind: KEEP_MINE, arg: 0 })
+    assert m.drafts.is_empty() && !shown_text(m).contains("Theirs")
+}
+
+test "pictures in a ticket's text are fetched from the web, once each" {
+    let m = sample_open()
+    m.files = "/tmp/files"
+    m.board.tickets[0].plan.text = "![a cat](https://a.b/cat.png)\n\n![a cat](https://a.b/cat.png) ![no](http://a.b/x.png)"
+    let found: u64 = 0
+    for f in m.files_shown() { if f.name.starts_with("web-") { found += 1; assert f.address == "https://a.b/cat.png" && f.name.len() == 36 } }
+    assert found == 1 && shown_text(m).contains(web_picture("https://a.b/cat.png").name)
+}

@@ -43,6 +43,8 @@ pub struct Model {
     pub editing: bool = false
     /// Which of the ticket's two texts `editing` is about: its plan, or else its acceptance criteria.
     pub planning: bool = false
+    /// What was written on this device and isn't saved, and what others wrote meanwhile: see `Draft`.
+    pub drafts: Vec<Draft> = []
     /// Which part of a use case is showing: one of `PARTS`, by number.
     pub part: u64 = 0
     pub tracked: Tracked = Tracked {}
@@ -84,7 +86,10 @@ pub struct Team { pub hub: str = "", pub offer: str = "", pub waiting: u64 = 0, 
     /// the devices that are signed in. `me` is who is signed in here, and `device` is this one.
     pub address: str = "", pub stranger: str = "", pub fingerprint: str = "", pub devices: Vec<garden.core.Device> = [], pub me: str = "", pub device: str = ""
     /// What hasn't been sent, in words; and the address somebody wants to change to, until they agree.
-    pub unsent: str = "", pub moving: str = "" }
+    pub unsent: str = "", pub moving: str = ""
+    /// Joining the offered team takes the old one's data away; and somebody wants to sign out, though
+    /// that deletes what isn't saved.
+    pub forgets: bool = false, pub leaving: bool = false }
 
 pub const SHOW: u32 = 1
 pub const REFRESH: u32 = 2
@@ -305,6 +310,8 @@ pub fn Model.everywhere(m: Model) -> Vec<plasma.Msg> {
     for i in 0..SETTINGS_PAGES.len() { out.push(plasma.Msg { kind: SETTING, arg: i }) }
     for x in team_pages(m) { out.push(to_page(x)) }
     for i in 0..m.board.tickets.len() { out.push(plasma.Msg { kind: TICKET, arg: i }) }
+    // One ticket's editors.
+    if m.board.tickets.len() > 0 { out.push(plasma.Msg { kind: EDIT, arg: 0 }); out.push(plasma.Msg { kind: EDIT_PLAN, arg: 0 }) }
     // One use case's every part: they are drawn alike for the others.
     for i in 0..m.spots.len() { if m.spots[i].case is .Some(_) { for x in 1..PARTS.len() { out.push(part_of(m, i, x)) }; break } }
     for i in 0..m.spots.len() { out.push(plasma.Msg { kind: SHOW, arg: i }); if m.spots[i].scenario is .None { out.push(plasma.Msg { kind: ALL, arg: i }) } }
@@ -745,7 +752,7 @@ fn fact(name: str, value: str) -> plasma.View { .Row { space: .Snug, items: [pla
 fn tasks(all: Vec<str>, title: str, none: str, mut body: Vec<plasma.View>) {
     if all.is_empty() { body.push(plasma.note(none)); return }
     let items: Vec<plasma.View> = []
-    for x in 0..all.len() { items.push(.Row { space: .Snug, items: [plasma.View.Text { text: "${x + 1}.", style: .Body, color: .Secondary }, plasma.text(all[x], .Body)] }) }
+    for x in 0..all.len() { items.push(.Item { level: 0, mark: .Number { n: x + 1 }, words: [plasma.Words { text: all[x].clone() }] }) }
     body.push(.Group { title: title.clone(), items })
 }
 
@@ -1079,65 +1086,6 @@ fn gates_of(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Gate> {
     out
 }
 
-fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
-    let t = m.board.tickets[i]
-    let all = standing_of(m, i)
-    let good = garden.core.all_passed(all)
-    let through: u64 = 0
-    for x in all { if x.passed { through += 1 } }
-    s.subtitle = t.id.clone()
-    s.body.push(verdict(good, if good { "Through every gate" } else { "Not through every gate" }, "$through of ${all.len()} gates passed${if t.head == "" { "" } else { " at ${short(t.head)}" }}"))
-    // Not while its text is open: pressing something draws the page again, and what was typed would go.
-    if !m.editing { s.body.push(.Group { title: "ID", items: [
-        plasma.text(t.id, .Headline)
-        .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Copy ID", plasma.Msg { kind: COPY_ID, arg: i }) }, .Press { button: plasma.Button.new("Copy ID and Title", plasma.Msg { kind: COPY_TITLE, arg: i }) }] }
-    ] }) }
-    // What it is for, and how it will be done: markdown, shown, or open to be edited.
-    let items: Vec<plasma.View> = []
-    if m.editing && m.planning { items = editor("Plan, in markdown: # for a heading, - for a list", t.plan.text, "Save Plan", SAVE_PLAN, i) } else {
-        if t.plan.goal != "" { items.push(plasma.text(t.plan.goal, .Body)) }
-        if t.plan.users_see != "" { items.push(plasma.text("What people will see", .Headline)); items.push(plasma.text(t.plan.users_see, .Body)) }
-        if t.plan.text != "" { items.push(plasma.markdown(t.plan.text)) }
-        items.push(.Press { button: plasma.Button.new(if t.plan.text == "" { "Write a Plan" } else { "Edit Plan" }, plasma.Msg { kind: EDIT_PLAN, arg: i }) })
-    }
-    s.body.push(.Group { title: "Plan", items })
-    if all.len() > 0 {
-        let items: Vec<plasma.View> = []
-        for x in all {
-            let (symbol, color) = mark(if x.passed { State.Passing } else { State.Failing })
-            // The reason under the name: it can be long, as the use cases' tests each say what is left.
-            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.passed { "passed" } else { "not passed" } } }, .Column { space: .Tight, items: [plasma.text(x.name, .Body), plasma.note(x.why)] }] })
-        }
-        s.body.push(.Group { title: "Gates", items })
-    }
-    // The acceptance criteria, as markdown: shown, or open to be edited.
-    if m.editing && !m.planning {
-        s.body.push(.Group { title: "Acceptance Criteria", items: editor("Markdown: each list item is one criterion", t.plan.ac_text(), "Save", SAVE, i) })
-    } else {
-        s.body.push(.Group { title: "Acceptance Criteria", items: [plasma.markdown(t.plan.ac_text()), .Press { button: plasma.Button.new("Edit", plasma.Msg { kind: EDIT, arg: i }) }] })
-    }
-    let cases: Vec<plasma.View> = []
-    for x in t.cases {
-        let at = try { m.board.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
-        let a = m.board.apps[at.app]
-        let one = a.scenarios[at.scenario ?? 0]
-        let state = case_state(m, a, one, one.cases[at.case ?? 0])
-        let (symbol, color) = mark(state)
-        cases.push(.Link { title: titled(one.cases[at.case ?? 0].name), note: titled(one.name), symbol, color, spoken: says(state), message: show(m, at) })
-    }
-    if cases.len() > 0 { s.body.push(.Group { title: "Use Cases", items: cases }) }
-    if t.plan.mockups.len() > 0 {
-        let items: Vec<plasma.View> = []
-        for f in t.plan.mockups { if f.address != "" { items.push(plasma.text(f.address, .Body)) } else { items.push(.Picture { file: kept(m, f), spoken: .Says { text: if f.about == "" { "A mockup" } else { f.about.clone() } } }) } }
-        s.body.push(.Group { title: "Mockups", items })
-    }
-    let links: Vec<plasma.View> = []
-    if t.pr != "" { links.push(.Row { space: .Snug, items: [plasma.text("Pull request", .Body), plasma.note(t.pr)] }) }
-    if t.branch != "" { links.push(.Row { space: .Snug, items: [plasma.text("Branch", .Body), plasma.note(t.branch)] }) }
-    if t.checked != "" { links.push(plasma.note("Gates last checked ${moment(t.checked)}")) }
-    if links.len() > 0 { s.body.push(.Group { title: "Where It Is", items: links }) }
-}
-
 /// What a message puts on the clipboard, if it does.
 pub fn copied(m: Model, msg: plasma.Msg) -> Option<str> {
     if msg.kind != COPY_ID && msg.kind != COPY_TITLE || msg.arg >= m.board.tickets.len() { return .None }
@@ -1150,14 +1098,6 @@ pub fn pull_request(m: Model, msg: plasma.Msg) -> Option<str> {
     if msg.kind != PULL || msg.arg >= m.board.tickets.len() { return .None }
     let pr = m.board.tickets[msg.arg].pr
     if garden.core.is_address(pr) { .Some(pr.clone()) } else { .None }
-}
-
-/// Text open to be edited, with what keeps it and what gives up. A screen has one at most.
-fn editor(label: str, value: str, save: str, kind: u32, i: u64) -> Vec<plasma.View> {
-    [
-        .Editor { label: label.clone(), value: value.clone() }
-        .Row { space: .Regular, items: [.Press { button: plasma.Button.new(save, plasma.Msg { kind, arg: i }) }, .Press { button: plasma.Button.new("Cancel", plasma.Msg { kind: CANCEL, arg: i }) }] }
-    ]
 }
 
 fn nothing(mut s: plasma.Screen) {
@@ -1202,19 +1142,33 @@ fn settings_page(m: Model, mut s: plasma.Screen) {
 fn team_page(m: Model, mut s: plasma.Screen) {
     let t = m.team
     if t.offer != "" {
-        s.body.push(.Group { title: "Join This Team", items: [
-            plasma.text(t.offer, .Headline)
-            plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)
-            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Join", plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] }
-        ] })
+        let items: Vec<plasma.View> = [plasma.text(t.offer, .Headline)]
+        if t.forgets {
+            items.push(plasma.text("Everything on this device that came from ${t.hub} will be deleted first. ${t.hub} keeps it. Only join a server you know.", .Body))
+            losses(m, mut items)
+        } else { items.push(plasma.text("Applications, tickets and test results on this device will be shared with it, and its own will show here. Only join a server you know.", .Body)) }
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new(if t.forgets { "Delete and Join" } else { "Join" }, plasma.Msg { kind: JOIN }) }, .Press { button: plasma.Button.new("Not Now", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Join This Team", items })
     }
     if t.moving != "" {
-        s.body.push(.Group { title: "Change Server?", items: [
+        let items: Vec<plasma.View> = [
             plasma.text(t.moving, .Headline)
             plasma.text("Everything on this device that came from ${t.hub} will be deleted when you have signed in at the new server. ${t.hub} keeps it.", .Body)
-            if t.unsent == "" { plasma.note("Everything has been sent, so nothing is lost.") } else { plasma.View.Text { text: "Not sent yet, and lost for good: ${t.unsent}.", style: .Body, color: .Bad } }
-            .Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] }
-        ] })
+        ]
+        losses(m, mut items)
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Change", plasma.Msg { kind: MOVE }) }, .Press { button: plasma.Button.new("Keep This Server", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Change Server?", items })
+        if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
+        return
+    }
+    if t.leaving && t.hub != "" {
+        let items: Vec<plasma.View> = [
+            plasma.text(t.hub, .Headline)
+            plasma.text("Everything on this device that came from ${t.hub} will be deleted. ${t.hub} keeps it.", .Body)
+        ]
+        losses(m, mut items)
+        items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Delete and Sign Out", plasma.Msg { kind: LEAVE }) }, .Press { button: plasma.Button.new("Stay Signed In", plasma.Msg { kind: DECLINE }) }] })
+        s.body.push(.Group { title: "Sign Out?", items })
         if t.refused != "" { s.body.push(.Text { text: titled(t.refused), style: .Callout, color: .Bad }) }
         return
     }
@@ -1273,6 +1227,18 @@ fn team_page(m: Model, mut s: plasma.Screen) {
         s.body.push(.Group { title: "Signed-In Devices", items })
     }
     server_setting(t, mut s)
+}
+
+/// Names what is written and not saved, if anything is: it goes with the data of the team that shows.
+fn not_saved(m: Model, mut items: Vec<plasma.View>) {
+    let left = unsaved(m.drafts, m.board)
+    if left != "" { items.push(.Text { text: "Written but not saved, and lost for good: $left.", style: .Body, color: .Bad }) }
+}
+/// What would be lost for good, by name: what the server doesn't have yet, and what isn't even saved.
+fn losses(m: Model, mut items: Vec<plasma.View>) {
+    if m.team.unsent != "" { items.push(.Text { text: "Not sent yet, and lost for good: ${m.team.unsent}.", style: .Body, color: .Bad }) }
+    not_saved(m, mut items)
+    if m.team.unsent == "" && unsaved(m.drafts, m.board) == "" { items.push(plasma.note("Everything has been saved and sent, so nothing is lost.")) }
 }
 
 fn system_name(system: str) -> str { match system { "mac" => "Mac · ", "linux" => "Linux · ", "windows" => "Windows · ", "iphone" => "iPhone · ", _ => "" } }
@@ -1386,12 +1352,14 @@ pub fn on(mut m: Model, msg: plasma.Msg) {
             }
         }
         ALL => if msg.arg < m.spots.len() && m.spots[msg.arg].scenario is .None { turn(mut m, APPS); place(mut m, msg.arg); m.all = true; m.scenario = .None }
-        EDIT | EDIT_PLAN => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true; m.planning = msg.kind == EDIT_PLAN }
+        EDIT | EDIT_PLAN => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = true; m.planning = msg.kind == EDIT_PLAN; m.begin(msg.arg, m.planning) }
         PART => {
             let (i, part) = (msg.arg / PARTS.len(), msg.arg % PARTS.len())
             if i < m.spots.len() && m.spots[i].case is .Some(_) { turn(mut m, APPS); place(mut m, i); m.part = part }
         }
-        CANCEL => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = false }
+        CANCEL => if msg.arg < m.board.tickets.len() { if m.ticket != .Some(msg.arg) { turn(mut m, TRACK); m.ticket = .Some(msg.arg) }; m.editing = false; m.close(msg.arg) }
+        DISCARD => if msg.arg / 2 < m.board.tickets.len() { on(mut m, plasma.Msg { kind: CANCEL, arg: msg.arg / 2 }); m.drop(msg.arg / 2, msg.arg % 2 == 1, false) }
+        KEEP_MINE => if msg.arg / 2 < m.board.tickets.len() { on(mut m, plasma.Msg { kind: CANCEL, arg: msg.arg / 2 }); m.drop(msg.arg / 2, msg.arg % 2 == 1, true) }
         _ => {}
     }
     if m.path() != was { m.past.push(was); m.future.clear(); m.team.refused = ""; m.team.typed = "" }
@@ -1437,6 +1405,7 @@ pub fn Model.files_shown(m: Model) -> Vec<garden.core.File> {
     if m.ticket is .Some(i) {
         let t = m.board.tickets[i]
         for f in t.plan.mockups { if f.name != "" { out.push(f.clone()) } }
+        for text in [t.plan.text.clone(), t.plan.ac_text()] { for a in plasma.pictures_in(text) { if out.len() < MOST_PICTURES { out.push(web_picture(a)) } } }
         return out
     }
     if m.view != APPS || m.spots.is_empty() { return out }
@@ -1478,7 +1447,7 @@ test "every screen Garden can show passes Plasma's audit" {
                 m.machines = [garden.core.Machine { name: "mac", system: "mac", at: "2026-12-27T13:00:00Z" }, garden.core.Machine { name: "box", system: "linux", ready: [garden.core.Readiness { app: "engine", id: "fuel", name: "Fuel", ok: true, installed: true, at: "2026-12-27T13:00:00Z" }, garden.core.Readiness { app: "engine", id: "key", name: "A key", why: "`test -f key` failed", help: "Ask for one.", at: "2026-12-27T13:00:00Z" }] }]
                 m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", branch: "main", commit: "abc", agent: "Claude", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z", live: garden.core.Live { running: true, at: "2026-12-27T13:00:01Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["case:engine/start/runs"], steps: ["Open It", "Should Run"], step: 1, state: "running" }, garden.core.LiveTest { name: "it waits", tags: ["case:engine/start/later"] }] } }, garden.core.Turn { id: "b", machine: "mac", app: "car", agent: "Claude", asked: "2026-12-27T13:00:02Z", ticket: "bare" }]
             }
-            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); if x.kind != VIEW { let odd = plasma.audit(draw(m)); if odd != [] { assert "" == "${m.path()}: $odd" }; assert m.here() == x } }
+            for x in m.everywhere() { m.part = DETAILS; on(mut m, x); if x.kind != VIEW { let odd = plasma.audit(draw(m)); if odd != [] { assert "" == "${m.path()}: $odd" }; assert m.here() == x || m.editing } }
         }
     }
 }
@@ -1900,7 +1869,8 @@ test "Refresh says it is syncing, then how it went, and a failure waits to be di
     on(mut m, plasma.Msg { kind: REFRESH })
     assert draw(m).toast == .Some(.Working { text: "Syncing with the team", start: plasma.Msg { kind: SYNC } })
     // Refresh waits while it works.
-    assert !draw(m).primary()[0].is_enabled()
+    let waiting = draw(m)
+    assert !waiting.primary()[0].is_enabled()
     m.synced(true, true, true, "", 3, 10)
     assert draw(m).toast == .Some(.Done { text: "Synced: 3 sent, 10 received", hide: plasma.Msg { kind: HIDE } })
     on(mut m, plasma.Msg { kind: HIDE })
@@ -1964,7 +1934,24 @@ test "the Server page asks before it trusts, changes or deletes anything" {
     moving.moving = "https://other.example.com"
     moving.unsent = "2 tickets"
     shown = server_page(m, moving)
-    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server")
+    assert shown.contains("Delete and Change") && shown.contains("lost for good: 2 tickets") && shown.contains("Keep This Server") && !shown.contains("not saved")
+    // What somebody wrote and didn't save is named too, by its ticket.
+    let (writing, offered, leaving) = (m.clone(), here.clone(), here.clone())
+    writing.drafts = [Draft { ticket: "go", plan: true, text: "mine", base: "was" }]
+    shown = server_page(writing, moving)
+    assert shown.contains("Not sent yet, and lost for good: 2 tickets.") && shown.contains("Written but not saved, and lost for good: It goes.") && !shown.contains("nothing is lost")
+    moving.unsent = ""
+    assert !server_page(writing, moving).contains("nothing is lost") && server_page(m, moving).contains("nothing is lost")
+    // A link to another server deletes as much; the first one deletes nothing.
+    offered.offer = "other.example.com"
+    assert !server_page(writing, offered).contains("lost for good")
+    offered.forgets = true
+    shown = server_page(writing, offered)
+    assert shown.contains("will be deleted first") && shown.contains("lost for good: It goes.") && shown.contains("Delete and Join") && shown.contains("Not Now")
+    assert !server_page(writing, leaving).contains("Sign Out?")
+    leaving.leaving = true
+    shown = server_page(writing, leaving)
+    assert shown.contains("Sign Out?") && shown.contains("lost for good: It goes.") && shown.contains("Delete and Sign Out") && shown.contains("Stay Signed In")
     shown = server_page(m, Team { stranger: "192.168.1.5:8437", fingerprint: "AB:CD" })
     assert shown.contains("AB:CD") && shown.contains("They Are the Same")
     assert server_page(m, Team { page: "https://x/device?user_code=ABCD-EFGH" }).contains("ABCD-EFGH")

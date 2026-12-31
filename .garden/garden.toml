@@ -426,6 +426,67 @@ id = "phone-build"
 name = "It builds for a real iPhone"
 
 [[scenario]]
+id = "editor"
+name = "People write in tickets"
+about = "A plan and acceptance criteria are Markdown. The editor is a port of EasyMDE, in the Mac and the iPhone app."
+
+[[scenario.case]]
+id = "look"
+name = "The editor looks as EasyMDE does, with the text styled as it is typed"
+
+[[scenario.case]]
+id = "tools"
+name = "Every tool does its work, and pressed again takes it back"
+
+[[scenario.case]]
+id = "keys"
+name = "EasyMDE's keys work on a Mac, and changes are taken back one at a time"
+
+[[scenario.case]]
+id = "lists"
+name = "Lists go on with Return, end on an empty item, and Tab moves an item"
+
+[[scenario.case]]
+id = "preview"
+name = "A preview shows what the saved page will, beside the text or in its place"
+
+[[scenario.case]]
+id = "full"
+name = "It fills the window or the screen, and leaves again"
+
+[[scenario.case]]
+id = "kept"
+name = "What is typed survives leaving the page and the end of the app"
+
+[[scenario.case]]
+id = "exact"
+name = "Saving keeps every letter, touched or not"
+
+[[scenario.case]]
+id = "both"
+name = "When two write at once, both versions are kept until somebody chooses"
+
+[[scenario.case]]
+id = "page"
+name = "A ticket's page says first what it is and where it stands"
+
+[[scenario.case]]
+id = "copy"
+name = "A ticket's ID, alone or with its title, is copied with one click"
+
+[[scenario.case]]
+id = "shown"
+name = "A ticket's page shows all that Markdown can say"
+
+[[scenario.case]]
+id = "links"
+name = "Links and the pull request open in the browser"
+
+[[scenario.case]]
+id = "names"
+name = "Every button has a name, and nothing is cut at any text size"
+
+[[scenario]]
 id = "speed"
 name = "Moving between pages is instant"
 about = "With 200 tickets and 2,000 results, 95 of 100 clicks show their page within 100 milliseconds."
