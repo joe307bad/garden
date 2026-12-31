@@ -16,14 +16,15 @@ TESTS = '.garden/tests'
 BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'stack.dylib']
 # What measures time to the tenth of a second.
 QUICK = r'tenth of a second|as quick|within half a second|as soon as they show'
-# What must happen within some seconds: run last, two at once, when nothing else keeps the computer busy.
-SOON = r'within (10|ten) seconds'
+# What must happen within some seconds: run last, three at once, when nothing else keeps the computer busy.
+SOON = r'within (10|ten) seconds|An outline turns'
 # Groups of about two minutes, by a part of the tests' names; what no group names is in the last one of its file.
 # They begin in this order, so that few start a sign-in server, a clean machine or an iPhone at the same time.
 GROUPS = [
     ('server', 'One script on|Running the script again'),
     ('apps', 'on an iPhone, Back'),
     ('team', 'A ticket marked as merged'),
+    ('server', 'cloud machine|private network|clean Linux|HTTPS'),
     ('agents', ''),
     ('organizations', 'The Teams page|Only owners'),
     ('server', 'The apps connect'),
@@ -31,12 +32,12 @@ GROUPS = [
     ('apps', 'on a Mac, '),
     ('server', "The site's instructions"),
     ('speed', 'on an? iPhone'),
+    ('apps', 'iPhone'),
     ('team', "An agent's step shows"),
     ('apps', ''),
-    ('server', 'What an agent does|The same setup'),
+    ('server', ''),
     ('organizations', 'A first sign-in|A device changes'),
     ('editor', ''),
-    ('server', ''),
     ('speed', ''),
     ('organizations', ''),
     ('team', ''),
@@ -98,6 +99,7 @@ def phones(folder):
         os.makedirs(os.path.join(folder, d))
     for _ in range(IPHONES):
         made = subprocess.run(['sh', TESTS + '/steps/iphone.sh', 'GardenShared'], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(['sh', TESTS + '/steps/iphone.sh', 'quiet', made], cwd=ROOT, env=env, check=True)
         open(os.path.join(folder, 'free', made), 'w').close()
 
 
@@ -165,7 +167,7 @@ def main():
     try:
         with ThreadPoolExecutor(1 if a.speed else a.at_once) as pool:
             ran = list(pool.map(run, [g for g in groups(a.speed, a.only) if not g[0].endswith('-soon')]))
-        with ThreadPoolExecutor(1 if a.speed else 2) as pool:
+        with ThreadPoolExecutor(1 if a.speed else 3) as pool:
             ran += list(pool.map(run, [g for g in groups(a.speed, a.only) if g[0].endswith('-soon')]))
     finally:
         for made in glob.glob(pool_ + '/*/*'):
