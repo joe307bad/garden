@@ -16,6 +16,14 @@ Every page of the iPhone app shows within a tenth of a second
     [Tags]    case:garden/speed/phone
     Every Page Is Quick    phone    quiet    rounds=20
 
+On a Mac, Back to the end of 200 tickets shows within a tenth of a second
+    [Tags]    case:garden/apps/scroll-mac    AC-7
+    Back To The End Is Quick    mac    rounds=40
+
+On an iPhone, Back to the end of 200 tickets shows within a tenth of a second
+    [Tags]    case:garden/apps/scroll-phone    AC-7
+    Back To The End Is Quick    phone    rounds=40
+
 The Mac app is as quick with a server that takes 5 seconds to answer
     [Tags]    case:garden/speed/network
     Every Page Is Quick    mac    slow    rounds=20

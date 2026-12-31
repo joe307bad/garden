@@ -412,6 +412,16 @@ id = "testflight-mac"
 name = "A release puts the Mac app on TestFlight"
 
 [[scenario.case]]
+id = "scroll-mac"
+name = "On a Mac, Back and Forward return each page to where it was left"
+about = "Each step of the way keeps its own place, also when the same page was visited twice. A page opened any other way starts at its top."
+
+[[scenario.case]]
+id = "scroll-phone"
+name = "On an iPhone, going back returns to where the page was left"
+about = "Also when it was drawn again while another page was open. A page that got shorter shows its end."
+
+[[scenario.case]]
 id = "phone-build"
 name = "It builds for a real iPhone"
 

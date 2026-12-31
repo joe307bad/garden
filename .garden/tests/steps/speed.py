@@ -6,7 +6,7 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import device, many, pages, pretend_hub, screen
+import back, device, many, pages, pretend_hub, screen
 
 TRACK_APP, EDIT, SAVE = 29, 21, 22
 NEWS_WITHIN = 10.0
@@ -108,6 +108,22 @@ class speed:
         d.stop()
         if slow:
             raise AssertionError(f'over {pages.LIMIT:.0f} ms: {slow}\n{pages.report(found)}')
+
+    @keyword
+    def back_to_the_end_is_quick(self, kind, rounds):
+        """95 of 100 times, Back shows Track within the limit, and every time at its end, where it was left."""
+        d = self._device(kind)
+        calm()
+        took, end = back.measure(d, int(rounds))
+        said = pages.report({'Back to the end': took})
+        logger.info(f'<pre>{said}</pre>{end} points down', html=True)
+        logger.console(f'\n{kind}, {end} points down\n{said}')
+        d.start('track', f'1500 {SCROLL[kind]} {back.END}')
+        d.wait_for(1)
+        self._look(d, f'back-{kind}-end', ['quicker'])
+        d.stop()
+        if pages.share(took, .95) > pages.LIMIT:
+            raise AssertionError(f'over {pages.LIMIT:.0f} ms\n{said}')
 
     @keyword
     def pictures_appear_as_they_arrive(self, kind):

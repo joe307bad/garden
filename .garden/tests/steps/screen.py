@@ -217,10 +217,21 @@ class screen:
         run('xcrun', 'simctl', 'install', self.phone, app)
         home = run('xcrun', 'simctl', 'get_app_container', self.phone, bundle_id, 'data').strip()
         self.home = home
-        support = os.path.join(home, 'Library', 'Application Support')
+        self.iphone_uses(database)
+
+    @keyword
+    def iphone_uses(self, database):
+        """The app finds a copy of `database` as its own the next time it opens. Gives where that copy is."""
+        subprocess.run(['xcrun', 'simctl', 'terminate', self.phone, self.app], capture_output=True)
+        support = os.path.join(self.home, 'Library', 'Application Support')
         os.makedirs(support, exist_ok=True)
-        run('cp', database, os.path.join(support, 'garden.db'))
-        BuiltIn().set_suite_variable('${IPHONE DB}', os.path.join(support, 'garden.db'))
+        own = os.path.join(support, 'garden.db')
+        for old in (own, own + '-wal', own + '-shm'):
+            if os.path.exists(old):
+                os.remove(old)
+        shutil.copyfile(database, own)
+        BuiltIn().set_suite_variable('${IPHONE DB}', own)
+        return own
 
     @keyword
     def open_iphone_at(self, place):
@@ -343,6 +354,65 @@ class screen:
         run('xcrun', 'simctl', 'ui', self.phone, 'content_size', 'large')
         if wrong:
             raise AssertionError('\n'.join(wrong))
+
+    # `presses` below are the app's own, for tests, as nothing may touch the pointer: "MILLISECONDS KIND ARG",
+    # each so long after the page before it showed. garden/app/screens.blood says what the kinds are; `scroll`
+    # scrolls to ARG points from the top, and `back` is the Back button. `news DATABASE` between two of them
+    # has 40 tickets taken away once the page before it shows, as when news arrives, and the app read it.
+
+    def _pressed(self, start, log, presses, back, scroll, database=None):
+        """Starts the app, and gives how far each page was scrolled once it showed."""
+        steps, news = [], None
+        for p in presses:
+            if p == 'news':
+                news = len(steps)
+            else:
+                ms, kind, arg = p.split()
+                steps.append(f'{ms} {dict(back=back, scroll=scroll).get(kind, kind)} {arg}')
+        start(', '.join(steps))
+        for _ in range(240):
+            time.sleep(0.5)
+            said = open(log, errors='replace').read().splitlines() if os.path.exists(log) else []
+            at = [int(l.split()[1]) for l in said if l.startswith('scrolled ')]
+            if news is not None and len(at) >= news:
+                run('sh', os.path.join(HERE, 'long.sh'), database(), 'less')
+                news = None
+            if len(at) >= len(steps):
+                logger.info(', '.join(f'{s} -> {y}' for s, y in zip(steps, at)))
+                return at
+        raise AssertionError(f'only {len(at)} of {len(steps)} presses were answered: {said[-3:]}')
+
+    @keyword
+    def mac_scrolls(self, app, database, place, name, words, *presses):
+        """Opens the app at a place, presses, photographs the page it ends at, and gives how far each was scrolled."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            own, log, started = os.path.join(folder, 'garden.db'), os.path.join(folder, 'said'), []
+            shutil.copyfile(database, own)
+
+            def start(clicks):
+                started.append(subprocess.Popen([os.path.join(app, 'Contents/MacOS/Garden'), '--show', place], stderr=open(log, 'w'),
+                                                env=dict(os.environ, GARDEN_DB=own, PLASMA_BEHIND='1', PLASMA_CLICKS=clicks)))
+            try:
+                at = self._pressed(start, log, presses, '19', '0', lambda: own)
+                self._until(lambda path: window_picture(started[0].pid, path), name, words)
+                return at
+            finally:
+                for p in started:
+                    p.kill()
+                    p.wait()
+
+    @keyword
+    def iphone_scrolls(self, database, place, name, words, *presses):
+        """The same on the simulated iPhone, whose Back button is iOS's own."""
+        own, log = self.iphone_uses(database), os.path.join(self.home, 'tmp', 'pressed.log')
+        if os.path.exists(log):
+            os.remove(log)
+        at = self._pressed(lambda clicks: run('xcrun', 'simctl', 'launch', f'--stderr={log}', self.phone, self.app, '-PlasmaOpen', place, '-PlasmaClicks', clicks),
+                           log, presses, '0', 'scroll', lambda: own)
+        time.sleep(1)  # the new screen slides in
+        self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words)
+        return at
 
     @keyword
     def delete_iphone(self):
