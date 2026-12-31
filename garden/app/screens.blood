@@ -1845,8 +1845,9 @@ test "Back and Forward go through what was shown, and the AC opens to be edited"
     on(mut m, plasma.Msg { kind: FORWARD })
     assert m.path() == "track/go"
     // Somewhere new forgets what was ahead.
+    // Track, pressed while one of its tickets shows, leads to Track itself.
     on(mut m, plasma.Msg { kind: VIEW, arg: TRACK })
-    assert draw(m).forward is .None
+    assert m.path() == "track" && draw(m).back is .Some(_) && draw(m).forward is .None
     // The ticket's acceptance criteria are markdown, shown, then open to be edited.
     on(mut m, plasma.Msg { kind: EDIT, arg: 0 })
     assert m.path() == "track/go" && m.editing && "${draw(m).body}".contains("Editor") && "${draw(m).body}".contains("- It goes")

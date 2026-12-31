@@ -18,3 +18,5 @@ phone sim target/phone
 rm -rf target/open; mkdir -p target/open; cp -R "target/$APP_NAME.app" target/open/
 plutil -replace CFBundleIdentifier -string "$APP_ID.test" "target/open/$APP_NAME.app/Contents/Info.plist"
 codesign -s - --force --deep "target/open/$APP_NAME.app"
+# What clicks in that copy.
+xcrun --sdk macosx clang -fobjc-arc -dynamiclib -framework AppKit .garden/tests/steps/click.m -o target/click.dylib
