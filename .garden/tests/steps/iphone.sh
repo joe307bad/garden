@@ -19,8 +19,11 @@ if [ "$1" = done ]; then
   xcrun simctl ui "$2" content_size large; xcrun simctl ui "$2" appearance light; xcrun simctl keychain "$2" reset; xcrun simctl privacy "$2" reset all
   xcrun simctl spawn "$2" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   xcrun simctl spawn "$2" defaults delete com.apple.launchservices.schemeapproval 2>/dev/null || true
-  # What a sign-in left.
+  # What a sign-in left, the pages that Safari was at, and what was copied.
   find "$HOME/Library/Developer/CoreSimulator/Devices/$2/data" -name '*.binarycookies' -delete 2>/dev/null || true
+  safari=$(xcrun simctl get_app_container "$2" com.apple.mobilesafari data 2>/dev/null || true)
+  case "$safari" in */"$2"/*) for part in Safari WebKit Cookies Caches; do rm -rf "$safari/Library/$part"; done ;; esac
+  printf '' | xcrun simctl pbcopy "$2"
   mv "$pool/lent/$2" "$pool/free/$2"; exit
 fi
 if [ -n "$pool" ]; then

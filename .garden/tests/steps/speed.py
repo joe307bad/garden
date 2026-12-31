@@ -308,7 +308,7 @@ class speed:
             self._look(d, f'writing-{kind}-after', [LABEL, typed])
             # News gave every ticket of the blog another number, and the text still goes to its own.
             d.wait_for(4)
-            until = time.time() + NEWS_WITHIN
+            until = time.time() + 45  # when it is saved is up to how busy this computer is: here it only matters where
             while True:
                 with sqlite3.connect(d.db, timeout=30) as db:  # the app may be writing, and a busy disk takes seconds
                     tickets = [json.loads(r[0]) for r in db.execute('SELECT ticket FROM tickets')]
@@ -408,7 +408,7 @@ class speed:
     def both_versions_are_kept(self, kind, how):
         """`slow`: somebody else's version is on its way when Save is pressed. `away`: the server can't be reached,
         and the app ends before it can."""
-        d, hub, mine, theirs = self._device(kind), pretend_hub.Hub(delay=5.0 if how == 'slow' else 0.0), 'Everybody pays at the door', 'Nobody pays before noon'
+        d, hub, mine, theirs = self._device(kind), pretend_hub.Hub(delay=7.0 if how == 'slow' else 0.0), 'Everybody pays at the door', 'Nobody pays before noon'
         try:
             d.fill(hub)
             hub.away = how == 'away'
@@ -417,6 +417,7 @@ class speed:
             self._somebody_writes(d, hub, theirs)
             self._saves_took(d, 3)
             self._look(d, f'both-{kind}-{how}-saved', [mine], [LABEL, theirs])
+            hub.go.set()  # seen while the answer was on its way, however busy this computer is
             if how == 'away':
                 time.sleep(3)
                 if self._plan(d) == mine:

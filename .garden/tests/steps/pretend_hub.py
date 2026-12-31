@@ -17,6 +17,7 @@ class Hub:
         self.picture_delay = delay if picture_delay is None else picture_delay
         self.lock, self.asked = threading.Lock(), []
         self.away = False  # then it hangs up on everybody
+        self.go = threading.Event()  # once set, nobody waits out a delay
         hub = self
 
         class Answers(http.server.BaseHTTPRequestHandler):
@@ -37,7 +38,7 @@ class Hub:
                 if hub.away:
                     self.close_connection = True
                     return
-                time.sleep(hub.picture_delay if path.startswith('/files/') else hub.delay)
+                hub.go.wait(hub.picture_delay if path.startswith('/files/') else hub.delay)
                 if path == '/upload':
                     for c in json.loads(sent)['crud']:
                         hub.put(c['table'], c['id'], None if c['op'] == 'DELETE' else c.get('data') or {}, c['op'] == 'PATCH')

@@ -361,6 +361,15 @@ id = "pages"
 name = "The Teams page works on a Mac and an iPhone"
 
 [[scenario]]
+id = "tests"
+name = "Its own tests are quick and to be trusted"
+
+[[scenario.case]]
+id = "side-by-side"
+name = "All tests run side by side, each once and in nobody's way"
+about = "tools/test.py. A group that is missing or didn't finish counts as failed."
+
+[[scenario]]
 id = "apps"
 name = "People can see it"
 

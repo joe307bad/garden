@@ -18,7 +18,7 @@ for a in ca stranger; do new -x509 -days 30 -config cert.cnf -extensions ca -sub
 new -config cert.cnf -subj "/CN=localhost" -keyout own.key -out own.csr
 openssl x509 -req -in own.csr -CA ca.pem -CAkey ca.key -set_serial 7 -days 30 -extfile cert.cnf -extensions own -out own.pem 2>/dev/null || fail "no certificate"
 
-db=$((20000 + $$ % 10000)) port=$((30000 + $$ % 10000))
+db=$(python3 "$root/.garden/tests/steps/ports.py" $$); port=$((db + 1))
 openssl rand -hex 24 > password; "$pg/initdb" -D pg -U postgres -A scram-sha-256 --pwfile password >/dev/null
 "$pg/pg_ctl" -w -D pg -l pg.log -o "-p $db -c wal_level=logical -c listen_addresses=127.0.0.1 -k $work" start >/dev/null
 PGPASSWORD=$(cat password) "$pg/psql" -q -h 127.0.0.1 -p $db -U postgres -v ON_ERROR_STOP=1 < "$root/garden/hub/schema.sql"
