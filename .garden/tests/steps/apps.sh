@@ -3,6 +3,8 @@
 # and a copy of the Mac app for tests in target/open,
 # or with `device` only for a real iPhone. usage: apps.sh [device]
 set -eu
+# Built already, by tools/test.py, which runs the tests side by side.
+[ -z "${GARDEN_BUILT:-}" ] || [ "${1:-}" = device ] || exit 0
 cd "$(dirname "$0")/../../.."; . garden/names.sh; mkdir -p target/bin target/phone
 blood pkg fetch; sh garden/plasma.sh >/dev/null
 blood build garden.icon.main -o target/icon && target/icon target/icon.png

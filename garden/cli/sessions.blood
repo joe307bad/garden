@@ -1,0 +1,61 @@
+/// Agents' sessions that are older than the Garden that is installed. An agent's `garden mcp` runs as long
+/// as its session does, so after an update an old one can go on for days, with the old one's faults.
+namespace garden.cli
+
+/// The file a session was started from, as it was then.
+struct Begun { path: str = "", made: i64 = 0 }
+
+fn begun() -> Begun needs { std.sys.Process, std.sys.Fs } {
+    let path = std.sys.Process.self_path() catch { _ => return Begun {} }
+    Begun { made: made(path), path }
+}
+fn made(path: str) -> i64 needs { std.sys.Fs } { let s = std.sys.Fs.stat(path) catch { _ => return 0 }; s.modified.ns }
+
+/// Whether another version was put in this one's place since. One that is being replaced isn't there for a moment.
+fn Begun.replaced(b: Begun) -> bool needs { std.sys.Fs } { let m = made(b.path); b.made != 0 && m != 0 && m != b.made }
+
+const RECONNECT: str = "reconnect it to Garden (in Claude Code: `/mcp`, garden, Reconnect)"
+
+/// A process as `ps -o pid=,etime=,args=` tells it: its number and for how many seconds it runs, if it is
+/// an agent's session with Garden.
+fn session_of(line: str) -> Option<(str, u64)> {
+    let w = words(line)
+    if w.len() < 4 || w[3] != "mcp" || (std.path.file_name(w[2]) ?? "") != "garden" { return .None }
+    .Some((w[0].clone(), age(w[1])?))
+}
+/// `[[DAYS-]HOURS:]MINUTES:SECONDS`, in seconds.
+fn age(text: str) -> Option<u64> {
+    let (days, rest): (u64, str) = (0, text.clone())
+    if text.contains("-") {
+        let parts = text.split("-")
+        if parts.len() != 2 { return .None }
+        days = std.num.parse_u64(parts[0]) ?? return .None
+        rest = parts[1].clone()
+    }
+    let n: u64 = 0
+    for p in rest.split(":") { n = n * 60 + (std.num.parse_u64(p) ?? return .None) }
+    .Some(days * 86400 + n)
+}
+
+/// What to do about each session on this machine that began before this Garden was installed, or "".
+fn older_sessions() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if on_windows() { return "" }
+    let me = begun()
+    if me.made == 0 { return "" }
+    let since = ((std.sys.Clock.wall().ns - me.made) / 1_000_000_000).to_u64()
+    let out: str = ""
+    for l in start("ps", ["-axo", "pid=,etime=,args="], "", 5_000_000_000).output.split("\n") {
+        let (pid, old) = session_of(l) ?? continue
+        if old <= since { continue }
+        let at = ""
+        for x in start("lsof", ["-a", "-p", pid.clone(), "-d", "cwd", "-Fn"], "", 5_000_000_000).output.split("\n") { if x.starts_with("n") { at = x[1..].clone() } }
+        out.push("An agent's session${if at == "" { "" } else { " in $at" }} (process $pid) began before the installed Garden, and still runs an older one: $RECONNECT.\n")
+    }
+    out
+}
+
+test "an agent's session is known by its program, and its age is read" {
+    assert session_of("63860 01-22:04:53 garden mcp") == .Some(("63860", 165893))
+    assert session_of("  74726       12:05 /Users/me/.local/bin/garden mcp --db x") == .Some(("74726", 725))
+    assert session_of("1 00:01 /bin/sh -c garden mcp") is .None && session_of("2 00:01 garden plans") is .None && session_of("") is .None
+}

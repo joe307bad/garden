@@ -99,6 +99,38 @@ pub fn kept_runs(tickets: Vec<Ticket>, known: Vec<Test>, runs: Vec<Recording>, n
     keep
 }
 
+/// The recordings each ticket needs: those its gates rely on, and the newest of each test that was run for it
+/// or on its branch, as its gates may not have been checked since. They are written into the tickets because
+/// every Garden, however old, keeps what is written there: an agent's session can be older than an update, and
+/// older Gardens throw away what they don't know to be needed.
+pub fn Board.relying(g: Board, known: Vec<Test>, runs: Vec<Recording>) -> Board {
+    let out = g.clone()
+    let there: Vec<str> = []
+    for r in runs { there.push(r.id.clone()) }
+    for i in 0..g.tickets.len() {
+        let t = g.tickets[i]
+        let need = relied_on(own_tests(t, known, runs))
+        let seen: Vec<str> = []
+        for r in newest_first(runs) {
+            if r.app != t.app || !(r.ticket == t.id || t.branch != "" && r.branch == t.branch) { continue }
+            for x in r.tests {
+                if among(seen, x.test_id) { continue }
+                seen.push(x.test_id.clone())
+                if !among(need, r.id) { need.push(r.id.clone()) }
+            }
+        }
+        let still: Vec<str> = []
+        for r in need { if among(there, r) { still.push(r.clone()) } }
+        out.tickets[i].relied = still
+    }
+    out
+}
+fn newest_first(runs: Vec<Recording>) -> Vec<Recording> {
+    let out = runs.clone()
+    out.sort_by(|a: Recording, b: Recording| -> Ordering { if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { .Equal } })
+    out
+}
+
 /// The commit results must be about: the pull request's newest, or else the newest any of the
 /// ticket's tests ran on.
 pub fn head_of(t: Ticket, tests: Vec<Test>) -> str {
@@ -287,6 +319,16 @@ test "runs that tickets or branches still need are kept" {
     tests[0].last = .Some(runs[0].outcome(runs[0].tests[0]))
     let kept = kept_runs([t], tests, runs, "2026-12-30T01:00:00Z")
     assert among(kept, "r5") && among(kept, "r4") && among(kept, "r1") && !among(kept, "r3") && !among(kept, "r2")
+}
+
+test "every ticket names the runs it needs, also one whose gates nobody checked" {
+    let (a, t, tests) = sample()
+    t.head = "aaaaaaa1"; t.branch = "one"
+    let runs: Vec<Recording> = [run("r1", "aaaaaaa1", "one", "1", true), run("r2", "bbbbbbb2", "two", "2", false), run("r3", "ccccccc3", "one", "3", true), run("r0", "0000000", "one", "0", true)]
+    tests[0].last = .Some(runs[1].outcome(runs[1].tests[0]))
+    let g = Board { apps: [a], tickets: [t] }.relying(tests, runs)
+    // What its gates rely on, and what was run on its branch since. Not another branch's, and nothing older.
+    assert g.tickets[0].relied == ["r1", "r3"]
 }
 
 test "the acceptance criteria are markdown, and its list items are the criteria" {
