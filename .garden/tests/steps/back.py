@@ -81,7 +81,7 @@ def drags(d, step, back_to=0):
     each place: points down, points of what shows that wait for their lines, and lines on the page and taken out."""
     d.fill()
     down = [('Track', 'drag', y) for y in range(step, 40000, step)]
-    up = [('Track', 'drag', y) for y in range(40000, back_to - 1, -step)]
+    up = [("Track", "drag", y) for y in [*range(40000, back_to, -step), back_to]]
     d.start('track', '1500 drag 1,' + ','.join(f'16 {kind} {y}' for _, kind, y in down + up))
     try:
         said = d.wait_for(1 + len(down) + len(up))
