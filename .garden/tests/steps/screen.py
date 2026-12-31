@@ -270,11 +270,18 @@ class screen:
             subprocess.run(['xcrun', 'simctl', 'terminate', self.phone, self.app], capture_output=True)
             # In the phone's own storage: a simulator can't write to every folder of the Mac.
             log = os.path.join(self.home, 'tmp', f'audit-{size}.log')
+            if os.path.exists(log):  # of an earlier check
+                os.remove(log)
             run('xcrun', 'simctl', 'launch', f'--stderr={log}', self.phone, self.app, '-PlasmaAudit', '1')
+            for _ in range(10):
+                if os.path.exists(log):
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError(f"{size}: the app started, but the simulator didn't write its log, "
+                                     f"so the layout wasn't checked. It should be at {log}")
             for _ in range(180):
                 time.sleep(1)
-                if not os.path.exists(log):
-                    continue
                 said = [l for l in open(log, errors='replace').read().splitlines() if l.startswith('audit:')]
                 if said and said[-1].startswith('audit: finished'):
                     break
