@@ -12,6 +12,8 @@ pub struct Model {
     priv by_tag: Map<str, Vec<u64>> = Map.new()
     /// Each test's number by its id.
     priv by_id: Map<str, u64> = Map.new()
+    /// How every ticket stands, if that was worked out beside the window: see `Model.judge`.
+    priv stands: Option<Vec<Vec<garden.core.Standing>>> = .None
     /// The files of the page that is showing which this device doesn't have yet: they are being fetched.
     pub missing: Vec<str> = []
     /// Whether the last look at the team and at the database is still under way.
@@ -459,7 +461,7 @@ fn where_text(w: garden.core.Where, usual: str) -> str {
 
 fn ticket_link(m: Model, i: u64) -> plasma.View {
     let t = m.board.tickets[i]
-    let all = standing(m, m.board.tickets[i])
+    let all = standing_of(m, i)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }
@@ -772,8 +774,15 @@ fn may_count(t: garden.core.Ticket, x: garden.core.Test) -> bool {
     false
 }
 
+/// The same for ticket `i`, as it was worked out ahead if it was.
+fn standing_of(m: Model, i: u64) -> Vec<garden.core.Standing> { if m.stands is .Some(all) { all[i].clone() } else { standing(m, m.board.tickets[i]) } }
+
 /// How every ticket stands, by its number. Track asks for each several times, and works it out once.
-fn all_standings(m: Model) -> Vec<Vec<garden.core.Standing>> { let out: Vec<Vec<garden.core.Standing>> = []; for t in m.board.tickets { out.push(standing(m, t)) }; out }
+fn all_standings(m: Model) -> Vec<Vec<garden.core.Standing>> { if m.stands is .Some(all) { return all.clone() }; let out: Vec<Vec<garden.core.Standing>> = []; for t in m.board.tickets { out.push(standing(m, t)) }; out }
+
+/// Works that out ahead, so that showing Track doesn't. For whoever keeps what was read and shows it many
+/// times; the board, the tests and the runs must be all there, and stay as they are.
+pub fn Model.judge(mut m: Model) { m.stands = .None; m.stands = .Some(all_standings(m)) }
 
 /// Gates as steps, in the order they are asked.
 fn gates(all: Vec<garden.core.Standing>) -> plasma.View {
@@ -1072,7 +1081,7 @@ fn gates_of(m: Model, t: garden.core.Ticket) -> Vec<garden.core.Gate> {
 
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
-    let all = standing(m, m.board.tickets[i])
+    let all = standing_of(m, i)
     let good = garden.core.all_passed(all)
     let through: u64 = 0
     for x in all { if x.passed { through += 1 } }

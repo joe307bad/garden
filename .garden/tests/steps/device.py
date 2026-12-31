@@ -1,6 +1,6 @@
 """Garden's app on a Mac or on a simulated iPhone, opened on a database of its own and pressed by itself:
 nothing here touches the pointer or the keyboard, and Mac windows stay behind all others."""
-import os, plistlib, shutil, sqlite3, subprocess, sys, tempfile, time
+import glob, json, os, plistlib, shutil, sqlite3, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -12,6 +12,33 @@ def simctl(*args):
     if done.returncode:
         raise AssertionError(f'simctl {" ".join(args)}: {done.stderr.strip()[-500:]}')
     return done.stdout.strip()
+
+
+def lives(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def last_words(pid):
+    """Why the process ended, from the report that macOS writes, which takes it some seconds."""
+    until = time.time() + 15
+    while time.time() < until:
+        for path in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips')), key=os.path.getmtime)[-20:]:
+            try:
+                told = json.loads(open(path, errors='replace').read().split('\n', 1)[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            if told.get('pid') != pid:
+                continue
+            why = told.get('exception', {})
+            thread = next((t for t in told.get('threads', []) if t.get('triggered')), {'frames': []})
+            at = [f.get('symbol', '?').split('$')[1 if '$' in f.get('symbol', '') else 0] for f in thread['frames'][:8]]
+            return f"{why.get('type')} {why.get('signal')} {why.get('subtype', '')} {why.get('message', '')}, in {' < '.join(at)} ({path})"
+        time.sleep(1)
+    return 'macOS wrote no report'
 
 
 class Mac:
@@ -40,6 +67,10 @@ class Mac:
         with open(self.log, 'w') as log:
             self.process = subprocess.Popen([os.path.join(self.app, 'Contents/MacOS/Garden'), '--show', place], stderr=log, env=env)
 
+    def runs(self):
+        self.pid = self.process.pid
+        return self.process.poll() is None
+
     def said(self):
         return open(self.log, errors='replace').read().splitlines() if os.path.exists(self.log) else []
 
@@ -51,6 +82,8 @@ class Mac:
             done = [l for l in said if l.startswith('click ')]
             if len(done) >= count:
                 return said
+            if not self.runs():
+                raise AssertionError(f'the app ended after {len(done)} of {count} presses: {last_words(self.pid)}')
             if time.time() - begun > 60 + 6 * len(done):
                 raise AssertionError(f'only {len(done)} of {count} presses were answered: {said[-3:]}')
             time.sleep(0.2)
@@ -96,7 +129,10 @@ class Phone(Mac):
         if os.path.exists(self.log):
             os.remove(self.log)
         more = [x for name, x in (('-PlasmaClicks', clicks), ('-PlasmaType', words)) if x for x in (name, x)]
-        simctl('launch', f'--stderr={self.log}', self.id, self.bundle, '-PlasmaOpen', place, *more)
+        self.pid = int(simctl('launch', f'--stderr={self.log}', self.id, self.bundle, '-PlasmaOpen', place, *more).split()[-1])
+
+    def runs(self):
+        return lives(self.pid)
 
     def picture(self, path):
         simctl('io', self.id, 'screenshot', path)

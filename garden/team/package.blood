@@ -3,6 +3,7 @@ Package {
     name: "garden.team"
     src: "."
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    test_caps: [.Env]
     deps: [
         Dep { name: "garden.app" }
         Dep { name: "garden.core" }

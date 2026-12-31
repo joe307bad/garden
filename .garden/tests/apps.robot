@@ -92,6 +92,13 @@ Applications on an iPhone still open from their own list
     [Tags]    case:garden/apps/settings    case:garden/apps/screens
     A Row Opens    apps    1    iphone-app    Shop    Diagnostics: workbench
 
+The iPhone app stays open while it reads and writes beside the page
+    [Documentation]    A thread beside the page has half a megabyte of stack on an iPhone, and the app ends where that ends.
+    [Tags]    case:garden/apps/phone
+    # From garden/app/screens.blood: the look at what is new, which it takes by itself.
+    iPhone App Should Live On    track    10
+    iPhone Should Say    iphone-lives-on    Track    It sells
+
 On an iPhone the title has room above it, in line with the dot and Refresh
     [Documentation]    The whole bar stands 4 points lower than iOS puts it, on main pages and on those they lead to.
     [Tags]    case:garden/apps/screens    AC-1    AC-2    AC-3

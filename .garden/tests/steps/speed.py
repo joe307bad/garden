@@ -31,13 +31,14 @@ def calm(minutes=8):
 
 
 def fresh(hub, db):
-    """An agent somewhere gives every ticket of the blog another name."""
+    """An agent somewhere gives every ticket of the blog another name, and hands in what its last gate lacks."""
     with sqlite3.connect(db) as d:
         rows = d.execute("SELECT id, ticket FROM tickets WHERE id LIKE 'blog-%'").fetchall()
     for id, text in rows:
         t = json.loads(text)
         # As long as before, so nothing moves because a name wraps differently.
         t['name'] = t['name'].replace('Thing', 'Fresh')
+        t.update(pr=f'https://github.com/joe307bad/shop/pull/{int(id[-3:]) + 1}', evidence=[{'gate': 'shots', 'address': 'https://github.com/joe307bad/shop/pull/1#shots'}])
         hub.put('tickets', id, {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ticket': json.dumps(t)})
 
 
@@ -162,12 +163,15 @@ class speed:
             d.start('track', f'1500 {TRACK_APP} {blog},{d.least + 400} {SCROLL[kind]} 700')
             before = [l for l in d.wait_for(2) if l.startswith('scrolled ')][-1]
             self._look(d, f'place-{kind}-before', ['blog-0'], ['Fresh ', 'bank-0'])
-            seen = set(re.findall(r'blog-\d{3}', self.text))
+            seen, before_text = set(re.findall(r'blog-\d{3}', self.text)), f' {self.text}'
             fresh(hub, d.db)
             told = time.time()
             time.sleep(NEWS_WITHIN - 1.0)
             taken = self._look(d, f'place-{kind}-after', ['Fresh ', 'blog-0'], ['bank-0'])
             now = set(re.findall(r'blog-\d{3}', self.text))
+            # A Mac's title says it wherever the page is; an iPhone's is scrolled away.
+            if kind == 'mac' and (' 0 of 200 tickets' not in before_text or re.search(r'\b0 of 200 tickets', self.text)):
+                raise AssertionError(f'the gates are still those from before: {self.text[:300]}')
             logger.info(f'{before}; the picture was taken {taken - told:.1f} seconds after the news')
             # Reading a picture may miss one; a page that jumped shows others.
             if len(seen & now) < 0.7 * len(seen):

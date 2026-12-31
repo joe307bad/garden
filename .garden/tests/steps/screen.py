@@ -7,6 +7,8 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import device, stack
 
 
 def run(*args, timeout=180, **more):
@@ -248,6 +250,30 @@ class screen:
     @keyword
     def iphone_should_say(self, name, *words, without=''):
         self._until(lambda path: run('xcrun', 'simctl', 'io', self.phone, 'screenshot', path), name, words, without)
+
+    @keyword
+    def iphone_app_should_live_on(self, place, *kinds):
+        """Opens the app, has it do all of `kinds` beside the page, its threads having stack to spare: past the
+        end of it the app ends at once. What it uses is noted by stack.m, and judged by stack.py."""
+        noted = os.path.join(self.home, 'tmp', 'stack.txt')
+        if os.path.exists(noted):
+            os.remove(noted)
+        os.environ['SIMCTL_CHILD_DYLD_INSERT_LIBRARIES'] = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), 'target', 'stack.dylib')
+        try:
+            pid = int(self.open_iphone_at(place))
+        finally:
+            del os.environ['SIMCTL_CHILD_DYLD_INSERT_LIBRARIES']
+        kinds, until = [int(k) for k in kinds], time.time() + 40
+        while not (os.path.exists(noted) and all(('beside', k) in stack.deepest(noted) for k in kinds)):
+            if not device.lives(pid):
+                raise AssertionError(f'the app ended: {device.last_words(pid)}')
+            if time.time() > until:
+                break
+            time.sleep(0.5)
+        time.sleep(2)  # what it says is drawn
+        if not device.lives(pid):
+            raise AssertionError(f'the app ended: {device.last_words(pid)}')
+        logger.info(f'<pre>{stack.check(noted, kinds)}</pre>', html=True)
 
     @keyword
     def choose_iphone_row(self, pid, row):
