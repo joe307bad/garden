@@ -15,7 +15,7 @@ ROOT = os.path.abspath(subprocess.run(['git', 'rev-parse', '--show-toplevel'], c
 TESTS = '.garden/tests'
 BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'stack.dylib']
 # What measures time to the tenth of a second.
-QUICK = r'tenth of a second|as quick|within half a second|as soon as they show'
+QUICK = r'tenth of a second|opens before its pictures|as quick|within half a second|as soon as they show'
 # What must happen within some seconds: run last, three at once, when nothing else keeps the computer busy.
 SOON = r'within (10|ten) seconds|An outline turns'
 # Groups of about two minutes, by a part of the tests' names; what no group names is in the last one of its file.
