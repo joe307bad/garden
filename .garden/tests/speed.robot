@@ -28,6 +28,12 @@ On an iPhone, a ticket opens as quickly from the end of 200 tickets as from the 
     [Tags]    case:garden/apps/scroll-phone
     A Ticket Opens As Quickly From The End    rounds=20    within=20
 
+On an iPhone, Track has its tickets in its first picture, whichever tab was open before
+    [Documentation]    The page of a tab is made before it was ever on the screen. It used to stay empty until somebody scrolled
+    ...                or news came.
+    [Tags]    case:garden/apps/track-filled
+    Track Is Filled From    apps    queues    settings
+
 On an iPhone, no line is missing while somebody scrolls through 200 tickets
     [Documentation]    Lines far from what shows are taken out of the page. They are back before they show.
     [Tags]    case:garden/apps/scroll-phone

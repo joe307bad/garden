@@ -127,8 +127,23 @@ class speed:
             raise AssertionError(f'over {pages.LIMIT:.0f} ms\n{said}')
 
     @keyword
+    def track_is_filled_from(self, *tabs):
+        """On an iPhone: Track is opened from each of these tabs, once the app has just started there, and then
+        shows again after Back. It has its tickets in the first picture."""
+        d = self._device('phone')
+        views = {'apps': pages.APPS, 'queues': pages.QUEUES, 'settings': pages.SETTINGS}
+        for tab in tabs:
+            d.fill()
+            asked = [('Track', pages.VIEW, pages.TRACK), ('A ticket', pages.TICKET, 199), ('Back', 0, 0), (tab, pages.VIEW, views[tab]), ('Track', pages.VIEW, pages.TRACK)]
+            d.start(tab, ','.join(f'1500 {kind} {arg}' for _, kind, arg in asked))
+            said = d.wait_for(len(asked))
+            self._look(d, f'track-from-{tab}', ['of 200 tickets all green', 'is quicker'])
+            d.stop()
+            pages.filled(asked, said)
+
+    @keyword
     def a_ticket_opens_as_quickly_from_the_end(self, rounds, within):
-        """On an iPhone. The limit for a page holds from both places too."""
+        """On an iPhone. `Every Page Is Quick` has the limit for a ticket itself."""
         d = self._device('phone')
         calm()
         top, end = back.opening(d, int(rounds))
@@ -140,7 +155,7 @@ class speed:
         self._look(d, 'back-phone-ticket', ['Thing'])
         d.stop()
         later = pages.share(end, .5) - pages.share(top, .5)
-        if later > float(within) or pages.share(end, .95) > pages.LIMIT:
+        if later > float(within):
             raise AssertionError(f'from the end it takes {later:.0f} ms longer\n{said}')
 
     @keyword
