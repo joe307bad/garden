@@ -69,6 +69,11 @@ def on_each(rows, do):
     return text, steps, APART.join(r[2] for r in rows)
 
 
+def is_it(id):
+    """Whether this is the ticket that the tests write in: the board has others. Before its name is a code, made anew each time."""
+    return re.fullmatch('([a-z0-9]{5}-)?go', id) is not None
+
+
 @library(scope='GLOBAL')
 class writing:
     def __init__(self):
@@ -115,19 +120,15 @@ class writing:
         return self._plan(device)
 
     def _plan(self, device):
-        """Whatever table the board is in, the ticket is JSON in it."""
+        """The plan of the ticket that is written in, as the board has it."""
         db = sqlite3.connect(self._db(device), timeout=10)
         try:
-            for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
-                for row in db.execute(f'SELECT * FROM "{table}"'):
-                    for cell in row:
-                        if isinstance(cell, str) and cell.startswith('{') and '"mockups"' in cell and '"text"' in cell:
-                            found = find_plan(json.loads(cell))
-                            if found is not None:
-                                return found
+            for id, ticket in db.execute('SELECT id, ticket FROM tickets'):
+                if is_it(id):
+                    return json.loads(ticket)['plan']['text']
         finally:
             db.close()
-        raise AssertionError('no ticket has a plan in this database')
+        raise AssertionError('the ticket is not in this database')
 
     def _drafts(self, device):
         try:
@@ -148,7 +149,7 @@ class writing:
             ids = [id for (id,) in db.execute('SELECT id FROM tickets ORDER BY at, id')]
         finally:
             db.close()
-        return next(i for i, id in enumerate(ids) if id == 'go' or id.endswith('-go'))
+        return next(i for i, id in enumerate(ids) if is_it(id))
 
     @keyword
     def write(self, device, *steps):
@@ -200,7 +201,7 @@ class writing:
         """What the editor holds, as Garden kept it. The app may still be at it, so this waits."""
         want, got = text.replace('\\n', '\n'), None
         for _ in range(60):
-            mine = [d['text'] for d in self._drafts(device) if d['plan'] and not d['other']]
+            mine = [d['text'] for d in self._drafts(device) if is_it(d['ticket']) and d['plan'] and not d['other']]
             got = mine[0] if mine else None
             if got == want:
                 logger.info(f'<pre>{want.replace("<", "&lt;")}</pre>', html=True)
@@ -260,19 +261,3 @@ class writing:
             logger.info((said.stdout + said.stderr)[-2000:])
             if f'handed to macOS: {a}' not in said.stdout.splitlines():
                 raise AssertionError(f'{a} opened nothing: {(said.stdout + said.stderr)[-900:]}')
-
-
-def find_plan(x):
-    if isinstance(x, dict):
-        if 'mockups' in x and 'criteria' in x:
-            return x.get('text')
-        for v in x.values():
-            f = find_plan(v)
-            if f is not None:
-                return f
-    if isinstance(x, list):
-        for v in x:
-            f = find_plan(v)
-            if f is not None:
-                return f
-    return None

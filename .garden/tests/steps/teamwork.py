@@ -134,8 +134,9 @@ class teamwork:
     def _writes(self, m):
         """Leaves text in a machine's one ticket that isn't saved, as the app does. Answers the file it is in."""
         drafts = m.db + '.drafts.json'
+        [(ticket,)] = rows(m.db, 'select id from tickets')
         with open(drafts, 'w') as f:
-            json.dump({'drafts': [{'ticket': one(m.db, 'select id from tickets'), 'plan': True, 'text': 'Never Saved', 'base': 'one', 'other': False}]}, f)
+            json.dump({'drafts': [{'ticket': ticket, 'plan': True, 'text': 'Never Saved', 'base': 'one', 'other': False}]}, f)
         return drafts
 
     def _page(self, db, user):
