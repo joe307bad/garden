@@ -147,7 +147,8 @@ class screen:
         """The picture must show all the words, and none that begin with `not:`. Drawing takes a moment, so the caller tries again."""
         text = run('swift', os.path.join(HERE, 'words.swift'), path)
         flat = ' '.join(text.split())
-        lacking = [w for w in words if (w[4:] in flat if w.startswith('not:') else w not in flat)]
+        close = flat.replace(' ', '')  # it can miss a space
+        lacking = [w for w in words if (w[4:].replace(' ', '') in close if w.startswith('not:') else w.replace(' ', '') not in close)]
         return lacking, flat
 
     def _until(self, take, name, words, without=''):

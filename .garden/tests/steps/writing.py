@@ -9,10 +9,12 @@ from robot.libraries.BuiltIn import BuiltIn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# What the page's buttons send: see garden/app/screens.blood and ticket.blood.
-EDIT, SAVE, CLOSE, EDIT_PLAN, SAVE_PLAN, DISCARD, TAKE_OTHER = 21, 22, 23, 31, 32, 51, 52
-PRESS = {'Edit': f'message {EDIT} 0', 'Save': f'message {SAVE} 0', 'Close': f'message {CLOSE} 0', 'Edit Plan': f'message {EDIT_PLAN} 0',
-         'Save Plan': f'message {SAVE_PLAN} 0', 'Discard Plan': f'message {DISCARD} 1', 'Use This Instead': f'message {TAKE_OTHER} 1'}
+# What the page's buttons send: see garden/app/screens.blood and ticket.blood. `{n}` is the ticket's place on
+# the board, and `{plan}` the place of its plan.
+EDIT, SAVE, CLOSE, EDIT_PLAN, SAVE_PLAN, COPY_ID, COPY_TITLE, DISCARD, TAKE_OTHER = 21, 22, 23, 31, 32, 33, 34, 51, 52
+PRESS = {'Edit': f'message {EDIT} {{n}}', 'Save': f'message {SAVE} {{n}}', 'Close': f'message {CLOSE} {{n}}', 'Edit Plan': f'message {EDIT_PLAN} {{n}}',
+         'Copy ID': f'message {COPY_ID} {{n}}', 'Copy ID and Title': f'message {COPY_TITLE} {{n}}',
+         'Save Plan': f'message {SAVE_PLAN} {{n}}', 'Discard Plan': f'message {DISCARD} {{plan}}', 'Use This Instead': f'message {TAKE_OTHER} {{plan}}'}
 
 # Each tool, what it is used on (between the marks), and what that becomes.
 # A text that has dashes for its lists gets more of them.
@@ -139,11 +141,21 @@ class writing:
             if os.path.exists(self._db(device) + x):
                 os.remove(self._db(device) + x)
 
+    def _place(self, device):
+        """Which ticket of the board it is, counted from 0: the one saved last is the last. In the order of Book.board."""
+        db = sqlite3.connect(self._db(device), timeout=10)
+        try:
+            ids = [id for (id,) in db.execute('SELECT id FROM tickets ORDER BY at, id')]
+        finally:
+            db.close()
+        return next(i for i, id in enumerate(ids) if id == 'go' or id.endswith('-go'))
+
     @keyword
     def write(self, device, *steps):
         """Opens the ticket and takes the steps there. `Edit Plan` and other names are the page's
         buttons; the rest is what Plasma's editor takes: `type`, `key`, `press`, `select`, `end`."""
-        all_steps = ';;'.join(PRESS.get(s, s) for s in steps)
+        n = self._place(device)
+        all_steps = ';;'.join(PRESS[s].format(n=n, plan=n * 2 + 1) if s in PRESS else s for s in steps)
         self.stop_writing()
         s = self._screen()
         if device == 'Mac':

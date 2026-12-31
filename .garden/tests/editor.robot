@@ -158,9 +158,9 @@ Links and the pull request open in the browser
 The ID, and the ID with the title, are copied with one click
     [Tags]    case:garden/editor/copy    AC-16
     FOR    ${device}    IN    Mac    iPhone
-        Write    ${device}    message 33 0
+        Write    ${device}    Copy ID
         Copied Should Be    ${device}    go
-        ${pid}=    Write    ${device}    message 34 0
+        ${pid}=    Write    ${device}    Copy ID and Title
         Copied Should Be    ${device}    go It sells at the till, even when many people are waiting in line
         Should Show    ${device}    ${pid}    copied-${device}    Copied
     END
