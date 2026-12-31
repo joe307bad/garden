@@ -144,7 +144,7 @@ class speed:
         window, without the pointer: a row beside its title, a ticket's dot, then the application's fold."""
         d = self._device('mac')
         d.fill()
-        for name, x, y, says, never in (('row', 380, 298, ['bank-031', 'gates passed'], []), ('dot', 675, 298, ['Results'], []), ('fold', 300, 183, ['14 of 40 all green'], ['bank-031'])):
+        for name, x, y, says, never in (('row', 380, 298, ['bank-031', 'gates passed'], []), ('dot', 675, 298, ['Results'], []), ('fold', 300, 183, ['blog-015', 'Bank 0 of 40'], ['bank-031'])):
             d.start('track', f'1500 tap {x * 10000 + y}')
             if [l for l in d.wait_for(1) if l.startswith('click ')][0].split()[4] != 'drawn':
                 raise AssertionError(f'nothing happened at the {name}')
@@ -160,22 +160,27 @@ class speed:
         try:
             d.fill(hub)
             blog = 1 * 2 + 1
-            d.start('track', f'1500 {TRACK_APP} {blog},{d.least + 400} {SCROLL[kind]} 700')
+            d.start('track', f'1500 {TRACK_APP} {blog},{d.least + 400} {SCROLL[kind]} 700' + (',20000 0 0' if kind == 'mac' else ''))
             before = [l for l in d.wait_for(2) if l.startswith('scrolled ')][-1]
             self._look(d, f'place-{kind}-before', ['blog-0'], ['Fresh ', 'bank-0'])
-            seen, before_text = set(re.findall(r'blog-\d{3}', self.text)), f' {self.text}'
+            seen = set(re.findall(r'blog-\d{3}', self.text))
             fresh(hub, d.db)
             told = time.time()
             time.sleep(NEWS_WITHIN - 1.0)
             taken = self._look(d, f'place-{kind}-after', ['Fresh ', 'blog-0'], ['bank-0'])
             now = set(re.findall(r'blog-\d{3}', self.text))
-            # A Mac's title says it wherever the page is; an iPhone's is scrolled away.
-            if kind == 'mac' and (' 0 of 200 tickets' not in before_text or re.search(r'\b0 of 200 tickets', self.text)):
-                raise AssertionError(f'the gates are still those from before: {self.text[:300]}')
             logger.info(f'{before}; the picture was taken {taken - told:.1f} seconds after the news')
             # Reading a picture may miss one; a page that jumped shows others.
             if len(seen & now) < 0.7 * len(seen):
                 raise AssertionError(f'the page moved: it showed {sorted(seen)}, then {sorted(now)}')
+            if kind == 'mac':
+                # Until the news no ticket had a pull request, so none was all green. The gates are worked out ahead:
+                # at the page's top it has to say those of now.
+                d.wait_for(3)
+                time.sleep(1)
+                self._look(d, 'place-mac-gates', ['of 200 tickets all green'])
+                if not re.search(r'\b[1-9]\d* of 200 tickets all green', self.text):
+                    raise AssertionError(f'the gates are still those from before the news: {self.text[:200]}')
             if taken - told > NEWS_WITHIN + 0.5:
                 raise AssertionError(f'the picture came {taken - told:.1f} seconds after the news')
         finally:
