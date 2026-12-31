@@ -16,7 +16,7 @@ The apps press their own buttons at set times and write how long each page took 
 
 | A ticket opens, simulated iPhone | half | 95 of 100 |
 |---|---|---|
-| before | 123 ms | 134 ms |
+| before (measured earlier, not in turns) | 123 ms | 134 ms |
 | laid out again only when scrolled | 93 ms | 112 ms |
 | laid out once, the keyboard only where needed | 80 ms | 88 ms |
 
