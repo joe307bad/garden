@@ -1,6 +1,6 @@
 """Robot keywords that look at Garden's apps as a person does: they photograph a Mac window or a
 simulated iPhone, put the picture in Robot's log, where Garden finds it, and read the words in it."""
-import os, shutil, subprocess, sys, time
+import os, re, shutil, subprocess, sys, time
 
 from robot.api import SkipExecution, logger
 from robot.api.deco import keyword, library
@@ -265,6 +265,24 @@ class screen:
             raise AssertionError(f'choosing row {row} opened nothing: {said[-600:]}')
 
     @keyword
+    def iphone_bar_should_stand_lower(self, pid, points):
+        """The bar with the title and the buttons must stand `points` below where iOS would put it, right
+        under the clock, on the page that is showing. The debugger asks the app itself."""
+        code = ('id app = (id)[(Class)objc_getClass("UIApplication") sharedApplication]; '
+                'id window = (id)[(id)[app windows] firstObject]; '
+                'id bar = (id)[(id)[(id)[window rootViewController] selectedViewController] navigationBar]; '
+                '(id)[(id)[(id)[window valueForKey:@"safeAreaInsets"] description] '
+                'stringByAppendingString:(id)[(id)[bar valueForKey:@"frame"] description]]')
+        said = run('lldb', '--batch', '-p', pid, '-o', f'expr -l objc++ -O -- {code}', '-o', 'detach')
+        found = re.search(r'UIEdgeInsets: \{([\d.]+),[^}]*\}NSRect: \{\{[\d.]+, ([\d.]+)\}', said)
+        if not found:
+            raise AssertionError(f"the bar wasn't found: {said[-600:]}")
+        clock, bar = float(found[1]), float(found[2])
+        logger.info(f'the clock\'s area ends at {clock:g} points, and the bar begins at {bar:g}')
+        if bar - clock != float(points):
+            raise AssertionError(f'the bar stands {bar - clock:g} points lower, not {points}')
+
+    @keyword
     def every_iphone_screen_should_follow_the_guidelines(self, at_least):
         """Has the app check the layout of all it can show, with the smallest, usual and largest text:
         for words cut off, things too small to tap, and what VoiceOver can't name."""
@@ -274,11 +292,18 @@ class screen:
             subprocess.run(['xcrun', 'simctl', 'terminate', self.phone, self.app], capture_output=True)
             # In the phone's own storage: a simulator can't write to every folder of the Mac.
             log = os.path.join(self.home, 'tmp', f'audit-{size}.log')
+            if os.path.exists(log):  # of an earlier check
+                os.remove(log)
             run('xcrun', 'simctl', 'launch', f'--stderr={log}', self.phone, self.app, '-PlasmaAudit', '1')
+            for _ in range(10):
+                if os.path.exists(log):
+                    break
+                time.sleep(1)
+            else:
+                raise AssertionError(f"{size}: the app started, but the simulator didn't write its log, "
+                                     f"so the layout wasn't checked. It should be at {log}")
             for _ in range(180):
                 time.sleep(1)
-                if not os.path.exists(log):
-                    continue
                 said = [l for l in open(log, errors='replace').read().splitlines() if l.startswith('audit:')]
                 if said and said[-1].startswith('audit: finished'):
                     break
