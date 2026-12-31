@@ -417,7 +417,7 @@ class screen:
     @keyword
     def delete_iphone(self):
         if self.phone:
-            subprocess.run(['xcrun', 'simctl', 'delete', self.phone], capture_output=True)
+            subprocess.run(['sh', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'iphone.sh'), 'done', self.phone], capture_output=True)
             self.phone = None
 
 

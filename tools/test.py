@@ -16,6 +16,8 @@ TESTS = '.garden/tests'
 BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'stack.dylib']
 # What measures time to the tenth of a second.
 QUICK = r'tenth of a second|as quick|within half a second|as soon as they show'
+# What must happen within some seconds: run last, two at once, when nothing else keeps the computer busy.
+SOON = r'within (10|ten) seconds'
 # Groups of about two minutes, by a part of the tests' names; what no group names is in the last one of its file.
 # They begin in this order, so that few start a sign-in server, a clean machine or an iPhone at the same time.
 GROUPS = [
@@ -44,7 +46,8 @@ GROUPS = [
 
 # The groups that start an iPhone, and those that start a machine in Docker: only so many of either at once, as each
 # keeps several processors busy while it starts.
-PHONES, MACHINES = threading.Semaphore(4), threading.Semaphore(2)
+IPHONES = 3
+PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
 NEEDS = [(PHONES, r'^(apps|editor|team)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'),
          (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)')]
 
@@ -63,7 +66,9 @@ def groups(speed, only):
         mine = [n for n in left.get(f, []) if re.search(words, n, re.I)]
         if mine:
             left[f] = [n for n in left[f] if n not in mine]
-            out.append(('%02d-%s' % (i, f), f, mine))
+            for late, some in ((False, [n for n in mine if not re.search(SOON, n)]), (True, [n for n in mine if re.search(SOON, n)])):
+                if some:
+                    out.append(('%02d-%s%s' % (i, f, '-soon' if late else ''), f, some))
     lost = [n for all_ in left.values() for n in all_]
     assert not lost, 'in no group: %s' % lost
     return out
@@ -86,13 +91,14 @@ def copy(at, built):
             subprocess.run(['cp', '-cR', os.path.join(ROOT, 'target', b), os.path.join(at, 'target', b)], check=True)
 
 
-def phone():
-    """An iPhone that was started before, and has finished what it does the first time, for copies to be made of."""
-    env = {k: v for k, v in os.environ.items() if k != 'GARDEN_PHONE'}
-    made = subprocess.run(['sh', TESTS + '/steps/iphone.sh', 'GardenBase'], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout.strip()
-    time.sleep(30)
-    subprocess.run(['xcrun', 'simctl', 'shutdown', made], check=True)
-    return made
+def phones(folder):
+    """Starts the iPhones that the tests borrow: see iphone.sh."""
+    env = {k: v for k, v in os.environ.items() if k != 'GARDEN_PHONES'}
+    for d in ('free', 'lent'):
+        os.makedirs(os.path.join(folder, d))
+    for _ in range(IPHONES):
+        made = subprocess.run(['sh', TESTS + '/steps/iphone.sh', 'GardenShared'], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        open(os.path.join(folder, 'free', made), 'w').close()
 
 
 def build(out, copies):
@@ -122,9 +128,11 @@ def main():
     out, begun = os.path.abspath(a.out), time.time()
     os.makedirs(out, exist_ok=True)
     copies = tempfile.mkdtemp(prefix='garden-tests-')
-    first = ThreadPoolExecutor(1).submit(phone)
+    pool_ = os.path.join(copies, 'phones')
+    first = ThreadPoolExecutor(1).submit(phones, pool_)
     build(out, copies)
-    os.environ['GARDEN_PHONE'] = first.result()
+    first.result()
+    os.environ['GARDEN_PHONES'] = pool_
     print('built in %d s' % (time.time() - begun), flush=True)
 
     def run(group):
@@ -156,10 +164,13 @@ def main():
 
     try:
         with ThreadPoolExecutor(1 if a.speed else a.at_once) as pool:
-            ran = list(pool.map(run, groups(a.speed, a.only)))
+            ran = list(pool.map(run, [g for g in groups(a.speed, a.only) if not g[0].endswith('-soon')]))
+        with ThreadPoolExecutor(1 if a.speed else 2) as pool:
+            ran += list(pool.map(run, [g for g in groups(a.speed, a.only) if g[0].endswith('-soon')]))
     finally:
+        for made in glob.glob(pool_ + '/*/*'):
+            subprocess.run(['xcrun', 'simctl', 'delete', os.path.basename(made)])
         shutil.rmtree(copies, ignore_errors=True)
-        subprocess.run(['xcrun', 'simctl', 'delete', os.environ['GARDEN_PHONE']])
     print('all of it took %d s; results: %s/*/output.xml' % (time.time() - begun, out))
     sys.exit(0 if all(ran) else 1)
 

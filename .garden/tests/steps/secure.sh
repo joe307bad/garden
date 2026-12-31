@@ -6,7 +6,7 @@ set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd); work=$(mktemp -d); umask 077; service= phone=
 for pg in "$(brew --prefix postgresql@17 2>/dev/null)/bin" /usr/lib/postgresql/*/bin; do [ -x "$pg/initdb" ] && break; done
 [ -x "$pg/initdb" ] || { echo "$1: skipped, it needs Postgres (brew install postgresql@17)"; exit 0; }
-stop() { [ -z "$phone" ] || xcrun simctl delete "$phone"; [ -z "$service" ] || kill "$service"; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
+stop() { [ -z "$phone" ] || sh "$root/.garden/tests/steps/iphone.sh" done "$phone"; [ -z "$service" ] || kill "$service"; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
 trap 'stop >/dev/null 2>&1' EXIT
 fail() { echo "FAILED: $1"; tail -5 "$work/sync.log" 2>/dev/null; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }

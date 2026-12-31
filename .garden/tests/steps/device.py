@@ -144,7 +144,7 @@ class Phone(Mac):
     def close(self):
         self.stop()
         if self.made:
-            subprocess.run(['xcrun', 'simctl', 'delete', self.made], capture_output=True)
+            subprocess.run(['sh', os.path.join(HERE, 'iphone.sh'), 'done', self.made], capture_output=True)
 
 
 def of(kind, app):
