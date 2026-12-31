@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Runs all of Garden's Robot tests side by side, in minutes, without those that measure how quick it is: they
+need a quiet computer, and are run one by one with `--speed`. Each group of tests has a copy of the checkout and
+what was built to itself, so none is in another's way.
+
+usage, from the checkout that is tested, in a turn that Garden gave (start_run):
+  GARDEN_TURN=... GARDEN_DB=... GARDEN_BIN=... python3 tools/test.py --listener FILE:5 --out FOLDER [--at-once 6] [--speed]
+                                                                    [--only WORD]
+Each group leaves a FOLDER/GROUP/output.xml for add_evidence.
+"""
+import argparse, glob, os, re, shutil, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.abspath(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip())
+TESTS = '.garden/tests'
+BUILT = ['bin', 'linux', 'phone', 'open', 'Garden.app', 'plasma', 'garden-mac', 'icon', 'icon.png', 'release.txt', 'click.dylib', 'stack.dylib']
+# What measures time to the tenth of a second.
+QUICK = r'tenth of a second|as quick|within half a second|as soon as they show'
+# Groups of about two minutes, by a part of the tests' names; what no group names is in the last one of its file.
+# They begin in this order, so that few start a sign-in server, a clean machine or an iPhone at the same time.
+GROUPS = [
+    ('server', 'One script on|Running the script again'),
+    ('apps', 'on an iPhone, Back'),
+    ('team', 'A ticket marked as merged'),
+    ('agents', ''),
+    ('organizations', 'The Teams page|Only owners'),
+    ('server', 'The apps connect'),
+    ('editor', 'page says first|Lists go on|Every tool|as EasyMDE does'),
+    ('apps', 'on a Mac, '),
+    ('server', "The site's instructions"),
+    ('speed', 'on an? iPhone'),
+    ('team', "An agent's step shows"),
+    ('apps', ''),
+    ('server', 'What an agent does|The same setup'),
+    ('organizations', 'A first sign-in|A device changes'),
+    ('editor', ''),
+    ('server', ''),
+    ('speed', ''),
+    ('organizations', ''),
+    ('team', ''),
+    ('systems', ''),
+    ('code', ''),
+]
+
+# The groups that start an iPhone, and those that start a machine in Docker: only so many of either at once, as each
+# keeps several processors busy while it starts.
+PHONES, MACHINES = threading.Semaphore(4), threading.Semaphore(2)
+NEEDS = [(PHONES, r'^(apps|editor|team)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'),
+         (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)')]
+
+
+def names(file):
+    """The tests of a file, in order."""
+    text = re.search(r'^\*\*\* Test Cases \*\*\*\n(.*?)(?=^\*\*\* |\Z)', open(file).read(), re.M | re.S)
+    return [l.strip() for l in text[1].splitlines() if l and not l[0].isspace() and l[0] != '#'] if text else []
+
+
+def groups(speed, only):
+    left = {os.path.basename(f)[:-6]: names(f) for f in glob.glob(os.path.join(ROOT, TESTS, '*.robot'))}
+    left = {f: [n for n in all_ if bool(re.search(QUICK, n)) == speed and only.lower() in n.lower()] for f, all_ in left.items()}
+    out = []
+    for i, (f, words) in enumerate(GROUPS + [(f, '') for f in left if f not in [g[0] for g in GROUPS]]):
+        mine = [n for n in left.get(f, []) if re.search(words, n, re.I)]
+        if mine:
+            left[f] = [n for n in left[f] if n not in mine]
+            out.append(('%02d-%s' % (i, f), f, mine))
+    lost = [n for all_ in left.values() for n in all_]
+    assert not lost, 'in no group: %s' % lost
+    return out
+
+
+def copy(at, built):
+    """A checkout of its own, as it is here with what isn't committed yet, with `built` of what was built."""
+    subprocess.run(['git', 'clone', '-q', '--no-local', '--depth', '1', 'file://' + ROOT, at], check=True)
+    said = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    for f in filter(None, said.split('\0')):
+        here, there = os.path.join(ROOT, f), os.path.join(at, f)
+        if not os.path.exists(here):
+            if os.path.exists(there): os.remove(there)
+        elif not os.path.exists(there) or os.path.getsize(here) != os.path.getsize(there) or open(here, 'rb').read() != open(there, 'rb').read():
+            os.makedirs(os.path.dirname(there), exist_ok=True)
+            shutil.copy2(here, there)
+    os.makedirs(os.path.join(at, 'target'), exist_ok=True)
+    for b in built:
+        if os.path.exists(os.path.join(ROOT, 'target', b)):
+            subprocess.run(['cp', '-cR', os.path.join(ROOT, 'target', b), os.path.join(at, 'target', b)], check=True)
+
+
+def phone():
+    """An iPhone that was started before, and has finished what it does the first time, for copies to be made of."""
+    env = {k: v for k, v in os.environ.items() if k != 'GARDEN_PHONE'}
+    made = subprocess.run(['sh', TESTS + '/steps/iphone.sh', 'GardenBase'], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout.strip()
+    time.sleep(30)
+    subprocess.run(['xcrun', 'simctl', 'shutdown', made], check=True)
+    return made
+
+
+def build(out, copies):
+    """All that the tests need, once. Two builds in one checkout get in each other's way."""
+    os.makedirs(os.path.join(ROOT, 'target/bin'), exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k != 'GARDEN_BUILT'}
+    linux = os.path.join(copies, 'linux')
+    copy(linux, ['musl'])
+    jobs = {'mac': (ROOT, 'blood pkg fetch && blood build garden.cli.main -o target/bin/garden && blood build sync.service.main -o target/bin/sync-service && sh %s/steps/apps.sh' % TESTS),
+            'linux': (linux, 'sh garden/linux.sh')}
+    running = {n: subprocess.Popen(c, shell=True, cwd=at, env=env, stdout=open('%s/build-%s.txt' % (out, n), 'w'), stderr=subprocess.STDOUT) for n, (at, c) in jobs.items()}
+    bad = [n for n, p in running.items() if p.wait()]
+    for n in bad:
+        print(open('%s/build-%s.txt' % (out, n)).read()[-1500:])
+    if bad:
+        sys.exit('test: not built: ' + ', '.join(bad))
+    for d in ('linux', 'musl'):
+        shutil.rmtree(os.path.join(ROOT, 'target', d), ignore_errors=True)
+        shutil.copytree(os.path.join(linux, 'target', d), os.path.join(ROOT, 'target', d), symlinks=True)
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--listener'), a.add_argument('--out', required=True), a.add_argument('--at-once', type=int, default=6)
+    a.add_argument('--speed', action='store_true'), a.add_argument('--only', default='')
+    a = a.parse_args()
+    out, begun = os.path.abspath(a.out), time.time()
+    os.makedirs(out, exist_ok=True)
+    copies = tempfile.mkdtemp(prefix='garden-tests-')
+    first = ThreadPoolExecutor(1).submit(phone)
+    build(out, copies)
+    os.environ['GARDEN_PHONE'] = first.result()
+    print('built in %d s' % (time.time() - begun), flush=True)
+
+    def run(group):
+        name, file, tests = group
+        need = [s for s, words in NEEDS if any(re.search(words, file + ' ' + t) for t in tests)]
+        for s in need:
+            s.acquire()
+        try:
+            return in_a_copy(name, file, tests)
+        finally:
+            for s in need:
+                s.release()
+
+    def in_a_copy(name, file, tests):
+        at, start = os.path.join(copies, name), time.time()
+        copy(at, BUILT)
+        env = {**os.environ, 'GARDEN_BUILT': 'yes', 'PATH': os.path.join(at, 'target/bin') + ':' + os.environ['PATH'], **({} if a.speed else {'ANYTIME': '1'})}
+        cmd = ['robot', *(['--listener', a.listener] if a.listener else []), '--outputdir', os.path.join(out, name), '-v', 'BUILD:no', '-v', 'APPS_BUILT:True']
+        for t in tests:
+            cmd += ['--test', re.sub(r'([*?\[\]])', r'[\1]', t)]
+        with open(os.path.join(out, name + '.txt'), 'w') as log:
+            subprocess.run([*cmd, os.path.join(at, TESTS, file + '.robot')], cwd=at, env=env, stdout=log, stderr=subprocess.STDOUT)
+        said = open(os.path.join(out, name + '.txt')).read()
+        count = re.findall(r'^\d+ tests?, .*', said, re.M)
+        print('%4d s  %-18s %s' % (time.time() - start, name, count[-1] if count else 'NOTHING RAN: ' + said[-300:]), flush=True)
+        for l in re.findall(r'^.*\| FAIL \|', said, re.M)[:-1]:
+            print('          ' + l, flush=True)
+        return bool(count)
+
+    try:
+        with ThreadPoolExecutor(1 if a.speed else a.at_once) as pool:
+            ran = list(pool.map(run, groups(a.speed, a.only)))
+    finally:
+        shutil.rmtree(copies, ignore_errors=True)
+        subprocess.run(['xcrun', 'simctl', 'delete', os.environ['GARDEN_PHONE']])
+    print('all of it took %d s; results: %s/*/output.xml' % (time.time() - begun, out))
+    sys.exit(0 if all(ran) else 1)
+
+
+if __name__ == '__main__':
+    main()

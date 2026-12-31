@@ -137,6 +137,22 @@ id = "branches"
 name = "A ticket keeps its gates while other branches run the same tests, or don't have them"
 
 [[scenario.case]]
+id = "kept"
+name = "A ticket stays green while a session from before an update hands in results"
+
+[[scenario.case]]
+id = "reconnect"
+name = "A session older than the installed Garden says so, and what to do"
+
+[[scenario.case]]
+id = "deleted"
+name = "A run that is thrown away is noted, with when and by which Garden"
+
+[[scenario.case]]
+id = "merged"
+name = "Once a pull request is merged, its tests can pass on the main branch"
+
+[[scenario.case]]
 id = "number"
 name = "A benchmark is a gate with a number and a limit"
 

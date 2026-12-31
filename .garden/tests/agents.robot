@@ -78,6 +78,26 @@ A ticket keeps its gates while other branches run the same tests, or don't have 
     ${said}=    Check    check.sh    branches
     Picture Of    A ticket keeps its gates while other branches run the same tests, or don't have them    gates-branches    What everybody sees    ${said}
 
+A ticket stays green while a session from before an update hands in results
+    [Tags]    case:garden/gates/kept    AC-1
+    ${said}=    Check    check.sh    kept
+    Picture Of    A ticket stays green while a session from before an update hands in results    gates-kept    What everybody sees    ${said}
+
+A session older than the installed Garden says so, and what to do
+    [Tags]    case:garden/gates/reconnect    AC-2
+    ${said}=    Check    check.sh    reconnect
+    Picture Of    A session older than the installed Garden says so, and what to do    gates-reconnect    What agents and people are told    ${said}
+
+A run that is thrown away is noted, with when and by which Garden
+    [Tags]    case:garden/gates/deleted    AC-3
+    ${said}=    Check    check.sh    deleted
+    Picture Of    A run that is thrown away is noted, with when and by which Garden    gates-deleted    What everybody sees    ${said}
+
+Once a pull request is merged, its tests can pass on the main branch
+    [Tags]    case:garden/gates/merged    AC-4
+    ${said}=    Check    check.sh    merged
+    Picture Of    Once a pull request is merged, its tests can pass on the main branch    gates-merged    What everybody sees    ${said}
+
 A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number

@@ -60,8 +60,7 @@ case $1 in
     [ "$(uname)" = Darwin ] || { echo "phone: skipped, it needs a Mac"; exit 0; }
     app=$(cd "$root" && cd "$2" && pwd); id=$3; cd "$root"; mkdir -p "$4"; out=$(cd "$4" && pwd)
     export SSL_CERT_FILE="$work/ca.pem"; on desk garden join "$url/#$(key desk)" >/dev/null; on desk agent 'save_app {"id":"over-https","name":"Came over HTTPS"}' >/dev/null
-    runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "iOS" in r["identifier"]][-1])')
-    phone=$(xcrun simctl create "Garden HTTPS $$" "iPhone 17" "$runtime"); xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" >/dev/null; xcrun simctl install "$phone" "$app"
+    phone=$(sh "$root/.garden/tests/steps/iphone.sh" "Garden HTTPS $$"); xcrun simctl install "$phone" "$app"
     [ -s "$app/records/cert.pem" ] || fail "the app doesn't bring the certificates it trusts"
     where="$(xcrun simctl get_app_container "$phone" "$id" data)"
     # It says how much of its stack it uses: see stack.m and stack.py.

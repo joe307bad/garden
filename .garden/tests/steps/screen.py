@@ -211,13 +211,9 @@ class screen:
     def start_iphone(self, app, bundle_id, database):
         """A new simulated iPhone with the app in it, which finds `database` as its own."""
         self.app = bundle_id
-        runtimes = [l.split()[-1] for l in run('xcrun', 'simctl', 'list', 'runtimes', 'ios').splitlines()
-                    if l.startswith('iOS ') and 'unavailable' not in l and int(l.split()[1].split('.')[0]) >= 26]
         # One at a time: a phone that is forgotten keeps running after the tests.
         self.delete_iphone()
-        self.phone = run('xcrun', 'simctl', 'create', 'GardenTest', 'iPhone 17 Pro', runtimes[-1]).strip()
-        run('xcrun', 'simctl', 'boot', self.phone)
-        run('xcrun', 'simctl', 'bootstatus', self.phone, '-b', timeout=300)
+        self.phone = run('sh', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'iphone.sh'), 'GardenTest', timeout=300).strip()
         run('xcrun', 'simctl', 'install', self.phone, app)
         home = run('xcrun', 'simctl', 'get_app_container', self.phone, bundle_id, 'data').strip()
         self.home = home
