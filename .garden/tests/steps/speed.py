@@ -284,7 +284,7 @@ class speed:
             d.fill(hub)  # as if it was never opened
             down = range(0, 4001, 400)
             typed = 'Half a sentence about'
-            d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {editor},{d.least + 400} type 0,{int(NEWS_WITHIN * 2000)} {SAVE} {ticket}' + self._ways(kind, down, 5000), typed)
+            d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {editor},{d.least + 400} type 0,{int(NEWS_WITHIN * 4000)} {SAVE} {ticket}' + self._ways(kind, down, 5000), typed)
             d.wait_for(3)
             time.sleep(1)
             self._look(d, f'writing-{kind}-before', [LABEL, typed])
