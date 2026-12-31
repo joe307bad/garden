@@ -18,7 +18,8 @@ pub fn synced() -> Vec<sync.local.Table> {
     out
 }
 
-const LOCAL: [str; 6] = [
+const LOCAL: [str; 7] = [
+    "CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY, at TEXT NOT NULL, note TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS place (id INTEGER PRIMARY KEY, team TEXT NOT NULL, known TEXT NOT NULL, at INTEGER NOT NULL)"
     "CREATE TABLE IF NOT EXISTS moving (id INTEGER PRIMARY KEY, url TEXT NOT NULL)"
     "CREATE TABLE IF NOT EXISTS device (id INTEGER PRIMARY KEY, secret TEXT NOT NULL)"
@@ -150,7 +151,25 @@ pub fn Book.recordings(mut b: Book) -> Vec<garden.core.Recording> needs { std.sy
     out
 }
 pub fn Book.record(mut b: Book, r: garden.core.Recording) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", r.id, std.json.encode(r))? }
-pub fn Book.forget_recording(mut b: Book, id: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.gone("recordings", id)? }
+/// Throws a run away, and notes which one it was and which Garden did it.
+pub fn Book.forget_recording(mut b: Book, r: garden.core.Recording, version: str) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let d = Deleted { id: r.id.clone(), at: now(), version: version.clone(), app: r.app.clone(), commit: r.commit.clone(), branch: r.branch.clone(), ran: r.at.clone(), tests: r.tests.len() }
+    let _ = b.change("INSERT OR REPLACE INTO deleted VALUES (?, ?, ?)", [bsqlite.OwnedVal.text(d.id), bsqlite.OwnedVal.text(d.at), bsqlite.OwnedVal.text(std.json.encode(d))], "", "", false)?
+    b.gone("recordings", r.id)?
+}
+
+/// A run that this machine threw away.
+@derive(Eq, Show, std.Json)
+pub struct Deleted { pub id: str, pub at: str, pub version: str, pub app: str = "", pub commit: str = "", pub branch: str = "", pub ran: str = "", pub tests: u64 = 0 }
+
+/// The runs that this machine threw away, the last one first.
+pub fn Book.deleted(mut b: Book) -> Vec<Deleted> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<Deleted> = []
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query("SELECT note FROM deleted ORDER BY at DESC, id") catch { e => { wait(from, from_db(e))?; continue } } }
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(x)) { try { out.push(std.json.decode<Deleted>(std.text.from_utf8_lossy(x))?) } catch { std.json.Bad { .. } => {} } } }
+    out
+}
 
 /// Every machine's queue.
 pub fn Book.turns(mut b: Book) -> Vec<garden.core.Turn> needs { std.sys.Fs, std.sys.Clock } fails { Error } {

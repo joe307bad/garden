@@ -18,7 +18,7 @@ struct Found { sha: str = "", commit: Inner = Inner {} }
 @derive(std.Json)
 struct Head { sha: str = "" }
 @derive(std.Json)
-struct Pull { head: Head = Head {} }
+struct Pull { head: Head = Head {}, merged: bool = false, merge_commit_sha: Option<str> = .None }
 
 /// `owner/name`: letters, digits and `-._`, around one slash.
 pub fn is_repo(repo: str) -> bool {
@@ -73,13 +73,17 @@ pub fn file_at(repo: str, sha: str, file: str, token: str) -> str needs { std.sy
     ask_github("/repos/$repo/contents/$file?ref=$sha", true, token)?
 }
 
-/// The newest commit of a pull request, from its address: `https://github.com/OWNER/NAME/pull/N`.
-pub fn pull_head(pr: str, token: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+/// The newest commit of a pull request, and the one it was merged with, or "".
+@derive(Eq, Show)
+pub struct Commits { pub head: str, pub merged: str = "" }
+
+/// Those of the pull request at `https://github.com/OWNER/NAME/pull/N`.
+pub fn pull_commits(pr: str, token: str) -> Commits needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let (repo, n) = pull_of(pr) ?? fail garden.records.Error { why: "$pr isn't a GitHub pull request's address" }
     let said = ask_github("/repos/$repo/pulls/$n", false, token)?
     let p = std.json.decode<Pull>(said) catch { _ => fail garden.records.Error { why: "GitHub's answer about $pr can't be read" } }
     if p.head.sha.len() != 40 { fail garden.records.Error { why: "GitHub named no newest commit for $pr" } }
-    p.head.sha.clone()
+    Commits { head: p.head.sha.clone(), merged: if p.merged { p.merge_commit_sha ?? "" } else { "" } }
 }
 
 /// A pull request's repository and number, from its address.

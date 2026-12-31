@@ -320,6 +320,52 @@ M
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
     garden show shop/buy/pay | grep -q . && has "$(agent 'show {"path":"shop/buy/pay"}')" "1 screenshots" ;;
+  kept) # A session from before an update hands in other results, and what tickets need is still there.
+    # Garden 0.0.7, as people had it: it threw away every run that wasn't the last of any test.
+    old="$root/target/old-garden/garden"
+    if [ ! -x "$old" ]; then
+      [ "$(uname)" = Darwin ] || { echo "kept: skipped, Garden 0.0.7 was for Macs only"; exit; }
+      curl -fsSL -o old.zip https://github.com/joe307bad/blood/releases/download/v0.0.7/Garden-0.0.7-mac.zip
+      echo "4d869a51f4f90e73ea6d68cd411be9f08835da9afcffcde252a863b5a7d4e2cb  old.zip" | shasum -a 256 -c - >/dev/null || fail "Garden 0.0.7 isn't what was released"
+      mkdir -p old "$root/target/old-garden"; unzip -q old.zip -d old; cp "$(find old -type f -name garden | head -1)" "$old"
+    fi
+    # Its test names only its use case, and it was the old one that checked its gates: that noted no run as needed.
+    sed -i.bak 's/    AC-1//' tests/shop.robot; git commit -qam two; shop; ran PASS ""; sed -i.bak '/<tag>AC-1/d' output.xml
+    agent 'add_evidence {"app":"shop","ticket":"go","output":"output.xml"}' 'check_gates {"ticket":"go"}' 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null
+    { hello; call 1 'check_gates {"ticket":"go"}'; } | "$old" mcp >/dev/null
+    [ "$(sqlite3 garden.db "select json_extract(ticket, '$.relied') from tickets")" = "[]" ] || fail "0.0.7 noted what is needed, so this proves nothing"
+    has "$(garden tickets)" "go): 4 of 4 gates"; told "Before" "$(garden tickets)"; pictures=$(ls "$work/files"); [ -n "$pictures" ] || fail "no picture was kept"
+    # A new session begins, beside the old one.
+    agent 'status {}' >/dev/null
+    # The same test, on another branch, three times, in the old session.
+    git checkout -q -b other; session 3 "$old"; ask 3 'start_run {"app":"shop"}' > said; has "$(cat said)" "It is your turn"
+    for i in 1 2 3; do git commit -q --allow-empty -m "$i"; ask 3 'start_run {"app":"shop"}' >/dev/null; ran FAIL "not here"; printf "$i" > shot.png; has "$(ask 3 'add_evidence {"app":"shop","output":"output.xml"}')" "1 failed"; done
+    has "$(garden tickets)" "go): 4 of 4 gates"; told "After Garden 0.0.7 handed in three runs of another branch, and threw two of them away" "$(garden tickets)"
+    [ "$(sqlite3 garden.db 'select count(*) from recordings')" = 2 ] || fail "0.0.7 threw nothing away, so this proves nothing: $(sqlite3 garden.db 'select count(*) from recordings')"
+    for f in $pictures; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done ;;
+  reconnect) # A session older than the installed Garden says so, and so does every newer one, and it throws nothing away.
+    shop; mkdir app; cp "$(command -v garden)" app/garden; session 3 ./app/garden
+    hasnt "$(ask 3 'status {}')" "was updated since"; hasnt "$(garden status)" "(process $!)"
+    sleep 2; cp "$(command -v garden)" app/new; mv app/new app/garden
+    out=$(ask 3 'status {}'); has "$out" "Garden was updated since this session began"; has "$out" "/mcp"; told "The session itself" "$(echo "$out" | grep "was updated")"
+    out=$(PATH="$PWD/app:$PATH" garden status | grep "(process $!)"); has "$out" "in $(pwd -P)"; has "$out" "/mcp"; told "garden status, in the new one" "$(echo "$out" | sed "s#$(pwd -P)#~/shop#; s/process [0-9]*/process 63860/")" ;;
+  deleted) # What is thrown away is noted: which run, when, and by which Garden.
+    shop; ran PASS ""; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null; hasnt "$(garden status)" "thrown away"
+    first=$(git rev-parse --short=7 HEAD); git commit -q --allow-empty -m two; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null
+    out=$(garden status | sed -n '/thrown away/,$p'); has "$out" "by Garden $(garden --version): 1 tests of shop at $first on main"; has "$(agent 'status {}')" "at $first on main"; told "garden status" "$out" ;;
+  merged) # Once a pull request is in the main branch, its tests can pass there.
+    shop; git checkout -q -b go; git commit -q --allow-empty -m "go"; head=$(git rev-parse --short=7 HEAD)
+    agent 'save_ticket {"id":"go","branch":"go"}' 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' 'check_gates {"ticket":"go"}' >/dev/null
+    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null
+    git checkout -q main; git commit -q --allow-empty -m "something else"; ran PASS ""
+    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "not passed: Scenario passed"; hasnt "$(garden tickets)" "4 of 4"
+    told "It passes on main, which doesn't have the ticket's work" "$(garden ticket go | grep passed:)"
+    git merge -q --no-ff -m merged go; at=$(git rev-parse --short=7 HEAD)
+    out=$(agent 'check_gates {"ticket":"go"}'); hasnt "$out" "go): 4 of 4"; has "$out" "not passed: Scenario passed"
+    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}'); has "$out" "passed at $at"; has "$(garden tickets)" "go): 4 of 4 gates"
+    told "It passes on main at $at, which has $head" "$(garden ticket go | grep passed:)"
+    # A failure on main after that isn't the pull request's: a pass at a commit that has it still counts.
+    git commit -q --allow-empty -m later; ran FAIL "broken later"; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4 gates" ;;
   needs) # What a garden.toml says is needed is installed, and what can't be stops a run and says why.
     export HOME="$work/home"; mkdir -p "$HOME" .garden; shop
     cat > .garden/garden.toml <<'T'

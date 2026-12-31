@@ -112,10 +112,10 @@ class Phone(Mac):
         self.app, self.process, self.made = app, None, ''
         self.id = os.environ.get('PHONE') or ''
         if not self.id:
-            runtime = [l.split()[-1] for l in simctl('list', 'runtimes', 'ios').splitlines() if l.startswith('iOS ') and 'unavailable' not in l][-1]
-            self.id = self.made = simctl('create', 'GardenPages', 'iPhone 17 Pro', runtime)
-            simctl('boot', self.id)
-            simctl('bootstatus', self.id, '-b')
+            made = subprocess.run(['sh', os.path.join(HERE, 'iphone.sh'), 'GardenPages'], capture_output=True, text=True)
+            if made.returncode:
+                raise AssertionError('no iPhone was made: ' + made.stderr.strip()[-500:])
+            self.id = self.made = made.stdout.strip()
         with open(os.path.join(app, 'Info.plist'), 'rb') as f:
             self.bundle = plistlib.load(f)['CFBundleIdentifier']
         simctl('install', self.id, app)
@@ -144,7 +144,7 @@ class Phone(Mac):
     def close(self):
         self.stop()
         if self.made:
-            subprocess.run(['xcrun', 'simctl', 'delete', self.made], capture_output=True)
+            subprocess.run(['sh', os.path.join(HERE, 'iphone.sh'), 'done', self.made], capture_output=True)
 
 
 def of(kind, app):

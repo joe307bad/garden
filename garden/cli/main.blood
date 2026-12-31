@@ -166,7 +166,7 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
 }
 
 /// What the read-only commands show: the same text an agent gets.
-fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     try {
         let book = open(argv)?
         defer book.close()
@@ -176,7 +176,7 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, st
         let runs = book.recordings()?
         let machines = book.machines()?
         match argv[0] {
-            "status" => std.sys.Stdio.write_out(status(g, known, runs, book.turns()?, machines, now())) ?? ()
+            "status" => std.sys.Stdio.write_out("${status(g, known, runs, book.turns()?, machines, now())}${older_sessions()}${let_go(book.deleted()?)}") ?? ()
             "show" => { if argv.len() < 2 { return complain("which one? `garden show PATH`") }; std.sys.Stdio.write_out(show(g, garden.core.present(known), garden.core.Path.parse(argv[1])?)?) ?? () }
             "tickets" => for t in g.tickets {
                 let i = g.app(t.app) ?? continue

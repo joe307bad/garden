@@ -33,5 +33,7 @@ call() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params
   call 6 'save_ticket {"id":"ship","name":"Delivery","app":"shop","criteria":["People get it"],"cases":["shop/buy/pay"],"branch":"main"}'
   call 5 'diagnose {"app":"shop"}'
 } | garden mcp > said; grep -q 'MISSING: A licence' said || { cat said >&2; exit 1; }
+# Added a day ago: the age of a new ticket is told in seconds, and a number that goes up looks like something that turns.
+sqlite3 "$db" "update tickets set ticket = json_set(ticket, '\$.created', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day'))"
 # One file holds it all, whatever SQLite still had beside it.
 rm -f "$1" "$1"-wal "$1"-shm; sqlite3 "$db" ".backup '$1'"

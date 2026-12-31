@@ -89,6 +89,8 @@ A **ticket** holds one plan, for one application, and the use cases it adds or c
 | Every AC has a screenshot | Each AC has a passing test with a screenshot, at that commit |
 | PR added | The ticket has its pull request |
 
+Once the pull request is merged, a commit of the main branch that has it counts as well as its newest commit, so one run on `main` can bring every merged ticket through its gates.
+
 A gate needs one kind of evidence: `criteria`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A benchmark is just a gate with a number and a limit, such as "launch to window, `under` 300 ms". The agent measures and hands in the number; Garden compares it with the limit.
 
 `garden ticket ID` ends with 0 only if the ticket is through every gate, but GitHub doesn't ask by itself.
