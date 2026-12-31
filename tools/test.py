@@ -4,7 +4,7 @@ need a quiet computer, and are run one by one with `--speed`. Each group of test
 what was built to itself, so none is in another's way.
 
 usage, from the checkout that is tested, in a turn that Garden gave (start_run):
-  GARDEN_TURN=... GARDEN_DB=... GARDEN_BIN=... python3 tools/test.py --listener FILE:5 --out FOLDER [--at-once 6] [--speed]
+  GARDEN_TURN=... GARDEN_DB=... GARDEN_BIN=... python3 tools/test.py --listener FILE:5 --out FOLDER [--at-once 8] [--speed]
                                                                     [--only WORD]
 Each group leaves a FOLDER/GROUP/output.xml for add_evidence.
 """
@@ -47,7 +47,7 @@ GROUPS = [
 
 # The groups that start an iPhone, and those that start a machine in Docker: only so many of either at once, as each
 # keeps several processors busy while it starts.
-IPHONES = 3
+IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
 NEEDS = [(PHONES, r'^(apps|editor|team)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'),
          (MACHINES, r'^server .*(One script|site\'s|clean|cloud machine|private network)')]
@@ -124,7 +124,7 @@ def build(out, copies):
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument('--listener'), a.add_argument('--out', required=True), a.add_argument('--at-once', type=int, default=6)
+    a.add_argument('--listener'), a.add_argument('--out', required=True), a.add_argument('--at-once', type=int, default=8)
     a.add_argument('--speed', action='store_true'), a.add_argument('--only', default='')
     a = a.parse_args()
     out, begun = os.path.abspath(a.out), time.time()
