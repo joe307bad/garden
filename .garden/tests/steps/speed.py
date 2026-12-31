@@ -10,8 +10,7 @@ import back, device, many, pages, pretend_hub, screen
 
 TRACK_APP, EDIT, SAVE = 29, 21, 22
 NEWS_WITHIN = 10.0
-EDITOR = {'mac': 800, 'phone': 1600}  # how far down a ticket's page its editor is
-LABEL = 'each list item is one criterion'  # the editor's own
+LABEL = 'Discard'  # below the text, and only while an editor is open
 SCROLL = {'mac': '0', 'phone': 'scroll'}
 
 
@@ -204,6 +203,30 @@ class speed:
             d.stop()
             hub.close()
 
+    def _ways(self, kind, ways, first):
+        """The presses that scroll down a page bit by bit, with time for a picture after each."""
+        return ''.join(f',{first if n == 0 else 2500} {SCROLL[kind]} {y}' for n, y in enumerate(ways))
+
+    def _seek(self, d, name, says, done, ways):
+        """Takes a picture after each of `_ways`, which follow `done` other presses, and keeps the first that says
+        all of `says`. Answers how far down it was: where a text stands differs from one version to the next."""
+        at, seen, path = None, [], screen.screen()._picture(name)
+        for n in range(ways):
+            now = [l for l in d.wait_for(done + n + 1) if l.startswith('scrolled ')][-1]
+            if now in seen:
+                break  # the page's end
+            seen.append(now)
+            d.picture(path)
+            still = [l for l in d.said() if l.startswith('scrolled ')][-1] == now  # or it went on meanwhile
+            text = ' '.join(screen.run('swift', os.path.join(pages.device.HERE, 'words.swift'), path).split())
+            if still and all(w in text for w in says):
+                at = int(now.split()[1])
+                logger.info(f'<img src="shots/{name}.png" width="700px"><p>{at} down</p>', html=True)
+                break
+        if at is None:
+            raise AssertionError(f"{name}: nowhere on the page is {says}, {seen}. It ends with: {text}")
+        return at
+
     @keyword
     def news_leaves_what_is_being_written_alone(self, kind):
         d, hub = self._device(kind), pretend_hub.Hub()
@@ -211,9 +234,15 @@ class speed:
             d.fill(hub)
             with sqlite3.connect(d.db) as db:
                 ticket = [r[0] for r in db.execute('SELECT id FROM tickets ORDER BY at, id')].index('blog-003')
-            # The editor is below what shows first, and is only there once somebody scrolls to it.
+            # Where the editor stands on the page is looked up first.
+            down = range(0, 1001, 100)
+            d.start('track/blog-003', f'1500 {EDIT} {ticket}' + self._ways(kind, down, 2500))
+            editor = self._seek(d, f'writing-{kind}-editor', [LABEL], 1, len(down))
+            d.stop()
+            d.fill(hub)  # as if it was never opened
+            down = range(0, 4001, 400)
             typed = 'Half a sentence about'
-            d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {EDITOR[kind]},{d.least + 400} type 0,{int(NEWS_WITHIN * 2000)} {SAVE} {ticket}', typed)
+            d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {editor},{d.least + 400} type 0,{int(NEWS_WITHIN * 2000)} {SAVE} {ticket}' + self._ways(kind, down, 5000), typed)
             d.wait_for(3)
             time.sleep(1)
             self._look(d, f'writing-{kind}-before', [LABEL, typed])
@@ -230,10 +259,10 @@ class speed:
                 if has or time.time() > until:
                     break
                 time.sleep(0.2)
-            time.sleep(2)  # to be drawn
             if has != ['blog-003'] or [t for t in tickets if t['id'] == 'blog-003'][0]['name'] != 'Fresh 4 of the blog is quicker':
                 raise AssertionError(f'saved to {has}')
-            self._look(d, f'writing-{kind}-saved', [typed])  # the title may be scrolled away
+            # The page shows it too, which has the saved text in another place than the editor.
+            self._seek(d, f'writing-{kind}-saved', [typed], 4, len(down))
         finally:
             d.stop()
             hub.close()
