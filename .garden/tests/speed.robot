@@ -24,6 +24,15 @@ On an iPhone, Back to the end of 200 tickets shows within a tenth of a second
     [Tags]    case:garden/apps/scroll-phone    AC-7
     Back To The End Is Quick    phone    rounds=40
 
+On an iPhone, a ticket opens as quickly from the end of 200 tickets as from the top
+    [Tags]    case:garden/apps/scroll-phone
+    A Ticket Opens As Quickly From The End    rounds=20    within=20
+
+On an iPhone, no line is missing while somebody scrolls through 200 tickets
+    [Documentation]    Lines far from what shows are taken out of the page. They are back before they show.
+    [Tags]    case:garden/apps/scroll-phone
+    No Line Is Missing While Scrolling    step=300
+
 The Mac app is as quick with a server that takes 5 seconds to answer
     [Tags]    case:garden/speed/network
     Every Page Is Quick    mac    slow    rounds=20

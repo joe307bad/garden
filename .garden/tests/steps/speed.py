@@ -127,6 +127,43 @@ class speed:
             raise AssertionError(f'over {pages.LIMIT:.0f} ms\n{said}')
 
     @keyword
+    def a_ticket_opens_as_quickly_from_the_end(self, rounds, within):
+        """On an iPhone. The limit for a page holds from both places too."""
+        d = self._device('phone')
+        calm()
+        top, end = back.opening(d, int(rounds))
+        said = pages.report({'From the top': top, 'From the end': end})
+        logger.info(f'<pre>{said}</pre>', html=True)
+        logger.console(f'\n{said}')
+        d.start('track', f'1500 scroll {back.END},900 {pages.TICKET} 199')
+        d.wait_for(2)
+        self._look(d, 'back-phone-ticket', ['Thing'])
+        d.stop()
+        later = pages.share(end, .5) - pages.share(top, .5)
+        if later > float(within) or pages.share(end, .95) > pages.LIMIT:
+            raise AssertionError(f'from the end it takes {later:.0f} ms longer\n{said}')
+
+    @keyword
+    def no_line_is_missing_while_scrolling(self, step):
+        """On an iPhone, all the way down Track and up again, whatever part of it shows is there."""
+        d = self._device('phone')
+        places = back.drags(d, int(step))
+        deepest, most = max(p[0] for p in places), max(p[2] for p in places)
+        logger.info(f'{len(places)} places, {deepest} points down at most, {most} lines on the page at most')
+        if deepest < back.LONG * 4 or places[-1][0] != 0:
+            raise AssertionError(f'it went {deepest} points down and ended {places[-1][0]} down')
+        empty = [p for p in places if p[1]]
+        if empty:
+            raise AssertionError(f'{len(empty)} of {len(places)} places had lines missing, such as {empty[0]}')
+        if not any(p[3] for p in places):
+            raise AssertionError('no line was ever taken out, so this proves nothing')
+        for name, y in (('middle', 7000), ('up', 3000)):
+            d.start('track', '1500 ' + ','.join(f'16 drag {n}' for n in (range(500, y + 1, 500) if name == 'middle' else [*range(500, 12001, 500), *range(12000, y - 1, -500)])))
+            time.sleep(6)
+            self._look(d, f'scrolling-phone-{name}', ['Thing'])
+            d.stop()
+
+    @keyword
     def pictures_appear_as_they_arrive(self, kind):
         """The page opens within the limit, says which pictures aren't here, and shows each once it is."""
         d = self._device(kind)
