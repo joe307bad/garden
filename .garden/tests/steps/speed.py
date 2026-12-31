@@ -10,7 +10,8 @@ import device, many, pages, pretend_hub, screen
 
 TRACK_APP, EDIT, SAVE = 29, 21, 22
 NEWS_WITHIN = 10.0
-EDITOR = {'mac': 5000, 'phone': 1700}  # how far down a ticket's page its editor is
+EDITOR = {'mac': 800, 'phone': 1700}  # how far down a ticket's page its editor is
+LABEL = 'each list item is one criterion'  # the editor's own
 SCROLL = {'mac': '0', 'phone': 'scroll'}
 
 
@@ -199,10 +200,10 @@ class speed:
             d.start('track/blog-003', f'1500 {EDIT} {ticket},{d.least + 400} {SCROLL[kind]} {EDITOR[kind]},{d.least + 400} type 0,{int(NEWS_WITHIN * 2000)} {SAVE} {ticket}', typed)
             d.wait_for(3)
             time.sleep(1)
-            self._look(d, f'writing-{kind}-before', [typed])
+            self._look(d, f'writing-{kind}-before', [LABEL, typed])
             fresh(hub, d.db)
             time.sleep(NEWS_WITHIN)
-            self._look(d, f'writing-{kind}-after', [typed])
+            self._look(d, f'writing-{kind}-after', [LABEL, typed])
             # News gave every ticket of the blog another number, and the text still goes to its own.
             d.wait_for(4)
             until = time.time() + NEWS_WITHIN
