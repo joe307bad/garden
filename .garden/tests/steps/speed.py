@@ -173,9 +173,9 @@ class speed:
         if not any(p[3] for p in places):
             raise AssertionError('no line was ever taken out, so this proves nothing')
         for name, y in (('middle', 7000), ('up', 3000)):
-            d.start('track', '1500 ' + ','.join(f'16 drag {n}' for n in (range(500, y + 1, 500) if name == 'middle' else [*range(500, 12001, 500), *range(12000, y - 1, -500)])))
+            d.start('track', '1500 drag 1,' + ','.join(f'16 drag {n}' for n in (range(500, y + 1, 500) if name == 'middle' else [*range(500, 12001, 500), *range(12000, y - 1, -500)])))
             time.sleep(6)
-            self._look(d, f'scrolling-phone-{name}', ['Thing'])
+            self._look(d, f'scrolling-phone-{name}', ['Thing'], ['bank-031'])  # which is at the top
             d.stop()
 
     @keyword
