@@ -926,7 +926,6 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
     let known = book.known_tests() catch { e => fail sorry(e) }
     let runs = book.recordings() catch { e => fail sorry(e) }
     let after = g.clone()
-    let own: Vec<garden.core.Test> = []
     // The pull request's newest commit counts. Once it is merged, a commit of the main branch that has it does too.
     let tries: Vec<str> = [head.clone()]
     if where_.project != "" { for c in merged_into(if merged != "" { merged.clone() } else { head.clone() }, a.id, runs, where_.project) { tries.push(c.clone()) } }
@@ -941,7 +940,8 @@ fn check_gates(argv: Vec<str>, id: str) -> str needs { std.sys.Env, std.sys.Fs, 
         let mine = garden.core.own_tests(u, known, runs)
         u.standings = garden.core.standings(a, u, mine)
         let green = garden.core.all_passed(u.standings)
-        if n == 0 || green { after.tickets[i] = u; own = mine }
+        // If none is all green, the newest one says what is left to run.
+        if n < 2 || green { after.tickets[i] = u }
         if green { break }
     }
     after.tickets[i].checked = now()

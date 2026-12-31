@@ -165,7 +165,8 @@ pub struct Deleted { pub id: str, pub at: str, pub version: str, pub app: str = 
 /// The runs that this machine threw away, the last one first.
 pub fn Book.deleted(mut b: Book) -> Vec<Deleted> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let out: Vec<Deleted> = []
-    let rows = b.db.query("SELECT note FROM deleted ORDER BY at DESC, id") catch { e => fail from_db(e) }
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query("SELECT note FROM deleted ORDER BY at DESC, id") catch { e => { wait(from, from_db(e))?; continue } } }
     for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(x)) { try { out.push(std.json.decode<Deleted>(std.text.from_utf8_lossy(x))?) } catch { std.json.Bad { .. } => {} } } }
     out
 }

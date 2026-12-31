@@ -7,7 +7,7 @@
 set -eu
 pool="${GARDEN_PHONES:-}"
 if [ "$1" = quiet ]; then
-  for s in $(xcrun simctl spawn "$2" launchctl list | awk '{print $3}' | grep -E '^com\.apple\.(chronod|healthd|healthappd|email\.maild|newsd|fitcore|fitnesscoachingd|fitnessintelligenced|duetexpertd|amsengagementd|homed|assistantd|mobileassetd|weatherd|voicebankingd|wcd|suggestd|proactived)$'); do
+  for s in $(xcrun simctl spawn "$2" launchctl list | awk '{print $3}' | grep -E '^com\.apple\.(chronod|healthd|healthappd|email\.maild|newsd|fitcore|fitnesscoachingd|fitnessintelligenced|duetexpertd|amsengagementd|homed|assistantd|mobileassetd|weatherd|siriactionsd|triald|siriinferenced|voicebankingd|wcd|suggestd|proactived)$'); do
     xcrun simctl spawn "$2" launchctl disable "user/foreground/$s"; xcrun simctl spawn "$2" launchctl bootout "user/foreground/$s" || true
   done >/dev/null 2>&1; exit
 fi
@@ -16,7 +16,7 @@ if [ "$1" = done ]; then
   [ -n "$pool" ] && [ -e "$pool/lent/$2" ] || exec xcrun simctl delete "$2"
   for app in $(xcrun simctl listapps "$2" | grep -o 'com\.joebad\.[A-Za-z0-9.-]*' | sort -u); do xcrun simctl terminate "$2" "$app" 2>/dev/null || true; xcrun simctl uninstall "$2" "$app" || true; done
   xcrun simctl terminate "$2" com.apple.mobilesafari 2>/dev/null || true
-  xcrun simctl ui "$2" content_size large; xcrun simctl ui "$2" appearance light; xcrun simctl keychain "$2" reset
+  xcrun simctl ui "$2" content_size large; xcrun simctl ui "$2" appearance light; xcrun simctl keychain "$2" reset; xcrun simctl privacy "$2" reset all
   xcrun simctl spawn "$2" defaults write com.apple.Accessibility ReduceMotionEnabled -bool false
   xcrun simctl spawn "$2" defaults delete com.apple.launchservices.schemeapproval 2>/dev/null || true
   # What a sign-in left.
