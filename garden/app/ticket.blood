@@ -16,9 +16,13 @@ pub const LEAVE: u32 = 54
 /// database, so closing the app loses nothing.
 ///
 /// `base` is what the text was when somebody began to write. With `other`, `text` is a version that
-/// was replaced: somebody else had saved it while this one was written. `asked` is when Save was pressed last.
+/// was replaced: somebody else had saved it while this one was written. `asked` is when Save was pressed last, and
+/// `saving` what the editor held then, until it is in the database: that waits until the server has said what
+/// others changed, and nobody waits for that. Pages show it as the ticket's text meanwhile.
 @derive(Eq, Show, std.Json)
-pub struct Draft { pub ticket: str, pub plan: bool, pub text: str, pub base: str = "", pub other: bool = false, pub asked: i64 = 0 }
+pub struct Draft { pub ticket: str, pub plan: bool, pub text: str, pub base: str = "", pub other: bool = false, pub asked: i64 = 0, pub saving: Option<str> = .None }
+/// Whether it says more than what was saved, or is being saved.
+pub fn Draft.is_new(d: Draft) -> bool { d.text != (d.saving ?? d.base) }
 
 /// One of the ticket's two texts, as the board has it.
 pub fn written(t: garden.core.Ticket, plan: bool) -> str { if plan { t.plan.text.clone() } else { t.plan.ac_text() } }
@@ -33,7 +37,7 @@ pub fn unsaved(drafts: Vec<Draft>, board: garden.core.Board) -> str {
     let out: Vec<str> = []
     for d in drafts {
         // An editor that was only opened has nothing new.
-        if !d.other && d.text == d.base { continue }
+        if !d.other && !d.is_new() && d.saving is .None { continue }
         let title = if board.ticket(d.ticket) is .Some(i) { titled(board.tickets[i].name) } else { d.ticket.clone() }
         let what = if d.other { "the other version of $title" } else { title }
         if !garden.core.among(out, what) { out.push(what) }
@@ -55,7 +59,7 @@ pub fn Model.drop(mut m: Model, i: u64, plan: bool, other: bool) {
 /// Somebody begins to write: what the text is now is remembered, to see later whether it changed.
 fn Model.begin(mut m: Model, i: u64, plan: bool) {
     // One that says nothing new gives way: the text may have changed since.
-    if m.draft(i, plan, false) is .Some(d) { if d.text != d.base { return } }
+    if m.draft(i, plan, false) is .Some(d) { if d.is_new() || d.saving is .Some(_) { return } }
     m.drop(i, plan, false)
     let now = written(m.board.tickets[i], plan)
     m.drafts.push(Draft { ticket: m.board.tickets[i].id.clone(), plan, text: now.clone(), base: now })
@@ -66,12 +70,39 @@ pub fn edited(name: str) -> (str, bool) { let at = name.find(" ") ?? return ("",
 
 /// What the editor holds now.
 pub fn Model.wrote(mut m: Model, i: u64, plan: bool, text: str) {
-    m.begin(i, plan)
+    if m.draft(i, plan, false) is .None { m.begin(i, plan) }
     for d in mut m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && !d.other { d.text = text.clone() } }
 }
 /// The editor is closed: a draft that says nothing new isn't one.
 fn Model.close(mut m: Model, i: u64) {
-    for plan in [false, true] { if m.draft(i, plan, false) is .Some(d) { if d.text == d.base { m.drop(i, plan, false) } } }
+    for plan in [false, true] { if m.draft(i, plan, false) is .Some(d) { if !d.is_new() && d.saving is .None { m.drop(i, plan, false) } } }
+}
+/// Gives up what was written since the text was saved. What is still being saved goes on.
+fn Model.discard(mut m: Model, i: u64, plan: bool) {
+    if m.draft(i, plan, false) is .Some(d) { if d.saving is .None { m.drop(i, plan, false) } }
+    for d in mut m.drafts { if d.ticket == m.board.tickets[i].id && d.plan == plan && !d.other { if d.saving is .Some(x) { d.text = x.clone() } } }
+}
+/// Puts what is being saved in its place on the board, so every page shows it.
+pub fn Model.show_saving(mut m: Model) {
+    for d in m.drafts {
+        let text = (d.saving ?? continue).clone()
+        if m.board.ticket(d.ticket) is .None { continue }
+        let change = garden.core.TicketChange { id: d.ticket.clone() }
+        if d.plan { change.plan = .Some(text) } else { change.ac = .Some(text) }
+        m.board = m.board.save_ticket(change, .None) catch { _ => continue }
+    }
+}
+/// How many seconds a server that didn't answer is left alone: not for long while a text waits to be saved.
+pub fn Model.rest(m: Model) -> u64 { for d in m.drafts { if d.saving is .Some(_) { return 10 } }; 60 }
+/// Save was pressed: the editor closes at once. `kept` is what is beside the database now.
+pub fn Model.saves(mut m: Model, kept: Vec<Draft>) {
+    m.drafts = kept.clone()
+    m.editing = false
+    m.show_saving()
+}
+/// While somebody writes, the page stays as it is; only how far their texts were saved is heard.
+pub fn Model.heard_saved(mut m: Model, kept: Vec<Draft>) {
+    for d in mut m.drafts { for k in kept { if !d.other && !k.other && k.ticket == d.ticket && k.plan == d.plan { d.base = k.base.clone(); d.asked = k.asked; d.saving = k.saving.clone() } } }
 }
 
 /// The drafts once this device's database was read again. `kept` is what is beside the database now: whoever
@@ -80,16 +111,8 @@ pub fn Model.keep_writing(mut m: Model, old: Vec<Draft>, kept: Vec<Draft>) {
     let all = kept.clone()
     for d in mut all { if !d.other { for o in old { if !o.other && o.ticket == d.ticket && o.plan == d.plan { d.text = o.text.clone() } } } }
     m.drafts = all
+    m.show_saving()
 }
-/// After a text was saved. Answers whether its editor closes: not if somebody went on writing meanwhile, for
-/// what they wrote since isn't saved yet.
-pub fn Model.settle(mut m: Model, i: u64, plan: bool) -> bool {
-    let d = m.draft(i, plan, false) ?? return true
-    if d.text != d.base { return false }
-    m.drop(i, plan, false)
-    true
-}
-
 /// A picture in somebody's text, which is on the web: the file it becomes on this device.
 pub fn web_picture(address: str) -> garden.core.File {
     let h = std.crypto.Sha256.new()
@@ -141,7 +164,7 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
     let edit = plasma.Msg { kind: if plan { EDIT_PLAN } else { EDIT }, arg: i }
     let about = if plan { if text.trim() == "" { "How it will be done" } else { count(plasma.counts(plasma.Written { text: text.clone(), from: 0, to: 0 }).words, "word", "words") } } else { count(t.plan.criteria.len(), "criterion", "criteria") }
     items.push(row(plasma.note(about), plasma.Button.new(if plan { if text.trim() == "" { "Write a Plan" } else { "Edit Plan" } } else { "Edit" }, edit)))
-    if mine is .Some(d) { if d.text != d.base {
+    if mine is .Some(d) { if d.is_new() {
         items.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Not saved" } }, plasma.text("What you wrote here isn't saved yet", .Body)] })
         items.push(.Row { space: .Regular, items: [.Press { button: plasma.Button.new("Continue Writing", edit) }, .Press { button: plasma.Button.new("Discard Changes", plasma.Msg { kind: DISCARD, arg: which }) }] })
     } }
@@ -249,6 +272,30 @@ test "what was written stays until it is saved or discarded" {
     assert m.draft(0, false, false) is .None
     on(mut m, plasma.Msg { kind: DISCARD, arg: 1 })
     assert !m.editing && m.drafts.is_empty() && shown_text(m).contains("Build the piston")
+}
+
+test "Save shows the text at once, and what is written after it stays apart until it is saved too" {
+    let m = sample_open()
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    m.wrote(0, true, "Mine")
+    let kept = m.drafts.clone()
+    kept[0].saving = .Some("Mine")
+    m.saves(kept)
+    assert !m.editing && shown_text(m).contains("Mine") && !shown_text(m).contains("isn't saved yet") && !shown_text(m).contains("Build the piston")
+    assert m.rest() == 10 && sample_open().rest() == 60
+    // It is on this device alone still, so whoever signs out is told.
+    assert unsaved(m.drafts, m.board) == "It goes"
+    // Opened again before that is done, and closed: it goes on.
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
+    assert m.drafts[0].saving == .Some("Mine")
+    on(mut m, plasma.Msg { kind: EDIT_PLAN, arg: 0 })
+    m.wrote(0, true, "Mine, and more")
+    on(mut m, plasma.Msg { kind: CANCEL, arg: 0 })
+    assert shown_text(m).contains("isn't saved yet")
+    // Giving that up doesn't give up what was saved.
+    on(mut m, plasma.Msg { kind: DISCARD, arg: 1 })
+    assert m.drafts[0].text == "Mine" && m.drafts[0].saving == .Some("Mine") && !shown_text(m).contains("isn't saved yet")
 }
 
 test "what is written and not saved is named by its ticket, once" {

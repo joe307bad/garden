@@ -7,7 +7,7 @@ namespace garden.mac
 struct Job { kind: u32, what: str }
 
 /// How a job went, with everything as the database has it now. `kind` is `FETCHED` for files.
-struct News { kind: u32, what: str = "", done: garden.team.Done = garden.team.Done { changed: false, reached: true }, model: Option<garden.app.Model> = .None }
+struct News { kind: u32, done: garden.team.Done = garden.team.Done { changed: false, reached: true }, model: Option<garden.app.Model> = .None }
 const FETCHED: u32 = 1000
 /// Only reads the database again.
 const READ: u32 = 1001
@@ -18,8 +18,8 @@ fn work(path: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) ne
         let Job { kind, what } = jobs.recv() catch { _ => return }
         let saves = kind == garden.app.SAVE || kind == garden.app.SAVE_PLAN || kind == garden.app.TAKE_OTHER
         let done = if kind == READ { garden.team.Done { changed: true, reached: true } } else if saves { garden.team.save(path, kind, what) } else { garden.team.act(path, if kind == garden.app.SYNC { garden.app.REFRESH } else { kind }, what) }
-        let kept = saves && done.changed
-        tell(news, News { kind, what, done, model: .Some(load(path)) })
+        let kept = saves && done.changed && done.reached
+        tell(news, News { kind, done, model: .Some(load(path)) })
         // What was typed is safe now, so the team may hear of it as slowly as it likes.
         if kept { let after = garden.team.act(path, garden.app.TICK, ""); tell(news, News { kind: garden.app.TICK, done: after, model: .Some(load(path)) }) }
     }

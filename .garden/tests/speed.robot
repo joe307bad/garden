@@ -68,6 +68,38 @@ What is being written on an iPhone stays while news arrives
     [Tags]    case:garden/speed/place
     News Leaves What Is Being Written Alone    phone
 
+On a Mac, Save shows the ticket within half a second, with a server that takes 5 seconds to answer
+    [Tags]    case:garden/editor/quick    AC-1    AC-4
+    Save Closes The Editor At Once    mac
+
+On a Mac, both versions are kept when somebody else's is still on its way
+    [Tags]    case:garden/editor/quick    AC-2    AC-4
+    Both Versions Are Kept    mac    slow
+
+On a Mac, both versions are kept when the server is away and the app ends meanwhile
+    [Tags]    case:garden/editor/quick    AC-2    AC-4
+    Both Versions Are Kept    mac    away
+
+On a Mac, the last press of Save counts, and what is written after it is kept
+    [Tags]    case:garden/editor/quick    AC-3    AC-4
+    The Last Press Counts    mac
+
+On an iPhone, Save shows the ticket within half a second, with a server that takes 5 seconds to answer
+    [Tags]    case:garden/editor/quick    AC-1
+    Save Closes The Editor At Once    phone
+
+On an iPhone, both versions are kept when somebody else's is still on its way
+    [Tags]    case:garden/editor/quick    AC-2
+    Both Versions Are Kept    phone    slow
+
+On an iPhone, both versions are kept when the server is away and the app ends meanwhile
+    [Tags]    case:garden/editor/quick    AC-2
+    Both Versions Are Kept    phone    away
+
+On an iPhone, the last press of Save counts, and what is written after it is kept
+    [Tags]    case:garden/editor/quick    AC-3
+    The Last Press Counts    phone
+
 *** Keywords ***
 Build The Apps
     Needs A Mac
