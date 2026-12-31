@@ -467,6 +467,10 @@ id = "both"
 name = "When two write at once, both versions are kept until somebody chooses"
 
 [[scenario.case]]
+id = "quick"
+name = "Save closes the editor at once, also when the server is slow or away, and loses nobody's version"
+
+[[scenario.case]]
 id = "page"
 name = "A ticket's page says first what it is and where it stands"
 

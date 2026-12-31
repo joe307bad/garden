@@ -61,9 +61,10 @@ class Mac:
             with sqlite3.connect(self.db) as db:
                 db.execute("INSERT OR REPLACE INTO team VALUES (1, ?, 'x.e30.x', '', '')", (getattr(hub, 'url', hub),))
 
-    def start(self, place, clicks='', words=''):
+    def start(self, place, clicks='', words='', steps=''):
+        """`clicks` are timed, and type `words`; `steps` use the editor."""
         self.stop()
-        env = dict(os.environ, GARDEN_DB=self.db, PLASMA_BEHIND='1', PLASMA_CLICKS=clicks, PLASMA_TYPE=words)
+        env = dict(os.environ, GARDEN_DB=self.db, PLASMA_BEHIND='1', PLASMA_CLICKS=clicks, PLASMA_TYPE=words, PLASMA_EDIT=steps)
         with open(self.log, 'w') as log:
             self.process = subprocess.Popen([os.path.join(self.app, 'Contents/MacOS/Garden'), '--show', place], stderr=log, env=env)
 
@@ -124,11 +125,11 @@ class Phone(Mac):
         os.makedirs(self.folder, exist_ok=True)
         self.db, self.log = os.path.join(self.folder, 'garden.db'), os.path.join(self.folder, 'said.txt')
 
-    def start(self, place, clicks='', words=''):
+    def start(self, place, clicks='', words='', steps=''):
         self.stop()
         if os.path.exists(self.log):
             os.remove(self.log)
-        more = [x for name, x in (('-PlasmaClicks', clicks), ('-PlasmaType', words)) if x for x in (name, x)]
+        more = [x for name, x in (('-PlasmaClicks', clicks), ('-PlasmaType', words), ('-PlasmaEdit', steps)) if x for x in (name, x)]
         self.pid = int(simctl('launch', f'--stderr={self.log}', self.id, self.bundle, '-PlasmaOpen', place, *more).split()[-1])
 
     def runs(self):

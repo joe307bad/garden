@@ -8,7 +8,9 @@ from robot.libraries.BuiltIn import BuiltIn
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import back, device, many, pages, pretend_hub, screen
 
-TRACK_APP, EDIT, SAVE = 29, 21, 22
+TRACK_APP, EDIT, SAVE, EDIT_PLAN, SAVE_PLAN = 29, 21, 22, 31, 32
+WRITTEN_IN = 'blog-003'
+SAVED_WITHIN = 500.0  # milliseconds
 NEWS_WITHIN = 10.0
 LABEL = 'Discard'  # below the text, and only while an editor is open
 SCROLL = {'mac': '0', 'phone': 'scroll'}
@@ -210,9 +212,12 @@ class speed:
     def _seek(self, d, name, says, done, ways):
         """Takes a picture after each of `_ways`, which follow `done` other presses, and keeps the first that says
         all of `says`. Answers how far down it was: where a text stands differs from one version to the next."""
-        at, seen, path = None, [], screen.screen()._picture(name)
+        at, seen, pressed, path = None, [], 0, screen.screen()._picture(name)
         for n in range(ways):
-            now = [l for l in d.wait_for(done + n + 1) if l.startswith('scrolled ')][-1]
+            if pressed >= done + ways:
+                break
+            lines = [l for l in d.wait_for(max(done + n, pressed) + 1) if l.startswith('scrolled ')]
+            now, pressed = lines[-1], len(lines)  # it may be further than this: then the next one is waited for
             if now in seen:
                 break  # the page's end
             seen.append(now)
@@ -253,16 +258,151 @@ class speed:
             d.wait_for(4)
             until = time.time() + NEWS_WITHIN
             while True:
-                with sqlite3.connect(d.db) as db:
+                with sqlite3.connect(d.db, timeout=30) as db:  # the app may be writing, and a busy disk takes seconds
                     tickets = [json.loads(r[0]) for r in db.execute('SELECT ticket FROM tickets')]
                 has = [t['id'] for t in tickets if t['plan'].get('ac') == typed]
                 if has or time.time() > until:
                     break
                 time.sleep(0.2)
             if has != ['blog-003'] or [t for t in tickets if t['id'] == 'blog-003'][0]['name'] != 'Fresh 4 of the blog is quicker':
-                raise AssertionError(f'saved to {has}')
+                raise AssertionError(f'saved to {has}. The app said {d.said()[-12:]}')
             # The page shows it too, which has the saved text in another place than the editor.
             self._seek(d, f'writing-{kind}-saved', [typed], 4, len(down))
+        finally:
+            d.stop()
+            hub.close()
+
+    # Saving, with a server that is slow or away. All of it on the plan of one ticket.
+
+    def _plan(self, d):
+        with sqlite3.connect(d.db, timeout=30) as db:
+            return json.loads(db.execute('SELECT ticket FROM tickets WHERE id = ?', (WRITTEN_IN,)).fetchone()[0])['plan']['text']
+
+    def _drafts(self, d):
+        try:
+            with open(d.db + '.drafts.json') as f:
+                return [x for x in json.load(f)['drafts'] if x['ticket'] == WRITTEN_IN]
+        except FileNotFoundError:
+            return []
+
+    def _others(self, d):
+        return [x['text'] for x in self._drafts(d) if x['other']]
+
+    def _until(self, d, what, get, want, seconds=45):
+        until, got = time.time() + seconds, None
+        while time.time() < until:
+            got = get()
+            if got == want:
+                return
+            time.sleep(0.2)
+        said = [l for l in d.said() if not l.startswith(('click ', 'scrolled '))][-5:]
+        raise AssertionError(f'{what}: {got!r}, not {want!r}. The app said {said}')
+
+    def _hub_plan(self, hub):
+        row = hub.rows.get(('tickets', WRITTEN_IN))
+        return json.loads(row['ticket'])['plan']['text'] if row else None
+
+    def _somebody_writes(self, d, hub, text):
+        """Somebody else saves the same plan, and the server has it; this device wasn't told."""
+        with sqlite3.connect(d.db, timeout=30) as db:
+            t = json.loads(db.execute('SELECT ticket FROM tickets WHERE id = ?', (WRITTEN_IN,)).fetchone()[0])
+        t['plan']['text'] = text
+        hub.put('tickets', WRITTEN_IN, {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'ticket': json.dumps(t)})
+
+    def _number(self, d):
+        with sqlite3.connect(d.db) as db:
+            return [r[0] for r in db.execute('SELECT id FROM tickets ORDER BY at, id')].index(WRITTEN_IN)
+
+    def _presses(self, d, rounds=1, before_save=None):
+        n = self._number(d)
+        return ','.join(f'1500 {EDIT_PLAN} {n},{d.least + 400} type 0,{before_save or d.least + 400} {SAVE_PLAN} {n}' for _ in range(rounds))
+
+    def _saves_took(self, d, count):
+        lines = [l.split() for l in d.wait_for(count) if l.startswith('click ')]
+        saves = [l for l in lines if l[1] == str(SAVE_PLAN)]
+        if [l for l in saves if l[4] != 'drawn']:
+            raise AssertionError(f'a save changed nothing on the page: {saves}')
+        took = [float(l[3]) / 1000 for l in saves]
+        logger.info(f'Save showed the ticket after {", ".join(f"{t:.0f}" for t in took)} ms')
+        logger.console(f'\nSave: {", ".join(f"{t:.0f}" for t in took)} ms')
+        if max(took) > SAVED_WITHIN:
+            raise AssertionError(f'Save took {max(took):.0f} ms, over {SAVED_WITHIN:.0f}')
+
+    @keyword
+    def save_closes_the_editor_at_once(self, kind):
+        """Also with a server that takes 5 seconds for each answer, which gets the text when it can."""
+        d, hub, mine = self._device(kind), pretend_hub.Hub(delay=5.0), 'Everybody pays at the door'
+        try:
+            d.fill(hub)
+            calm()
+            was = self._plan(d)
+            d.start(f'track/{WRITTEN_IN}', self._presses(d), mine)
+            self._saves_took(d, 3)
+            if self._plan(d) != was:
+                raise AssertionError('the server had answered already, so this shows nothing')
+            self._look(d, f'saved-{kind}-at-once', [mine], [LABEL, 'saved yet'])
+            self._until(d, 'the plan on this device', lambda: self._plan(d), mine)
+            self._until(d, 'the plan on the server', lambda: self._hub_plan(hub), mine)
+            self._until(d, 'drafts that are left', lambda: self._drafts(d), [])
+            # Again and again, whatever is being sent meanwhile.
+            d.start(f'track/{WRITTEN_IN}', self._presses(d, 8), mine + ', and leaves')
+            self._saves_took(d, 24)
+            self._until(d, 'the plan on the server', lambda: self._hub_plan(hub), mine + ', and leaves')
+        finally:
+            d.stop()
+            hub.close()
+
+    @keyword
+    def both_versions_are_kept(self, kind, how):
+        """`slow`: somebody else's version is on its way when Save is pressed. `away`: the server can't be reached,
+        and the app ends before it can."""
+        d, hub, mine, theirs = self._device(kind), pretend_hub.Hub(delay=5.0 if how == 'slow' else 0.0), 'Everybody pays at the door', 'Nobody pays before noon'
+        try:
+            d.fill(hub)
+            hub.away = how == 'away'
+            d.start(f'track/{WRITTEN_IN}', self._presses(d, before_save=2500), mine)
+            d.wait_for(2)
+            self._somebody_writes(d, hub, theirs)
+            self._saves_took(d, 3)
+            self._look(d, f'both-{kind}-{how}-saved', [mine], [LABEL, theirs])
+            if how == 'away':
+                time.sleep(3)
+                if self._plan(d) == mine:
+                    raise AssertionError('it was saved before the server said what others changed')
+                d.stop()
+                hub.away = False
+                d.start(f'track/{WRITTEN_IN}')
+            self._until(d, 'the plan on this device', lambda: self._plan(d), mine)
+            self._until(d, 'the version kept beside it', lambda: self._others(d), [theirs])
+            self._until(d, 'the plan on the server', lambda: self._hub_plan(hub), mine)
+            time.sleep(1.5)
+            # On an iPhone the saved text is below what fits: the first picture showed it.
+            self._look(d, f'both-{kind}-{how}', ['Somebody else changed', theirs, 'Use This Instead', 'Keep Mine'] + ([mine] if kind == 'mac' else []), [LABEL])
+        finally:
+            d.stop()
+            hub.close()
+
+    @keyword
+    def the_last_press_counts(self, kind):
+        """Save is pressed twice at once, then again with more, and then more is written: all before the server answers."""
+        d, hub = self._device(kind), pretend_hub.Hub(delay=5.0)
+        try:
+            d.fill(hub)
+            was, n = self._plan(d), self._number(d)
+            edit, save = f'message {EDIT_PLAN} {n}', f'message {SAVE_PLAN} {n}'
+            d.start(f'track/{WRITTEN_IN}', steps=';;'.join([edit, 'end', 'type  First', save, save, edit, 'end', 'type  Second', save, edit, 'end', 'type  Third']))
+            mine = lambda: [x['text'] for x in self._drafts(d) if not x['other']]
+            self._until(d, 'what the editor holds', mine, [was + ' First Second Third'])
+            if self._plan(d) != was:
+                raise AssertionError('the server had answered already, so this shows nothing')
+            self._until(d, 'the plan on this device', lambda: self._plan(d), was + ' First Second')
+            self._until(d, 'the plan on the server', lambda: self._hub_plan(hub), was + ' First Second')
+            if mine() != [was + ' First Second Third'] or self._others(d):
+                raise AssertionError(f'the drafts are {self._drafts(d)}')
+            # The app ends, and what wasn't saved is there still.
+            d.start(f'track/{WRITTEN_IN}')
+            time.sleep(4)
+            self._look(d, f'twice-{kind}', ['saved yet', 'Continue Writing'])
         finally:
             d.stop()
             hub.close()
