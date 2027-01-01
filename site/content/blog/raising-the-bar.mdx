@@ -1,0 +1,71 @@
+---
+title: "Raising the bar on software"
+date: "2026-12-31"
+description: "Testing used to be expensive, and reading the code used to be how we trusted it. Both are changing. What is left is what goes in, what comes out, and who owns it."
+---
+
+Most teams know what good software would take. They know which flows nobody tests, which screen is slow, and which form falls apart with a screen reader. They left those things for later because later was cheaper.
+
+That sum has changed, and the bar should change with it.
+
+## Testing used to be expensive
+
+A good end-to-end test starts the real program, does what a person does and looks at what they would see. Writing one took an afternoon. Keeping it alive took many more, as every redesign broke it. So teams made a sensible bargain: many small tests that were cheap to write, a few big ones for the flows that earn the money, and a person clicking around before a release.
+
+An agent writes that test in minutes, and mends it when the screen changes. It doesn't get bored on the fortieth edge case. What you pay for now is the machine that runs it, and the thought about what is worth proving.
+
+The bargain was made for a price that no longer holds. "We don't have time to test that" was true for most of our careers. Now it is mostly a habit.
+
+## If we stop looking at the code, look at what goes in and what comes out
+
+We are hurtling towards not reading the code. You may not like it, and there are places where somebody still must. But agents write more in a day than a team can review in a week, and skimming two thousand lines only feels like control.
+
+If the middle goes dark, the two ends have to be bright.
+
+**What goes in** is intent: what this is for, what people will see, and what must be true when it is done. **What comes out** is behaviour: what the program did, on which commit, with pictures of it.
+
+Most teams have both, scattered. The intent is in a chat, a ticket and somebody's head. The results are in a log that is deleted after thirty days. Nobody can lay one beside the other.
+
+That is the job Garden does. It keeps the two ends together:
+
+| | In Garden |
+|---|---|
+| **Input** | A ticket with its goal, mockups and numbered acceptance criteria, and the use cases it changes |
+| **Output** | Test results, screenshots, videos and measurements, each with the commit it is from |
+| **Between them** | A tag in the test, such as `case:shop/checkout/pay` or `AC-2` |
+
+So "does paying by card work?" has one place to look. You find the sentence that says what should happen, the test that proves it, and a video of it happening. When the code changes, [old results stop counting](/docs/tickets/#stale-results), and you see what has to be shown again.
+
+## The implementation doesn't matter. The experience does.
+
+Nobody who uses your software has ever seen its architecture. They have waited for it. They have typed an apostrophe in their own surname and been told it was invalid.
+
+That doesn't make code quality worthless. Tidy code is easier to change, for agents too. But it is a means, and for years we reviewed the means because it was the part we could see. An agent can replace a module before lunch. What has to survive is what the person in front of it gets, and that is more than the happy path:
+
+- **Performance.** Slow is a bug that nobody files. Give it a number and a limit, and [hold every change to it](/docs/limits/).
+- **Edge cases.** The declined card, the empty list, the lost connection, the second click. These used to be cut first, because each took a test of its own. Each still does, and the test is now cheap.
+- **Accessibility.** Can it be used from a keyboard? Does every button have a name? Does it hold up with large text? These have answers that a test can give, so they belong among the criteria and not in an audit next year.
+
+Write these down as things that must be true, and they get built like everything else. Leave them out, and an agent will do exactly what you asked for.
+
+## For the engineers who own the product
+
+Most tools for planning work are made for the product: roadmaps, boards, what ships in which quarter. They are good at saying what was decided. They know little about whether it works, and a card moves to Done because somebody dragged it there.
+
+Garden is for another person: the product engineer, who talks to users, decides what good looks like, and stays with it after it ships. Agents give that person the output of a team. What they lack is a way to keep quality in their own hands while moving that fast.
+
+So Garden is built around small steps, each one finished:
+
+1. Pick one thing that should be better for the people who use it.
+2. Write what must be true when it is.
+3. Let an agent build it and prove it.
+4. Look at the evidence, and decide.
+5. Keep the proof, so that the next change can't quietly undo it.
+
+Each round leaves the product a little better and the list of things you can rely on a little longer. That is what lets you go faster the next time.
+
+## Serious software
+
+Serious doesn't mean big, or slow to make. It means that somebody decided what it should be like to use, and can show that it is.
+
+That used to take a large team and a lot of patience. It now takes an engineer who cares, a few agents, and the discipline to ask for proof. [Start with one ticket](/docs/quick-start/).

@@ -7,6 +7,7 @@
 ///     <Cards> <Card href="/docs/" title="…"> … </Card> </Cards>
 ///     <Bars record="plasma" benchmark="memory" title="…" />  medians from docs/records, with the day
 ///     <UseCases />                                          what must work, from .garden, and which have a test
+///     <Pair> <Shot … /> <Shot … /> </Pair>                 a Mac picture with a phone in front of its corner
 ///     <Hero> … </Hero>                                      the top of the front page
 namespace site
 
@@ -41,7 +42,7 @@ pub fn check(page: str, blocks: Vec<Block>, kit: Kit, inside: str = "") fails { 
         match b {
             .Part { name, attrs, inner } => {
                 let (may, must): (Vec<str>, Vec<str>) = match name {
-                    "Note" | "Warning" | "Cards" | "UseCases" | "Hero" => ([], [])
+                    "Note" | "Warning" | "Cards" | "UseCases" | "Hero" | "Pair" => ([], [])
                     "Shot" => (["narrow"], ["src", "alt"])
                     "Figure" => ([], ["src", "alt"])
                     "Card" => ([], ["href", "title"])
@@ -70,6 +71,7 @@ fn part(name: str, attrs: Vec<(str, str)>, inner: Vec<Block>, kit: Kit, mut v: w
         "Note" => holding("aside", "note", "", "", inner, kit, mut v)
         "Warning" => holding("aside", "note note--warning", "Careful", "", inner, kit, mut v)
         "Hero" => holding("div", "hero", "", "", inner, kit, mut v)
+        "Pair" => holding("div", "pair", "", "", inner, kit, mut v)
         "Cards" => holding("div", "cards", "", "", inner, kit, mut v)
         "Card" => holding("div", "card", attr_of(attrs, "title") ?? "", attr_of(attrs, "href") ?? "", inner, kit, mut v)
         "Shot" => {

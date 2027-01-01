@@ -12,7 +12,7 @@ namespace site
 
 const ORIGIN: str = "https://garden.joebad.com"
 const REPO: str = "https://github.com/joe307bad/garden"
-const TAGLINE: str = "Raise the bar for software that agents write"
+const TAGLINE: str = "Build serious software"
 /// The docs' sections, in order. A page in none of them is refused.
 const GROUPS: [str; 5] = ["Start", "Working with Garden", "Teams and servers", "Under the hood", "Reference"]
 
@@ -30,7 +30,7 @@ fn header(here: str, mut v: web.View<web.NoMsg>) {
     v.a("#main") { v => v.class("skip"); v.text("Skip to the page") }
     v.header { v =>
         v.class("top")
-        v.a("/") { v => v.class("brand"); v.aria_label("Garden's front page"); leaf(mut v); v.span { v => v.text("Garden") } }
+        v.a("/") { v => v.class("brand"); v.aria_label("Garden's front page"); leaf(mut v) }
         v.nav { v =>
             v.class("top__links")
             v.aria_label("Site")

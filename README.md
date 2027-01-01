@@ -2,7 +2,7 @@
 
 # Garden
 
-**Your agents say it's done. Garden knows.**
+**Build serious software**
 
 Garden holds the plan for each piece of work, the gates it must pass, and the evidence that it did. Agents do the work, over MCP. Garden works out the gates from test results, at the exact commit you are about to merge. You follow it in a native Mac and iPhone app.
 
@@ -10,7 +10,7 @@ Garden runs nothing and never takes an agent's word.
 
 [Quick start](site/content/docs/quick-start.mdx) · [Docs](site/content/docs/index.mdx) · [Blog](site/content/blog) · [Working on Garden](CONTRIBUTING.md)
 
-![Garden for Mac](docs/shots/garden-mac-scenario.png)
+<p><img src="docs/shots/garden-mac-results.png" width="74%" alt="Garden for Mac: use cases, and the screenshots from a test"> <img src="docs/shots/garden-phone-results.png" width="23%" alt="The same result on an iPhone"></p>
 
 ## Raising the bar
 
