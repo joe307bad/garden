@@ -25,7 +25,7 @@ wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)
 
 openssl rand -hex 24 > "$work/password"; "$pg/initdb" -D "$work/pg" -U postgres -A scram-sha-256 --pwfile "$work/password" >/dev/null
 # Ports of its own, so that several of these can run at once.
-at=$((20000 + $$ % 3000 * 4)); dbport=$at hubport=$((at + 1)) otherport=$((at + 2)) kcport=$((at + 3))
+at=$(python3 "$here/ports.py" $$); dbport=$at hubport=$((at + 1)) otherport=$((at + 2)) kcport=$((at + 3))
 "$pg/pg_ctl" -w -D "$work/pg" -l "$work/pg.log" -o "-p $dbport -c wal_level=logical -c listen_addresses=127.0.0.1 -k $work" start >/dev/null
 PGPASSWORD=$(cat "$work/password") "$pg/psql" -q -h 127.0.0.1 -p $dbport -U postgres -v ON_ERROR_STOP=1 < "$root/garden/hub/schema.sql"
 export SYNC_DATABASE="postgres://postgres:$(cat "$work/password")@127.0.0.1:$dbport/postgres" SYNC_KEY=$(openssl rand -hex 32) SYNC_AUDIENCE=garden SYNC_HOST=127.0.0.1 SYNC_PORT=$hubport SYNC_RULES="$root/garden/hub/rules.yaml"

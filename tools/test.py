@@ -6,9 +6,14 @@ what was built to itself, so none is in another's way.
 usage, from the checkout that is tested, in a turn that Garden gave (start_run):
   GARDEN_TURN=... GARDEN_DB=... GARDEN_BIN=... python3 tools/test.py --listener FILE:5 --out FOLDER [--at-once 8] [--speed]
                                                                     [--only WORD]
-Each group leaves a FOLDER/GROUP/output.xml for add_evidence.
+Each group leaves a FOLDER/GROUP/output.xml for add_evidence. At the end each test that was to run is looked for in
+them: one that isn't there failed, whatever became of its group. It ends with 0 only if none failed.
+
+  python3 tools/test.py --plan [--speed]     says which group runs which test
+  python3 tools/test.py --verdict FOLDER     says again how a run ended
 """
-import argparse, glob, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import xml.etree.ElementTree as xml
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip())
@@ -75,6 +80,27 @@ def groups(speed, only):
     return out
 
 
+def verdict(out):
+    """How a run ended: what was to run is in plan.json, and only what its group wrote down in full counts. Gives the
+    lines to print, and whether all is well."""
+    with open(os.path.join(out, 'plan.json')) as f:
+        planned = json.load(f)
+    passed, skipped, bad = 0, 0, []
+    for name, _, tests in planned:
+        try:
+            found = [(t.get('name'), t.find('status').get('status')) for t in xml.parse(os.path.join(out, name, 'output.xml')).iter('test')]
+        except (OSError, xml.ParseError, AttributeError):
+            bad += ['%s: %s (its group left no whole result)' % (name, t) for t in tests]
+            continue
+        for t in tests:
+            how = [s for n, s in found if n == t]
+            if how == ['PASS']: passed += 1
+            elif how == ['SKIP']: skipped += 1
+            else: bad.append('%s: %s (%s)' % (name, t, 'it never ran' if not how else 'failed' if len(how) == 1 else 'ran %d times' % len(how)))
+    count = sum(len(g[2]) for g in planned)
+    return ['%d tests in %d groups: %d passed, %d failed, %d skipped' % (count, len(planned), passed, len(bad), skipped)] + ['  FAILED  ' + b for b in bad], count > 0 and not bad
+
+
 def copy(at, built):
     """A checkout of its own, as it is here with what isn't committed yet, with `built` of what was built."""
     subprocess.run(['git', 'clone', '-q', '--no-local', '--depth', '1', 'file://' + ROOT, at], check=True)
@@ -124,11 +150,27 @@ def build(out, copies):
 
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument('--listener'), a.add_argument('--out', required=True), a.add_argument('--at-once', type=int, default=8)
+    a.add_argument('--listener'), a.add_argument('--out'), a.add_argument('--at-once', type=int, default=8)
     a.add_argument('--speed', action='store_true'), a.add_argument('--only', default='')
+    a.add_argument('--plan', action='store_true'), a.add_argument('--verdict')
     a = a.parse_args()
+    if a.plan:
+        for name, _, tests in groups(a.speed, a.only):
+            print(name + ''.join('\n    ' + t for t in tests))
+        return
+    if a.verdict:
+        lines, well = verdict(a.verdict)
+        print('\n'.join(lines))
+        sys.exit(0 if well else 1)
+    if not a.out:
+        sys.exit('test: --out says where the results go')
     out, begun = os.path.abspath(a.out), time.time()
     os.makedirs(out, exist_ok=True)
+    planned = groups(a.speed, a.only)
+    for g in planned:  # a result of an earlier run must not count for this one
+        shutil.rmtree(os.path.join(out, g[0]), ignore_errors=True)
+    with open(os.path.join(out, 'plan.json'), 'w') as f:
+        json.dump(planned, f, indent=1)
     copies = tempfile.mkdtemp(prefix='garden-tests-')
     pool_ = os.path.join(copies, 'phones')
     first = ThreadPoolExecutor(1).submit(phones, pool_)
@@ -162,19 +204,20 @@ def main():
         print('%4d s  %-18s %s' % (time.time() - start, name, count[-1] if count else 'NOTHING RAN: ' + said[-300:]), flush=True)
         for l in re.findall(r'^.*\| FAIL \|', said, re.M)[:-1]:
             print('          ' + l, flush=True)
-        return bool(count)
 
     try:
         with ThreadPoolExecutor(1 if a.speed else a.at_once) as pool:
-            ran = list(pool.map(run, [g for g in groups(a.speed, a.only) if not g[0].endswith('-soon')]))
+            list(pool.map(run, [g for g in planned if not g[0].endswith('-soon')]))
         with ThreadPoolExecutor(1 if a.speed else 3) as pool:
-            ran += list(pool.map(run, [g for g in groups(a.speed, a.only) if g[0].endswith('-soon')]))
+            list(pool.map(run, [g for g in planned if g[0].endswith('-soon')]))
     finally:
         for made in glob.glob(pool_ + '/*/*'):
             subprocess.run(['xcrun', 'simctl', 'delete', os.path.basename(made)])
         shutil.rmtree(copies, ignore_errors=True)
     print('all of it took %d s; results: %s/*/output.xml' % (time.time() - begun, out))
-    sys.exit(0 if all(ran) else 1)
+    lines, well = verdict(out)
+    print('\n'.join(lines))
+    sys.exit(0 if well else 1)
 
 
 if __name__ == '__main__':

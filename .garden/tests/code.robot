@@ -1,6 +1,7 @@
 *** Settings ***
 Documentation     What can be seen in Garden's code, without an app or a window.
 Resource          steps/garden.resource
+Library           steps/teamwork.py
 
 *** Test Cases ***
 A sidebar has three levels, and the main views are tabs on an iPhone
@@ -21,3 +22,26 @@ No Swift, Objective-C or C is involved
     [Tags]    case:garden/apps/only-blood
     ${out}=    In The Checkout    find    garden    -name    *.swift    -o    -name    *.m    -o    -name    *.mm    -o    -name    *.c    -o    -name    *.h
     Should Be Empty    ${out}
+
+A full run has every test once, and none of those of 2026-12-30 is gone
+    [Documentation]    Robot itself says which tests there are; tools/test.py says which it runs.
+    [Tags]    case:garden/tests/side-by-side    AC-1
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    plan
+    Picture Of    A full run has every test once    tests-plan    What was checked    ${said}
+
+A group that didn't finish or is missing counts as failed
+    [Tags]    case:garden/tests/side-by-side    AC-3
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    missing
+    Picture Of    A group that didn't finish or is missing counts as failed    tests-missing    What was checked    ${said}
+
+Tests that run at the same time have their own ports, folders and containers
+    [Tags]    case:garden/tests/side-by-side    AC-4
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    ports
+    Picture Of    Tests that run at the same time have their own ports, folders and containers    tests-ports    What was checked    ${said}
+
+How long a full run took before and takes now is written down
+    [Tags]    case:garden/tests/side-by-side    AC-5
+    ${said}=    Get File    ${ROOT}/.garden/tests/README.md
+    Should Contain    ${said}    34 minutes
+    Should Contain    ${said}    How long a full run takes
+    Should Match Regexp    ${said}    side by side \\| \\d+ \\| \\d+ minutes

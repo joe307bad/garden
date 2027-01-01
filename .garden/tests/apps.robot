@@ -6,6 +6,7 @@ Library           steps/screen.py
 Library           steps/dots.py
 Library           steps/agent.py
 Library           steps/lines.py
+Library           steps/teamwork.py
 Suite Setup       Build The Apps
 Suite Teardown    Delete iPhone
 
@@ -90,6 +91,13 @@ A ticket's page says that main has moved, in both apps
     Open iPhone At    track/go
     iPhone Should Say    iphone-main-moved    It sells    Main has moved to    merge main
     [Teardown]    Run Keywords    Terminate Process    ${app}    AND    iPhone Uses    ${DB}
+
+An iPhone that is lent to a test has nothing of the test before it
+    [Tags]    case:garden/tests/side-by-side    AC-2    AC-4
+    Create Directory    ${OUTPUT DIR}/shots
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    iphone    ${PHONE}    ${OUTPUT DIR}/shots
+    Log    <img src="shots/iphone-lent-used.png" width="300px"> <img src="shots/iphone-lent-again.png" width="300px">    html=True
+    Picture Of    An iPhone that is lent to a test has nothing of the test before it    tests-iphone    What was checked    ${said}
 
 The gear on a Mac opens Settings, where the team's button was
     [Tags]    case:garden/apps/settings    AC-1    AC-2

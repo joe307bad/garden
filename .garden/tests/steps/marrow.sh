@@ -8,7 +8,7 @@ kind=${1:-container} tries=60; [ "$kind" != vm ] || [ -e /dev/kvm ] || tries=120
 root=$(cd "$(dirname "$0")/../../.." && pwd); 
 work=$(mktemp -d); export MARROW_DIR="$work/state" GARDEN_INSTANCE=test
 marrow() { "${MARROW:-$root/target/bin/marrow}" "$@"; }
-M="garden-test-$$-marrow"; port=$((10000 + $$ % 2700 * 8)); url="http://127.0.0.1:$port"; mkdir -p "$work/away"; cd "$work/away"
+M="garden-test-$$-marrow"; port=$(python3 "$root/.garden/tests/steps/ports.py" $$); url="http://127.0.0.1:$port"; mkdir -p "$work/away"; cd "$work/away"
 trap 'set +e; docker rm -fv "$M" >/dev/null 2>&1; docker volume rm "$M" "$M-disk" "$M-backups" >/dev/null 2>&1; docker rmi "$M" "$M-system" >/dev/null 2>&1; rm -rf "$work"' EXIT
 fail() { echo "FAILED: $1"; docker logs --tail 15 "$M" 2>&1 || true; exit 1; }
 # The hub's own file, under another name and address.

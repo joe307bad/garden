@@ -1,0 +1,113 @@
+An agent plans an application and a ticket, and people see it
+A plan edited as a file, or in Garden, is the same in both
+A bad call is explained, and changes nothing
+Several agents work at once without losing anything
+Agents write while others read, and nobody is turned away
+While tests run, everybody sees which step they are at
+An agent says which gate of which ticket it is working on, and everybody sees it
+The Mac app replaces itself with a newer release, and with nothing else
+A window is recorded while the screen is locked
+Each run keeps the listener of the Garden that started it, whichever other versions are open
+What an application needs is installed, and what can't be is said before a run starts
+An agent in the wrong folder, or on an older branch, wipes no results
+A Robot run is recorded at its commit, with its pictures, and a failure says why
+Anything can be renamed, and tests tagged with an old id still count
+Gates count only results from the newest commit
+A ticket keeps its gates while other branches run the same tests, or don't have them
+A benchmark is a gate with a number and a limit
+One version of an application runs at a time, and a turn ends with its agent
+Agents hear when to give a turn up, and who waits for it
+A turn that nobody uses passes to the next agent, and its holder hears it
+An agent that stops asking holds nobody up, and keeps its place
+The Mac app opens as people get it, sealed in its sandbox
+The Mac app shows applications and tickets
+An outline turns around the dot of a gate that an agent is working on, in the open Mac app
+An outline turns around the dot on an iPhone too, and stands still for people who reduce motion
+Track, clicked while one of its tickets shows, leads to Track itself
+Settings opens on a Mac, with its pages in a sidebar
+Settings opens on an iPhone, and each row of its list opens that page
+Applications on an iPhone still open from their own list
+The iPhone app stays open while it reads and writes beside the page
+On an iPhone the title has room above it, in line with the dot and Refresh
+Every screen follows the guidelines on an iPhone, at any text size
+On a Mac, the dot under PR opens the ticket's pull request
+On an iPhone, the dot under PR opens the ticket's pull request
+A ticket is marked as merged from its menu on a Mac, and the filter shows it
+A ticket is marked as merged by dragging it to the left on an iPhone
+On a Mac, Back returns to where a page was left, and Forward too
+On a Mac, a page visited twice has a place for each visit, and a page that is opened starts at its top
+On a Mac, Back shows the end of a page that got shorter meanwhile
+On an iPhone, Back returns to where a page was left, also when it was drawn again meanwhile
+On an iPhone, Back shows the end of a page that got shorter meanwhile
+It builds for a real iPhone
+A sidebar has three levels, and the main views are tabs on an iPhone
+The dot of a gate about the pull request opens it, however the gate stands
+No Swift, Objective-C or C is involved
+The ticket's page says first what it is and where it stands
+The editor looks as EasyMDE does
+Every tool does its work, and pressed again takes it back
+A table and a line are put in, and code around several lines
+EasyMDE's keys work on a Mac, and changes are taken back one at a time
+Lists go on with Return, end on an empty item, and Tab moves an item
+A preview shows what the saved page will, beside the text or in its place
+It fills the window or the screen, and leaves again
+What is typed survives leaving the page and the end of the app
+Saving keeps every letter, touched or not
+When two write at once, both versions are kept until somebody chooses
+Links and the pull request open in the browser
+The ID, and the ID with the title, are copied with one click
+The page shows all that Markdown can say
+Every button has a name, and nothing is cut at any text size
+A first sign-in gives a person an organization with a team in it, and older teams keep everything
+People make organizations and teams in the app, and rename them
+Somebody invited by name is in the team once they accept
+A device changes from team to team, and nothing of one is left in the other
+Somebody taken out of a team is refused at once, and stays in their others
+Only owners manage an organization, and it always has one
+A deleted team is gone from the server
+An agent's machine works in the team it was given
+The Teams page works on a Mac and an iPhone
+Agents reach the server over HTTPS, and refuse one that nobody vouches for
+The iPhone app reaches the server over HTTPS
+An agent on Windows plans work with garden mcp
+The apps connect with an address and a sign-in, and no key
+A new cloud machine gives a link, and goes on once somebody has signed in with it
+A sign-in goes on when the server answers badly for a moment
+A first sign-in gives a person a team of their own, which others can't see into
+Changing the server asks first, then leaves nothing of the old one
+What an agent does shows in both apps within 10 seconds
+A machine that was signed out is refused, and the others keep working
+With the server down, work goes on and is sent later
+One script on a clean machine with Docker starts Garden and Keycloak, ready to sign in
+Running the script again updates the server and keeps its data
+The site's instructions are enough to host Garden
+One downloaded file runs the server on a clean Linux machine
+The server starts again by itself, with nothing lost
+The same setup works over a private network
+One downloaded file runs the server on Windows, which starts it again by itself
+Every page of the Mac app shows within a tenth of a second
+Every page of the iPhone app shows within a tenth of a second
+On a Mac, Back to the end of 200 tickets shows within a tenth of a second
+On an iPhone, Back to the end of 200 tickets shows within a tenth of a second
+The Mac app is as quick with a server that takes 5 seconds to answer
+The Mac app is as quick without a network
+The iPhone app is as quick with a server that takes 5 seconds to answer
+The iPhone app is as quick without a network
+A page on a Mac opens before its pictures, and each appears when it arrives
+A page on an iPhone opens before its pictures, and each appears when it arrives
+A row, a dot and a fold on a Mac can be pressed as soon as they show
+News shows on a Mac within 10 seconds, and nobody loses their place
+News shows on an iPhone within 10 seconds, and nobody loses their place
+What is being written on a Mac stays while news arrives
+What is being written on an iPhone stays while news arrives
+Agents on Linux and a Mac work with the same server
+An agent on Linux and one on a Mac each hand in a result with a screenshot
+A team's Gardens share what they know, and a stranger sees nothing
+People sign in, and each sees only their own team
+Nothing is lost while the hub is away or restarts
+One file boots the hub on Marrow, and it loses nothing
+The hub comes back after its machine restarts
+A renamed application's code still builds
+An agent's step shows in the open apps of its team within ten seconds, and goes away as soon
+A ticket marked as merged in one app leaves the list in the others within ten seconds
+The real apps join a team, sign in, and show what others add

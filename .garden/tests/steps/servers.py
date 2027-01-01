@@ -32,6 +32,9 @@ WINDOWS = platform.system() == 'Windows'
 
 
 def free_port():
+    if not WINDOWS:
+        from ports import lend  # only here: a machine that takes part in a test may have this file alone
+        return lend(os.getpid())
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]

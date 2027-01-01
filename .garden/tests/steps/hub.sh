@@ -4,7 +4,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/../../.." && pwd); hub="$root/garden/hub/hub.sh"
 work=$(mktemp -d); export HUB="garden-test-$$" GARDEN_HUB_DIR="$work/hub"
-port=$((10000 + $$ % 11000 * 2)); mkdir -p "$work/shop" "$work/away"; cd "$work/shop"
+port=$(python3 "$root/.garden/tests/steps/ports.py" $$); mkdir -p "$work/shop" "$work/away"; cd "$work/shop"
 trap 'docker rm -fv "$HUB-early" "$HUB-sync" "$HUB-db" >/dev/null 2>&1; docker volume rm "$HUB-db" >/dev/null 2>&1; docker network rm "$HUB" >/dev/null 2>&1; docker rmi "$HUB-sync" >/dev/null 2>&1; rm -rf "$work"' EXIT
 fail() { echo "FAILED: $1"; docker logs --tail 5 "$HUB-sync" 2>&1 || true; exit 1; }
 has() { case "$1" in *"$2"*) ;; *) fail "expected \"$2\" in: $1" ;; esac; }
