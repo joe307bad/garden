@@ -431,7 +431,11 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus-visible { opacity: 1; text-dec
 .note__title { font-weight: 650; }
 .note--warning { border-left-color: #d98a2b; background: color-mix(in srgb, #d98a2b 10%, var(--bg)); }
 .cases { border-bottom: 1px solid var(--line); }
-.cases summary { display: flex; justify-content: space-between; gap: 1rem; padding: .65rem .2rem; cursor: pointer; font-weight: 600; }
+.cases summary { display: flex; gap: .7rem; padding: .65rem .2rem; cursor: pointer; font-weight: 600; }
+.cases summary::-webkit-details-marker { display: none; }
+.cases summary::before { content: "\203A"; color: var(--faint); font-weight: 400; }
+.cases[open] summary::before { transform: rotate(90deg); }
+.cases__count { margin-left: auto; }
 .cases__count, .case__planned { color: var(--soft); font-weight: 400; font-size: .88rem; white-space: nowrap; }
 .case--tested::marker { content: "\2713\00a0"; color: var(--accent); }
 
