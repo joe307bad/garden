@@ -4,7 +4,9 @@
 
 **Build serious software**
 
-Garden holds the plan for each piece of work, the gates it must pass, and the evidence that it did. Agents do the work, over MCP. Garden works out the gates from test results, at the exact commit you are about to merge. You follow it in a native Mac and iPhone app.
+The purpose of Garden is to make iterative software design with agents a fluid, reliable and observable process.
+
+It holds the plan for each piece of work, the gates it must pass, and the evidence that it did. Agents do the work, over MCP. Garden works out the gates from test results, at the exact commit you are about to merge. You follow it in a native Mac and iPhone app.
 
 Garden runs nothing and never takes an agent's word.
 
