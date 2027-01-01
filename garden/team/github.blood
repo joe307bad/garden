@@ -86,6 +86,21 @@ pub fn pull_commits(pr: str, token: str) -> Commits needs { std.sys.Net, std.sys
     Commits { head: p.head.sha.clone(), merged: if p.merged { p.merge_commit_sha ?? "" } else { "" } }
 }
 
+@derive(std.Json)
+struct Compared { base_commit: Head = Head {}, behind_by: u64 = 0 }
+
+/// The newest commit of the main branch of the repository that the pull request `pr` is in, and whether `head` lacks
+/// any of that branch's commits.
+pub fn main_beside(pr: str, head: str, token: str) -> (str, bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let (repo, _) = pull_of(pr) ?? fail garden.records.Error { why: "$pr isn't a GitHub pull request's address" }
+    if !plain_part(head, false) { fail garden.records.Error { why: "`$head` isn't a commit" } }
+    // For GitHub, HEAD is the main branch, whatever its name is.
+    let said = ask_github("/repos/$repo/compare/HEAD...$head?per_page=1", false, token)?
+    let c = std.json.decode<Compared>(said) catch { _ => fail garden.records.Error { why: "GitHub's answer about $head and the main branch can't be read" } }
+    if c.base_commit.sha.len() != 40 { fail garden.records.Error { why: "GitHub named no newest commit of the main branch of $repo" } }
+    (c.base_commit.sha.clone(), c.behind_by > 0)
+}
+
 /// A pull request's repository and number, from its address.
 pub fn pull_of(pr: str) -> Option<(str, str)> {
     let start = "https://github.com/"

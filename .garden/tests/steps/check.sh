@@ -366,6 +366,27 @@ M
     told "It passes on main at $at, which has $head" "$(garden ticket go | grep passed:)"
     # A failure on main after that isn't the pull request's: a pass at a commit that has it still counts.
     git commit -q --allow-empty -m later; ran FAIL "broken later"; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null; has "$(garden tickets)" "go): 4 of 4 gates" ;;
+  moved) # Main went on after a branch's tests passed there.
+    shop; git checkout -q -b other; git checkout -q -b go; git commit -q --allow-empty -m "go"
+    agent 'save_ticket {"id":"go","branch":"go"}' 'save_ticket {"id":"ship","name":"It ships","app":"shop","criteria":["It comes"],"cases":["shop/buy/pay"],"branch":"other"}' >/dev/null
+    tested() { ran PASS ""; agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"output.xml"}' "$@" 'end_run {}'; }
+    # What each of the three that tell about a ticket says of main, or "nothing".
+    says() { said=$(garden ticket "$1" | grep "Main has moved" || echo nothing); [ "$(agent "show_ticket {\"ticket\":\"$1\"}" | grep -o "Main has moved[^\\]*" | head -1 || true)" = "$(echo "$said" | sed 's/^nothing$//')" ] || fail "show_ticket says something else than: $said"; echo "$said"; }
+    hasnt "$(tested 'check_gates {"ticket":"go"}')" "Main has moved"; [ "$(says go)" = nothing ] || fail "main hasn't moved"
+    told "Its tests passed, and main hasn't moved" "$(garden ticket go | grep "Scenario passed"; echo "about main: $(says go)")"
+    git checkout -q main; git commit -q --allow-empty -m "something else"; at=$(git rev-parse --short=7 HEAD); git checkout -q go
+    has "$(agent 'check_gates {"ticket":"go"}')" "Main has moved to $at"; has "$(says go)" "Main has moved to $at"
+    told "Another one is merged" "$(garden ticket go | grep "Scenario passed"; says go)"
+    # A ticket that was up to date hears of it from the one that was checked.
+    git checkout -q other; git merge -q main; agent 'check_gates {"ticket":"ship"}' >/dev/null; [ "$(says ship)" = nothing ] || fail "it has main"
+    git checkout -q main; git commit -q --allow-empty -m "and more"; more=$(git rev-parse --short=7 HEAD); git checkout -q go
+    git merge -q --no-edit main; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Scenario passed"; has "$(says ship)" "Main has moved to $more"
+    # Main was merged into the branch: once the tests passed there, all is well again.
+    out=$(tested 'check_gates {"ticket":"go"}'); has "$out" "passed: Scenario passed"; hasnt "$out" "not passed: Scenario passed"; [ "$(says go)" = nothing ] || fail "it has main now"
+    told "Main is merged into it, and its tests passed again" "$(garden ticket go | grep "Scenario passed"; echo "about main: $(says go)")"
+    # Another branch's run, without a merge, changes nothing.
+    git checkout -q -b third; git commit -q --allow-empty -m "third"; tested 'check_gates {"ticket":"go"}' >/dev/null; [ "$(says go)" = nothing ] || fail "another branch's run counts as main"
+    told "Another branch's tests ran" "about main: $(says go)" ;;
   needs) # What a garden.toml says is needed is installed, and what can't be stops a run and says why.
     export HOME="$work/home"; mkdir -p "$HOME" .garden; shop
     cat > .garden/garden.toml <<'T'
