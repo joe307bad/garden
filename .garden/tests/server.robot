@@ -147,4 +147,4 @@ Needs A Clean Machine
 
 Build The Server
     IF    $BUILD != 'yes'    RETURN
-    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    garden/parts.sh    sync-service

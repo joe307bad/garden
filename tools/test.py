@@ -135,7 +135,7 @@ def build(out, copies):
     env = {k: v for k, v in os.environ.items() if k != 'GARDEN_BUILT'}
     linux = os.path.join(copies, 'linux')
     copy(linux, ['musl'])
-    jobs = {'mac': (ROOT, 'blood pkg fetch && blood build garden.cli.main -o target/bin/garden && blood build sync.service.main -o target/bin/sync-service && sh %s/steps/apps.sh' % TESTS),
+    jobs = {'mac': (ROOT, 'blood pkg fetch && blood build garden.cli.main -o target/bin/garden && sh garden/parts.sh sync-service && sh %s/steps/apps.sh' % TESTS),
             'linux': (linux, 'sh garden/linux.sh')}
     running = {n: subprocess.Popen(c, shell=True, cwd=at, env=env, stdout=open('%s/build-%s.txt' % (out, n), 'w'), stderr=subprocess.STDOUT) for n, (at, c) in jobs.items()}
     bad = [n for n, p in running.items() if p.wait()]

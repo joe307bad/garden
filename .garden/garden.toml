@@ -552,7 +552,7 @@ name = "News shows within 10 seconds, and nobody loses their place or what they 
 
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
-# `checks` (tools/checks) runs these; Garden leaves them be.
+# `checks` (https://github.com/joe307bad/blood/tree/main/tools/checks) runs these; Garden leaves them be.
 
 # From `open` to a window on screen, against apps Apple ships.
 [[benchmark]]

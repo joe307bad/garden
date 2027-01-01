@@ -5,7 +5,7 @@
 /// TestFlight updates the app it installs, so that one holds no updater.
 namespace garden.cli
 
-const RELEASES: str = "https://api.github.com/repos/joe307bad/blood/releases/latest"
+const RELEASES: str = "https://api.github.com/repos/joe307bad/garden/releases/latest"
 const INSIDE: str = "/Contents/Helpers/"
 /// How long after it opened the app may be replaced under somebody's hands. Later, the new version
 /// is there the next time it opens.

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Releases Garden from your own Mac: the GitHub release with the Mac app, and both apps to TestFlight.
-# Nothing else releases it: GitHub's own Macs are too seldom free. Run Garden's Robot tests first: robot .garden/tests. The
+# Nothing else releases it, and no workflow runs on GitHub. Run Garden's Robot tests first: tools/test.py. The
 # version is the last release's plus one. If an upload failed, run it again for that one: it keeps the version.
 # usage: ASC_ISSUER_ID=... APPLE_TEAM_ID=... release.sh AuthKey_ID.p8 [phone] [mac]
-# Needs Apple silicon, macOS 26, Xcode 26 or newer with iOS, and `gh`, logged in.
+# Needs Apple silicon, macOS 26, Xcode 26 or newer with iOS, Docker, and `gh`, logged in.
 set -eu
 stop() { echo "release: $1" >&2; exit 1; }
 [ $# -ge 1 ] || { sed -n 's/^# usage: /usage: /p' "$0" >&2; exit 2; }
@@ -29,14 +29,9 @@ last=$(git tag -l 'v0.0.*' --sort=-v:refname | head -1); number=${last#v0.0.}
 if [ -z "$last" ] || [ "$(git rev-parse "$last^{commit}")" != "$(git rev-parse HEAD)" ]; then number=$((${number:-0} + 1)); fi
 export APP_VERSION="0.0.$number"; tag="v$APP_VERSION"; . garden/names.sh; echo "== $APP_NAME $APP_VERSION"
 
-# The pinned compiler, from where CI has it too.
-v=$(sed -n 's/^v=\([0-9.]*\);.*/\1/p' .github/blood.sh) sum=$(sed -n 's/^echo "\([0-9a-f]*\)  .*/\1/p' .github/blood.sh) tools="$HOME/.cache/garden-release/blood-$(sed -n 's/^v=\([0-9.]*\);.*/\1/p' .github/blood.sh)"
-if ! [ -x "$tools/blood" ]; then
-  mkdir -p "$tools"; curl -fsSL -o "$tools.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$v/blood-$v-macos-arm64.tar.gz"
-  echo "$sum  $tools.tar.gz" | shasum -a 256 -c - >/dev/null || stop "the download of Blood is damaged"
-  tar -xzf "$tools.tar.gz" -C "$tools"
-fi
-export PATH="$tools:$PATH"
+# The pinned compiler.
+v=$(sed -n 's/^v=//p' .garden/blood.sh); [ -x "$HOME/.garden/tools/blood-$v/blood" ] || sh .garden/blood.sh
+export PATH="$HOME/.garden/tools/blood-$v:$PATH"
 
 echo "== building"; out=target/release; mkdir -p "$out/phone" "$out/mac"; blood pkg fetch; sh garden/plasma.sh >/dev/null
 blood build garden.icon.main -o "$out/icon" && "$out/icon" "$out/icon.png"
@@ -53,9 +48,9 @@ if ! gh release view "$tag" >/dev/null 2>&1; then
   # TestFlight updates its own app; the one on GitHub updates itself.
   rm -rf "$out/download"; mkdir -p "$out/download"; ditto "$out/mac/$APP_NAME.app" "$out/download/$APP_NAME.app"; sh garden/mac/updater.sh "$out/download/$APP_NAME.app" "$out/garden"
   sh target/plasma/mac/release.sh "$out/download/$APP_NAME.app" "$APP_ID" "$zip" "$notes"
-  # `garden` alone for a Mac, which says its version. GitHub adds Linux, Windows, the image and the scripts: release.yml.
-  sh garden/version.sh "$tag"; blood build garden.cli.main -o "$out/garden-macos-arm64"; git checkout -q garden/app/name.blood
-  gh release create "$tag" "$zip" "$out/garden-macos-arm64" --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed=" release"
+  # `garden` alone for Macs and Linux, and what sets a server up, with the server's image.
+  sh tools/release-files.sh "$tag" --push || { sh tools/release-files.sh "$tag"; failed=" image"; }
+  gh release create "$tag" "$zip" "$out"/files/* --target "$(git rev-parse HEAD)" --title "$APP_NAME $APP_VERSION" --notes-file "$notes" || failed="$failed release"
 fi
 for kind in $kinds; do echo "== TestFlight: $kind"; sh target/plasma/tools/testflight.sh "$out/$kind/$APP_NAME.app" "$APP_ID" || failed="$failed $kind"; done
 [ -z "$failed" ] || stop "failed:$failed"

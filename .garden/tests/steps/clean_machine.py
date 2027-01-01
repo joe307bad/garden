@@ -16,7 +16,7 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from servers import ROOT, Machine, free_port, passed_on, picture, until
 
-LATEST = 'https://github.com/joe307bad/blood/releases/latest/download/'
+LATEST = 'https://github.com/joe307bad/garden/releases/latest/download/'
 IMAGES = ['quay.io/keycloak/keycloak:26.7.5', 'postgres:17-alpine', 'caddy:2.10-alpine']
 SYSTEMD = 'garden-test-systemd'
 

@@ -1,5 +1,5 @@
 # Sets up a server for Garden with Docker Desktop on Windows: Garden itself, Keycloak for signing in, and a web server in front.
-#   irm https://github.com/joe307bad/blood/releases/latest/download/install.ps1 -OutFile install.ps1; ./install.ps1
+#   irm https://github.com/joe307bad/garden/releases/latest/download/install.ps1 -OutFile install.ps1; ./install.ps1
 # Run it again to update; the data stays. The same as install.sh for Linux and Mac.
 param([Parameter(Position = 0)][ValidateSet('install', 'status', 'logs', 'backup', 'restore', 'remove', 'help')][string]$Do = 'install',
       [Parameter(Position = 1)][string]$File, [string]$Address, [string]$Port, [string]$Person, [switch]$Yes)

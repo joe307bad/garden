@@ -5,7 +5,7 @@ Package {
     entry: "garden.cli.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [Dep { name: "garden.app" }, Dep { name: "garden.core" }, Dep { name: "toml", source: .Blood }, Dep { name: "mcp", source: .Blood }, Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
-        Dep { name: "sync.service", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "sync.service", source: .Git { url: "https://github.com/joe307bad/blood.git", rev: "a310b7749216428abe0bfcaf0d18c78076bb44ad", path: "sync/service" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }

@@ -118,7 +118,7 @@ pub fn pull_of(pr: str) -> Option<(str, str)> {
 
 test "GitHub is only asked about plain repositories, commits and files" {
     assert is_repo("joe307bad/plasma") && !is_repo("plasma") && !is_repo("a/b/c") && !is_repo("a/../b") && !is_repo("a/b?x=1")
-    assert pull_of("https://github.com/joe307bad/blood/pull/2#issuecomment-1") == .Some(("joe307bad/blood", "2"))
+    assert pull_of("https://github.com/joe307bad/garden/pull/2#issuecomment-1") == .Some(("joe307bad/garden", "2"))
     assert pull_of("https://example.org/a/b/pull/2") is .None && pull_of("https://github.com/a/b/pull/") is .None
 }
 

@@ -138,13 +138,43 @@ Lock {
       caps: [.Clock]
     }
     LockedDep {
-      name: "tar"
-      url: "https://github.com/anomalyco/blood.git"
+      name: "sync.client"
+      url: "https://github.com/joe307bad/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.23"
-      commit: "f3fc22cb0beab5bef698feaf274a7d472deb61af"
-      hash: "blake3:0793dff2a856bc2dfbad3e01cb8819d193375964300d2e648b3b76d31800b588"
-      path: "pkg/tar"
+      commit: "a310b7749216428abe0bfcaf0d18c78076bb44ad"
+      hash: "blake3:b18902c672cc5892764b787e8ff933ec27e9397fbe4aebb6ac0db6f1854ac6f8"
+      path: "sync/client"
+      deps: ["bsqlite", "http", "sync.core", "sync.local"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "sync.core"
+      url: "https://github.com/joe307bad/blood.git"
+      version: "0.1.0"
+      commit: "a310b7749216428abe0bfcaf0d18c78076bb44ad"
+      hash: "blake3:78ebf803283a0ebdc33bfe5272a37b85daa4bb9428a06208653a6a60e1a3c8a4"
+      path: "sync/core"
+      deps: ["yaml"]
+    }
+    LockedDep {
+      name: "sync.local"
+      url: "https://github.com/joe307bad/blood.git"
+      version: "0.1.0"
+      commit: "a310b7749216428abe0bfcaf0d18c78076bb44ad"
+      hash: "blake3:eaf9474552a3da114c94b8a59f8bc4450bee9d89c4acc0e4dab8de45379a866f"
+      path: "sync/local"
+      deps: ["bsqlite", "sync.core"]
+      caps: [.Clock, .Fs, .Stdio]
+    }
+    LockedDep {
+      name: "sync.service"
+      url: "https://github.com/joe307bad/blood.git"
+      version: "0.1.0"
+      commit: "a310b7749216428abe0bfcaf0d18c78076bb44ad"
+      hash: "blake3:b9432b19b89e3a2db57e390797aa315ca6d391ea21ad3e11e1646a9edf14c12f"
+      path: "sync/service"
+      deps: ["bsqlite", "http", "http.tls", "jwt", "pg", "sync.core", "tls", "tls.io"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
       name: "tls"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sets up a server for Garden with Docker: Garden itself, Keycloak for signing in, and a web server in front.
-#   curl -fsSL https://github.com/joe307bad/blood/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/joe307bad/garden/releases/latest/download/install.sh | sh
 # Run it again to update; the data stays. More: sh install.sh help
 set -eu
 usage() { cat <<'U'

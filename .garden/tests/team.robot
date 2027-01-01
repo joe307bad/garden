@@ -1,6 +1,6 @@
 *** Settings ***
-Documentation     Garden in a team, with a real hub. All but the last two need Linux with Docker, and target/{bin/marrow,sync-service,marrow-init};
-...               elsewhere they are skipped.
+Documentation     Garden in a team, with a real hub. All but the last two need Linux with Docker, and what
+...               `sh garden/parts.sh --linux sync-service marrow marrow-init` builds; elsewhere they are skipped.
 Resource          steps/garden.resource
 Suite Setup       Build Garden
 
@@ -44,7 +44,7 @@ An agent's step shows in the open apps of its team within ten seconds, and goes 
     [Tags]    case:garden/agents/working    AC-4    AC-6
     Needs A Mac
     Stay Behind
-    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    garden/parts.sh    sync-service
     In The Checkout    sh    ${STEPS}/apps.sh
     Check    devices.sh    target/open/Garden.app    target/phone/Garden.app    com.joebad.garden    target/shots    working
     File Should Exist    ${ROOT}/target/shots/team-phone.log
@@ -54,7 +54,7 @@ A ticket marked as merged in one app leaves the list in the others within ten se
     [Tags]    case:garden/team/merged
     Needs A Mac
     Stay Behind
-    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    garden/parts.sh    sync-service
     In The Checkout    sh    ${STEPS}/apps.sh
     Check    devices.sh    target/open/Garden.app    target/phone/Garden.app    com.joebad.garden    target/shots    merged
     File Should Exist    ${ROOT}/target/shots/team-phone.log
@@ -65,7 +65,7 @@ The real apps join a team, sign in, and show what others add
     VAR    ${out}    ${EMPTY}
     Needs A Mac
     Stay Behind
-    In The Checkout    blood    build    sync.service.main    -o    target/bin/sync-service
+    In The Checkout    sh    garden/parts.sh    sync-service
     In The Checkout    sh    ${STEPS}/apps.sh
     # A simulator can't write to /private/tmp, where agents keep their files; the iPhone app's log is there all the same.
     ${out}=    Evaluate    tempfile.mkdtemp(dir='/private/tmp')    modules=tempfile

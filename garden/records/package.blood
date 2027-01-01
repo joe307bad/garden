@@ -4,5 +4,5 @@ Package {
     name: "garden.records"
     src: "."
     caps: [.Clock, .Fs, .Stdio]
-    deps: [Dep { name: "garden.core" }, Dep { name: "sync.local", caps: [.Clock, .Fs, .Stdio] }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
+    deps: [Dep { name: "garden.core" }, Dep { name: "sync.local", source: .Git { url: "https://github.com/joe307bad/blood.git", rev: "a310b7749216428abe0bfcaf0d18c78076bb44ad", path: "sync/local" }, caps: [.Clock, .Fs, .Stdio] }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }]
 }

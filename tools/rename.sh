@@ -1,7 +1,7 @@
 #!/bin/sh
-# Renames an application everywhere: folders, packages, programs, scripts, docs and its folder in .garden.
-# usage: sh tools/rename.sh OLD NEW     then read `git diff`, run the checks and commit
-#        sh tools/rename.sh --check     proves it for every application, in a copy
+# Renames Garden's code everywhere: its folder, packages, programs, scripts and docs.
+# usage: sh tools/rename.sh garden NEW  then read `git diff`, run the checks and commit
+#        sh tools/rename.sh --check     proves it, in a copy
 # To change only what people read, use the MCP's `rename`, and garden/app/name.blood for the app.
 #
 # Kept on purpose, so nothing that exists outside this folder breaks: past records, the app's
@@ -18,7 +18,7 @@ rename() {
   title=$(echo "$new" | cut -c1 | tr a-z A-Z)$(echo "$new" | cut -c2-)
   # Its garden.toml names the application.
   OLD=$old NEW=$new perl -0pi -e '($o, $n) = ($ENV{OLD}, $ENV{NEW}); ($O, $N) = (ucfirst $o, ucfirst $n);
-    s/^id = "$o"$/id = "$n"/mg; s/^name = "$O"$/name = "$N"/mg' "$([ -d ".garden/$old" ] && echo ".garden/$old/garden.toml" || echo .garden/garden.toml)"
+    s/^id = "$o"$/id = "$n"/mg; s/^name = "$O"$/name = "$N"/mg' .garden/garden.toml
   files | grep -v '^docs/records/' | while read -r f; do
     case $f in *.png|*.jpg|*package-lock.json) continue ;; esac
     OLD=$old NEW=$new perl -0pi -e '
@@ -39,8 +39,6 @@ rename() {
       $_ = join "", @out;' "$f"
   done
   move "$old" "$new"
-  if [ -d ".garden/$old" ]; then move ".garden/$old" ".garden/$new"; fi
-  if [ -d "site/docs/$old" ]; then move "site/docs/$old" "site/docs/$new"; fi
   files | grep -E "(^|/)([^/]*-)?$old(-cases)?(\.[a-z]+)$" | while read -r f; do move "$f" "$(dirname "$f")/$(basename "$f" | sed -E "s/$old(-cases)?\./$new\1./")"; done
 }
 files() { if [ "${COPY:-}" ]; then find . -type f | sed 's|^\./||'; else git ls-files -co --exclude-standard; fi; }
@@ -50,14 +48,13 @@ if [ "${1:-}" != --check ]; then [ $# = 2 ] || { sed -n 2,5p "$0"; exit 2; }; cd
 
 copy="$root/target/rename-check"; rm -rf "$copy" "$copy.db"; mkdir -p "$copy"; cd "$root"
 # Plasma is a fetched package with its own names, so it is left alone.
-{ git ls-files -co --exclude-standard; } | grep -vE '^site/(package-lock|content/)' | while read -r f; do [ -f "$f" ] || continue; mkdir -p "$copy/$(dirname "$f")"; cp "$f" "$copy/$f"; done
+{ git ls-files -co --exclude-standard; } | grep -v '^site/content/' | while read -r f; do [ -f "$f" ] || continue; mkdir -p "$copy/$(dirname "$f")"; cp "$f" "$copy/$f"; done
 cd "$copy"; export COPY=1 GARDEN_DB="$copy.db"
-for pair in sync:relay vessel:hull marrow:spine garden:orchard; do rename "${pair%:*}" "${pair#*:}"; done
-# Every product still has its list and its tests, under its new name, ...
-for n in relay hull spine; do grep -q "^id = \"$n\"$" .garden/$n/orchard.toml && grep -q "case:$n/" .garden/$n/tests/$n.robot || { echo ".garden has no $n"; exit 1; }; done
+rename garden orchard
+# It still has its list and its tests, under its new name, ...
 grep -q '^id = "orchard"$' .garden/orchard.toml || { echo "Garden's own list has no orchard"; exit 1; }
 # ... nothing still points at the old folders, ...
-if grep -rnE '(^|[^[:alnum:]_./-])(sync|vessel|marrow|garden)/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream'; then echo "old folders are still named"; exit 1; fi
+if grep -rnE '(^|[^[:alnum:]_./-])garden/[a-z]' --include='*.blood' --include='*.sh' --include='*.toml' . | grep -v 'was = \|/stream'; then echo "old folders are still named"; exit 1; fi
 # ... and all of it compiles.
 blood pkg fetch >/dev/null; blood check --all-errors | tail -40; blood check >/dev/null
 cd "$root"; rm -rf "$copy" "$copy.db"; echo "everything can be renamed"
