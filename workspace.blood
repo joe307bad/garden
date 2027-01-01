@@ -1,5 +1,5 @@
 Workspace {
-    members: ["garden/core", "garden/cli", "garden/app", "garden/records", "garden/team", "garden/mac", "garden/phone", "garden/icon"]
+    members: ["garden/core", "garden/cli", "garden/app", "garden/records", "garden/team", "garden/mac", "garden/phone", "garden/icon", "site"]
     toolchain: "0.0.23"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

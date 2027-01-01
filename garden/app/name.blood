@@ -1,6 +1,6 @@
 namespace garden.app
 
-/// Of the apps when somebody builds them by hand. The ones people get are 0.0.N, counted in main.yml.
+/// Of the apps when somebody builds them by hand. The ones people get are 0.0.N, counted by tools/release.sh.
 pub const VERSION: str = "0.0.0"
 
 /// What the app is called, everywhere people see it. The build scripts read it from this line too.

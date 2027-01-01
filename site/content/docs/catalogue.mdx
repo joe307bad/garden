@@ -1,0 +1,43 @@
+---
+title: "Applications and plans"
+group: "Reference"
+order: 2
+description: "What an agent saves over MCP: applications, scenarios, use cases and tickets."
+---
+
+Garden keeps everything it knows in its database, and agents change it over [MCP](/docs/agents/). An application's scenarios can also live in its repository, in [garden.toml](/docs/garden-toml/). Each change is checked first, and a bad one is refused with the reason.
+
+## Application
+
+`save_app` takes:
+
+| Key | Meaning |
+|---|---|
+| `id` | Lower-case letters, digits and hyphens. Required |
+| `name`, `about` | What people read |
+| `symbol` | `container`, `cycle`, `server`, `drop`, `leaf` or `cube` |
+| `project` | Where its code is: a `git` address and a `folder` in it. An empty folder is the top |
+| `tests` | Where its Robot tests are, in the same form. It can be the same repository |
+| `gates` | Gates of its own, instead of the [usual ones](/docs/tickets/#the-usual-gates) |
+
+An `id` can't be `track`, `team`, `runs` or `queues`: those name the app's own pages.
+
+## Scenario
+
+`save_scenario` takes an `app`, and an `id`, a `name` and an `about`, with any of its `cases`. It is refused for an application whose scenarios come from a [garden.toml](/docs/garden-toml/).
+
+## Use case
+
+Each use case has an `id`, a `name` and an `about`. It can also name other applications it `uses`, and have `setup` and `verify`: what to do before its tests run, and what to check after. Robot tests tagged `case:APP/SCENARIO/CASE` prove it. Without any, it is planned.
+
+## Ticket
+
+`save_ticket` holds a ticket's plan. Its keys are in [Tickets and gates](/docs/tickets/#the-plan).
+
+## Paths
+
+A path names any of the three: `plasma`, `plasma/mac` or `plasma/mac/opens`.
+
+## What Garden adds
+
+Each thing keeps the ids it had before. That is how tests tagged with an old id still count after a [rename](/docs/names/).

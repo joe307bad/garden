@@ -1,6 +1,7 @@
 ---
 title: "Driving it with agents"
-order: 2
+group: "Working with Garden"
+order: 0
 description: "Connect an agent over MCP, and the tools it gets."
 ---
 
@@ -8,7 +9,7 @@ Garden is made to be driven by agents. Describing an application, planning a tic
 
 ## Connect
 
-This repository has a `.mcp.json`, so an agent that opens the folder finds Garden by itself. For another project, add:
+Add Garden to your agent's MCP settings. In Claude Code that is a `.mcp.json` at the top of the project:
 
 ```json
 {
@@ -69,15 +70,19 @@ An application, scenario or use case at a `path`: what is in it, the Robot tests
 
 ### save_app
 
-Adds an application, or changes the one with this `id`. It takes `name`, `about`, `symbol`, `project`, `tests`, `screen` and `gates`. `project` and `tests` are each a `git` address and a `folder`, and can be the same repository. See [where projects and tests live](#where-projects-and-tests-live).
+Adds an application, or changes the one with this `id`. It takes `name`, `about`, `symbol`, `project`, `tests` and `gates`. `project` and `tests` are each a `git` address and a `folder`, and can be the same repository. See [where projects and tests live](#where-projects-and-tests-live).
 
 ### save_scenario
 
 Adds or changes a scenario of an `app`, together with any of its use cases. Each use case has an `id`, a `name` and an `about`.
 
+### sync_app
+
+Reads `.garden/garden.toml`, or another `file`, from a GitHub `repo` at one commit, and makes the application exactly what it says. From then on its scenarios change only in the file. See [garden.toml](/docs/garden-toml/).
+
 ### rename
 
-Gives an application, scenario or use case (`path`), or a `ticket`, a new `name`, a new `id`, or both. See [Changing names](/docs/garden/names/).
+Gives an application, scenario or use case (`path`), or a `ticket`, a new `name`, a new `id`, or both. See [Changing names](/docs/names/).
 
 ### remove
 
@@ -85,7 +90,7 @@ Takes whatever is at `path`, or a `ticket`, away.
 
 ### tickets
 
-Every [ticket](/docs/garden/tickets/), how many of its gates it has passed, and what is left.
+Every [ticket](/docs/tickets/), how many of its gates it has passed, and what is left.
 
 ### show_ticket
 
@@ -111,6 +116,18 @@ Adds a ticket with its plan, or changes it:
 
 The criteria are numbered in order: the first is `AC-1`. A list you give replaces the old one. `gates` adds gates of the ticket's own.
 
+### diagnose
+
+Checks what an `app` needs on this machine and installs what is missing. With `fix` false it only looks.
+
+### start_work
+
+Says which `gate` of which `ticket` the agent is working on. An outline turns around that gate's dot on every device of the team. It proves nothing and changes no gate.
+
+### end_work
+
+Says that the agent stopped. It also ends by itself when the agent is gone.
+
 ### start_run
 
 Asks for this machine's turn to test an `app`, at a `branch` and `commit` (this checkout's, if left out), for a `ticket`. It answers at once: either it is your turn, with the `robot` command that records the run, or what you are waiting for. Then call it again every few minutes. That keeps your place, and gives you the turn if it goes unused; watching `garden status` does neither. After 10 minutes without asking, others go first until you ask again.
@@ -124,11 +141,11 @@ Ends your turn on this machine, so the next may start. Call it as soon as you ha
 Hands Garden what proves something. Give one of:
 
 - `output`: the path of Robot's `output.xml`. Every test in it is recorded, with its pictures and video, at the commit being tested.
-- `number`, `picture` or `link`, for one `gate` of a `ticket`. A `link` for the gate `pr` sets the ticket's pull request.
+- `number`, `picture` or `link`, for one `gate` of a `ticket`. For the gate `shots` the `link` is the pull request comment that shows the screenshots. For a gate called `pr` it sets the ticket's pull request.
 
 ### check_gates
 
-Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket. It needs the GitHub command line, `gh`, signed in.
+Finds the pull request's newest commit, reads the tests' files again, and works out every gate of the ticket. It asks GitHub's API; a private repository needs a token in `$GITHUB_TOKEN`.
 
 ## Where projects and tests live
 
@@ -147,7 +164,7 @@ Without either, Garden uses the checkout the agent works in, if it is the projec
 
 ## In a headless cloud agent
 
-It is the same `garden mcp`, with no app or browser. Set `GARDEN_SERVER` to your [server's](/docs/garden/host/) address, and `GARDEN_MACHINE` to what the queues should call it. The first tool answers with a link: open it in a browser on any device, sign in and allow the machine, and the agent goes on. Each change is sent to the server before the tool answers, and the answer says whether it got there.
+It is the same `garden mcp`, with no app or browser. Set `GARDEN_SERVER` to your [server's](/docs/host/) address, and `GARDEN_MACHINE` to what the queues should call it. The first tool answers with a link: open it in a browser on any device, sign in and allow the machine, and the agent goes on. Each change is sent to the server before the tool answers, and the answer says whether it got there.
 
 The server must be reachable from the cloud: allow its address where the cloud limits that. Web tests run there on Linux; tests of the Mac and iPhone apps need a Mac.
 

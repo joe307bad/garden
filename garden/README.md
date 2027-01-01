@@ -4,16 +4,14 @@ Our software factory: a native macOS and iOS app, built with [Plasma](https://gi
 
 Garden runs nothing. An agent does all the work: it writes the plan, writes [Robot Framework](https://robotframework.org) tests as ordinary files in the repository, runs them with its own shell, and hands Garden the results over MCP. Garden works out the gates from those files, never from the agent's word. The Mac and iPhone apps only show how it stands.
 
-Garden isn't tied to this workspace. The same tools would hold an online store's checkout, or a backend API, to its plans.
-
-Garden is **step 2** of the [workspace plan](../README.md). [`docs/plans/garden-studs.md`](../docs/plans/garden-studs.md) is the plan it was rebuilt from.
+The same tools hold an online store's checkout, or a backend API, to its plans. What Garden is for and how it is put together is in the [README](../README.md) of this repository, and how to use it is in the [docs](../site/content/docs/index.mdx).
 
 Why the name: a garden is many different plants tended into one healthy whole, as good software is many parts tested and tuned together.
 
 ## How work flows
 
 1. **Plan.** The agent opens a ticket with `save_ticket`: the goal, what users will see, mockups, and acceptance criteria, numbered `AC-1`, `AC-2` and so on.
-2. **Gates.** Each application has its own, and a ticket may add more. Without any, an application gets the usual five, below.
+2. **Gates.** Each application has its own, and a ticket may add more. Without any, an application gets the usual four, below.
 3. **Build and test.** The agent writes the code and the Robot tests, and runs them with `robot`.
 4. **Evidence.** The agent hands in Robot's `output.xml` with `add_evidence`. Garden reads every test, tag, screenshot and video from it.
 5. **Stale results.** Each result names the commit it tested. Only results from the pull request's newest commit count, so new commits reopen the test and screenshot gates. Tests run on another branch change nothing: a ticket has the tests its own commit has, and the newest results at that commit.
@@ -37,7 +35,7 @@ Garden learns which tests exist by reading the files, so nothing is registered b
 
 ### A project's `.garden` folder
 
-A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. `.garden/plans/` has each ticket's plan as `TICKET.md`, which Garden keeps the same as the ticket's, whichever is edited. A repository with several products has a folder for each, such as `.garden/till/garden.toml` with `.garden/till/tests/`. They change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
+A project keeps what Garden reads in a `.garden` folder at the root of its repository: `.garden/garden.toml`, with the application's scenarios and use cases, and `.garden/tests/`, with the Robot tests that prove them. `.garden/plans/` has each ticket's plan as `TICKET.md`, which Garden keeps the same as the ticket's, whichever is edited. A repository with several products can have a folder for each, such as `products/till/garden.toml` with `products/till/tests/`. They change with the code in the same pull request. [Plasma's](https://github.com/joe307bad/plasma/tree/main/.garden) is the first. Its `garden.toml` begins:
 
 ```toml
 [app]
@@ -84,14 +82,13 @@ A **ticket** holds one plan, for one application, and the use cases it adds or c
 | Gate | Passes when |
 |---|---|
 | AC written | The plan has acceptance criteria |
-| Every AC has a test | A Robot test is tagged with each AC |
-| Every test passed | Each of those passed, at the pull request's newest commit |
-| Every AC has a screenshot | Each AC has a passing test with a screenshot, at that commit |
-| PR added | The ticket has its pull request |
+| Scenario written | The ticket names the use cases it is about |
+| Scenario passed | Each of those has Robot tests, and they all passed at the pull request's newest commit |
+| Screenshots in the PR | Each has a screenshot of its pass, and a link to where the pull request shows them was handed in |
 
 Once the pull request is merged, a commit of the main branch that has it counts as well as its newest commit, so one run on `main` can bring every merged ticket through its gates.
 
-A gate needs one kind of evidence: `criteria`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A benchmark is just a gate with a number and a limit, such as "launch to window, `under` 300 ms". The agent measures and hands in the number; Garden compares it with the limit.
+A gate needs one kind of evidence: `criteria`, `cases`, `scenario`, `posted`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A benchmark is just a gate with a number and a limit, such as "launch to window, `under` 300 ms". The agent measures and hands in the number; Garden compares it with the limit.
 
 `garden ticket ID` ends with 0 only if the ticket is through every gate, but GitHub doesn't ask by itself.
 
@@ -155,11 +152,11 @@ The apps have two sections, the same on Mac and iPhone:
 - **A run as it goes on**: a dot sits beside the views, grey while nothing runs. While tests run it is green and ripples. It leads to the results of the use case being tested, with the test's steps as the `.robot` file has them and the one it is on, and the screenshots and video as they are made.
 - **Queues**: one line for each agent that is testing. Only agents testing the same application on the same machine ever wait.
 
-There is nothing to press but Refresh and the team. Every change comes from an agent.
+People write plans and acceptance criteria here, mark tickets as merged and manage their teams. Everything else comes from an agent, and nobody can tick a gate.
 
 ### With a team
 
-`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/docs/garden/host.mdx) has it all. This version is tested on Linux and a Mac over a private network; [Windows and the internet](../.garden/plans/dzeki-windows-and-internet.md) are not. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. People are in teams, and teams in organizations, which they manage on the Teams page of Settings: [Organizations and teams](../site/docs/garden/organizations.mdx). The server keeps who is where ([`sync/service/teams.blood`](../sync/service/teams.blood)), and every request names its team. `server.robot` and `organizations.robot` test this, and `systems.robot` tests three systems at once.
+`garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/content/docs/host.mdx) has it all. This version is tested on Linux and a Mac over a private network; [Windows and the internet](../.garden/plans/dzeki-windows-and-internet.md) are not. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. People are in teams, and teams in organizations, which they manage on the Teams page of Settings: [Organizations and teams](../site/content/docs/organizations.mdx). The server keeps who is where ([Sync's `teams.blood`](https://github.com/joe307bad/blood/blob/main/sync/service/teams.blood)), and every request names its team. `server.robot` and `organizations.robot` test this, and `systems.robot` tests three systems at once.
 
 The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
 
@@ -170,15 +167,13 @@ The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold
 | What people read | The MCP's `rename`, with a `name` |
 | An id | The same, with an `id`. The old id is remembered, so tests tagged with it and old paths still work |
 | The app's own name | One line in [`app/name.blood`](app/name.blood) |
-| Folders, packages, programs and docs too | `sh tools/rename.sh sync relay`, then read the diff |
+| Folders, packages, programs and docs too | `sh tools/rename.sh garden orchard`, then read the diff |
 
-`sh tools/rename.sh --check` renames all five applications in a copy and compiles the result. CI runs it, so this keeps working. The bundle identifier, `com.joebad.garden`, is the one name that is fixed once the app is on TestFlight; nobody sees it.
+`sh tools/rename.sh --check` tries it in a copy and compiles the result. Run it after moving files. The bundle identifier, `com.joebad.garden`, is the one name that is fixed once the app is on TestFlight; nobody sees it.
 
-### CI
+### Garden's own tests
 
-Garden's own use cases are in [`.garden/garden.toml`](../.garden/garden.toml), and every end-to-end test of it is a Robot test in [`.garden/tests`](../.garden/tests), which CI runs with `robot`. Unit tests are in the code. An agent runs both on a Mac through `garden mcp`, so people see them.
-
-The other products of this workspace have a folder each in [`.garden`](../.garden), such as [`.garden/vessel`](../.garden/vessel/garden.toml): their use cases and benchmarks in `garden.toml`, and their Robot tests in `tests/`. `sync_app` reads one with `file`. `sh .garden/bench.sh PRODUCT` runs the benchmarks, with `checks` ([`tools/checks`](../tools/checks)).
+Garden's use cases are in [`.garden/garden.toml`](../.garden/garden.toml), and every end-to-end test of it is a Robot test in [`.garden/tests`](../.garden/tests). [`tools/test.py`](../tools/test.py) runs them side by side. Unit tests are in the code. An agent runs both on a Mac through `garden mcp`, so people see them. No workflow runs on GitHub. `sh .garden/bench.sh garden` measures the Mac app against other apps; it takes over the screen while it does.
 
 ## Packages
 
@@ -193,7 +188,7 @@ The other products of this workspace have a folder each in [`.garden`](../.garde
 
 ## TestFlight
 
-Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched at one of its [releases](https://github.com/joe307bad/plasma/releases) and pinned by `package.lock`. To move to a newer one, change the `tag` in the `package.blood` of `app`, `mac` and `phone`, and run `blood pkg lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) puts the same release into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
+Garden is built with [Plasma](https://github.com/joe307bad/plasma), an ordinary Blood package fetched from its repository and pinned by `package.lock`. To move to a newer one, change the `tag` or `rev` in the `package.blood` of `app`, `mac` and `phone`, and run `blood pkg lock`. Its scripts aren't packages, so [`plasma.sh`](plasma.sh) puts the same commit into `target/plasma` and builds its window timer; Plasma bundles, signs and uploads with its `mac/bundle.sh`, `phone/bundle.sh` and `tools/testflight.sh` from there.
 
 The Mac app from a release keeps itself up to date: each time it opens, it looks at GitHub, and a newer release takes its place and opens again within seconds. Its `garden` is inside it, so agents get the same version; put that on the PATH once:
 
@@ -203,7 +198,7 @@ ln -sf "/Applications/Garden.app/Contents/Helpers/Garden Updater.app/Contents/Ma
 
 `garden update` does it by hand, and says why if it can't. A release is installed only if its checksum is the one GitHub gives. An agent's session that is open goes on with the version it began with until it reconnects.
 
-A [release](https://github.com/joe307bad/blood/releases) is made on your own Mac, not by GitHub, whose Macs are seldom free. GitHub then adds `garden` for Linux and Windows, the server's image and the install scripts to it: `.github/workflows/release.yml`. Before a merge that changes the apps, `robot --outputdir target/robot .garden/tests` tests them. After it, on the newest `main`:
+A [release](https://github.com/joe307bad/garden/releases) is made on your own Mac, and no workflow runs on GitHub. Besides the Mac app it has `garden` for Linux and the Mac, the install scripts and the sums of them all, which [`tools/release-files.sh`](../tools/release-files.sh) makes; with `--push` that publishes the server's image too. `garden` for Windows isn't among them, as Blood links it only on Windows. Before a merge that changes the apps, `python3 tools/test.py --out target/results` tests them. After it, on the newest `main`:
 
 ```sh
 ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8

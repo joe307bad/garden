@@ -20,7 +20,7 @@ Garden's command line and core have changed since both, so neither says anything
 
 ### 1. Windows
 
-- Install Blood with `.github/blood.ps1` and open a Visual Studio developer prompt. Then `blood pkg fetch` and `blood build garden.cli.main -o target/bin/garden.exe`.
+- Install Blood from its releases and open a Visual Studio developer prompt. Then `blood pkg fetch` and `blood build garden.cli.main -o target/bin/garden.exe`.
 - With `target\bin` on the PATH and Robot Framework 7.5.1, as administrator: `python -m robot --variable BUILD:no --include windows .garden/tests/server.robot`. Those are the two Windows tests, with the steps they always had.
 
 ### 2. Three systems

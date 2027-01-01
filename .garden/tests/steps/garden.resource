@@ -40,9 +40,9 @@ Stay Behind
 
 Needs Linux
     [Documentation]    The hub is a Linux server on its machine's own network. A Mac's Docker, or an emulated
-    ...                processor, can't stand in for that. GitHub's checks run these tests on every push.
+    ...                processor, can't stand in for that. Run these tests on such a machine.
     ${system}=    Run Process    uname    -sm
-    Skip If    $system.stdout.strip() != 'Linux x86_64'    needs Linux on x86-64; GitHub's checks run it on every push
+    Skip If    $system.stdout.strip() != 'Linux x86_64'    needs Linux on x86-64
     ${r}=    Run Process    docker    info    stderr=STDOUT    timeout=20s
     Skip If    ${r.rc} != 0    needs Docker, which isn't running here
 

@@ -1,0 +1,81 @@
+---
+title: "Build, test and release"
+group: "Under the hood"
+order: 2
+description: "Work on Garden itself: the checkout, the tests, the site and how a release is made."
+---
+
+## Set up
+
+You need a Mac with Apple silicon for the apps, or Linux for everything else. `.garden/garden.toml` lists what must be there, and an agent can get it ready with `diagnose`. By hand:
+
+```sh
+sh .garden/blood.sh                                     # the pinned compiler, for a Mac with Apple silicon
+export PATH="$HOME/.garden/tools/blood-0.0.23:$PATH"
+blood pkg fetch                                         # the pinned packages
+blood check                                             # every package
+```
+
+## Build
+
+```sh
+blood build garden.cli.main -o target/garden    # for this machine
+sh garden/linux.sh                              # static, for Linux on both processors. Needs Docker
+```
+
+Two builds in one checkout get in each other's way. Use a second checkout.
+
+## Test
+
+Unit tests are beside the code they test:
+
+```sh
+blood test garden/core
+blood test garden/app
+```
+
+End-to-end tests are Robot tests in `.garden/tests`, one or more for each use case. `tools/test.py` runs them side by side, each group with its own ports, folders, databases and simulator:
+
+```sh
+python3 tools/test.py --out target/results            # all but the speed tests
+python3 tools/test.py --out target/results --plan     # which group runs which test
+python3 tools/test.py --out target/speed --speed      # how quick Garden is. Needs a quiet machine
+```
+
+A test that can't run on your machine is skipped and says why.
+
+## No workflows on GitHub
+
+This repository has none, on purpose. The apps need a Mac with a screen, which are seldom free there, and a result that Garden didn't see proves nothing in it. An agent runs the tests through Garden on a Mac of ours, and the pull request shows the screenshots.
+
+## Work on this site
+
+Pages are MDX in `site/content`. The generator is a small Blood program that writes plain files, with one script for the light and dark button:
+
+```sh
+blood build site.main -o target/site-build && target/site-build
+python3 -m http.server -d target/site-dist 8000
+```
+
+- A docs page needs `title`, `description`, `group` and `order`. A post needs `title`, `description` and `date`.
+- The components are in `site/parts.blood`: `<Note>`, `<Warning>`, `<Cards>` and `<Card>`, `<Shot>`, `<Figure>`, `<Bars>` and `<UseCases>`.
+- There is no JavaScript in a page. An `import` or an `{expression}` is refused.
+- The build fails on an unknown component, a missing picture, and a link or `#heading` that leads nowhere.
+
+`flyctl deploy --config site/fly/fly.toml` publishes it.
+
+## Release
+
+A release is made on a Mac:
+
+```sh
+python3 tools/test.py --out target/results
+ASC_ISSUER_ID=... APPLE_TEAM_ID=... sh tools/release.sh ~/Downloads/AuthKey_XXXXXXXXXX.p8
+```
+
+It makes `v0.0.N` on GitHub with the Mac app, `garden` for Linux and the Mac, the install scripts and their checksums, and uploads both apps to TestFlight. `sh tools/release-files.sh v0.0.N` rehearses the files and publishes nothing.
+
+Two things to know:
+
+- **Plasma must be pinned at a release.** `release.sh` stops if `package.lock` has it at a commit.
+- **`garden` for Windows isn't among the files.** Blood can link it only on Windows.

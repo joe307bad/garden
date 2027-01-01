@@ -1,0 +1,178 @@
+/// The components that pages can use. `check` refuses one that isn't here, or that names something that isn't there,
+/// before anything is drawn.
+///
+///     <Note> … </Note>  <Warning> … </Warning>         an aside
+///     <Shot src="track-mac" alt="…" narrow>caption</Shot>   a picture from docs/shots, without .png
+///     <Figure src="layers" alt="…">caption</Figure>         a drawing from site/figures, without .svg
+///     <Cards> <Card href="/docs/" title="…"> … </Card> </Cards>
+///     <Bars record="plasma" benchmark="memory" title="…" />  medians from docs/records, with the day
+///     <UseCases />                                          what must work, from .garden, and which have a test
+///     <Hero> … </Hero>                                      the top of the front page
+namespace site
+
+@derive(Eq, Show, std.Json)
+pub struct Contender { pub name: str, pub median: f64 }
+@derive(Eq, Show, std.Json)
+pub struct Bench { pub name: str, pub unit: str = "", pub contenders: Vec<Contender> = [] }
+/// What `checks` wrote when it measured.
+@derive(Eq, Show, std.Json)
+pub struct Record { pub product: str, pub started: str = "", pub benchmarks: Vec<Bench> = [] }
+
+/// What components draw from.
+pub struct Kit {
+    /// Pictures and drawings by name: each picture's address, each drawing's SVG.
+    pub shots: Vec<(str, str)> = [], pub figures: Vec<(str, str)> = []
+    pub records: Vec<(str, Record)> = []
+    pub scenarios: Vec<garden.core.Scenario> = []
+    /// Every `case:` tag in the Robot tests.
+    pub proven: Vec<str> = []
+}
+
+fn named(all: Vec<(str, str)>, name: str) -> Option<str> { for (n, x) in all { if n == name { return .Some(x.clone()) } }; .None }
+fn Kit.bench(k: Kit, record: str, name: str) -> Option<Bench> {
+    for (n, r) in k.records { if n == record { for b in r.benchmarks { if b.name == name && !b.contenders.is_empty() { return .Some(b.clone()) } } } }
+    .None
+}
+fn Kit.measured(k: Kit, record: str) -> str { for (n, r) in k.records { if n == record && r.started.len() >= 10 { return day(r.started[..10]) ?? "" } }; "" }
+
+/// Whether everything on a page can be drawn.
+pub fn check(page: str, blocks: Vec<Block>, kit: Kit, inside: str = "") fails { BadPage } {
+    for b in blocks {
+        match b {
+            .Part { name, attrs, inner } => {
+                let (may, must): (Vec<str>, Vec<str>) = match name {
+                    "Note" | "Warning" | "Cards" | "UseCases" | "Hero" => ([], [])
+                    "Shot" => (["narrow"], ["src", "alt"])
+                    "Figure" => ([], ["src", "alt"])
+                    "Card" => ([], ["href", "title"])
+                    "Bars" => (["title"], ["record", "benchmark"])
+                    _ => fail BadPage { why: "$page: there is no component <$name>" }
+                }
+                for m in must { if attr_of(attrs, m) is .None { fail BadPage { why: "$page: <$name> needs $m" } } }
+                for (k, _) in attrs { if !may.contains(k) && !must.contains(k) { fail BadPage { why: "$page: <$name> has no $k" } } }
+                let src = attr_of(attrs, "src") ?? ""
+                if name == "Shot" && named(kit.shots, src) is .None { fail BadPage { why: "$page: there is no docs/shots/$src.png" } }
+                if name == "Figure" && named(kit.figures, src) is .None { fail BadPage { why: "$page: there is no site/figures/$src.svg" } }
+                if name == "Shot" || name == "Figure" { for x in inner { if !(x is .Para { .. }) { fail BadPage { why: "$page: a caption of <$name> is only words" } } } }
+                if name == "Card" && inside != "Cards" { fail BadPage { why: "$page: a <Card> goes in <Cards>" } }
+                if name == "Bars" && kit.bench(attr_of(attrs, "record") ?? "", attr_of(attrs, "benchmark") ?? "") is .None { fail BadPage { why: "$page: docs/records has no such benchmark" } }
+                check(page, inner, kit, name)?
+            }
+            _ => {}
+        }
+    }
+}
+
+fn part(name: str, attrs: Vec<(str, str)>, inner: Vec<Block>, kit: Kit, mut v: web.View<web.NoMsg>) {
+    let src = attr_of(attrs, "src") ?? ""
+    let alt = attr_of(attrs, "alt") ?? ""
+    match name {
+        "Note" => holding("aside", "note", "", "", inner, kit, mut v)
+        "Warning" => holding("aside", "note note--warning", "Careful", "", inner, kit, mut v)
+        "Hero" => holding("div", "hero", "", "", inner, kit, mut v)
+        "Cards" => holding("div", "cards", "", "", inner, kit, mut v)
+        "Card" => holding("div", "card", attr_of(attrs, "title") ?? "", attr_of(attrs, "href") ?? "", inner, kit, mut v)
+        "Shot" => {
+            let url = named(kit.shots, src) ?? ""
+            let narrow = attr_of(attrs, "narrow").is_some()
+            v.figure { v => v.class(if narrow { "shot shot--narrow" } else { "shot" }); v.img(url, alt) { v => v.attr("loading", "lazy") }; caption(inner, mut v) }
+        }
+        "Figure" => {
+            let svg = named(kit.figures, src) ?? ""
+            v.figure { v =>
+                v.class("figure")
+                v.div { v =>
+                    v.class("figure__art")
+                    v.attr("role", "img")
+                    v.aria_label(alt)
+                    v.attr("tabindex", "0")
+                    v.raw_html(web.SafeHtml.raw_trusted(svg.clone()))
+                }
+                caption(inner, mut v)
+            }
+        }
+        "Bars" => if kit.bench(attr_of(attrs, "record") ?? "", attr_of(attrs, "benchmark") ?? "") is .Some(b) { bars(b, attr_of(attrs, "title") ?? b.name, kit.measured(attr_of(attrs, "record") ?? ""), mut v) }
+        "UseCases" => use_cases(kit, mut v)
+        _ => {}
+    }
+}
+
+/// An element with more of the page in it, under a title that may be a link. It is opened by hand: see `within`.
+fn holding(tag: str, class: str, title: str, href: str, inner: Vec<Block>, kit: Kit, mut v: web.View<web.NoMsg>) {
+    let _ = v.open(tag)
+    v.class(class)
+    if href != "" { v.p { v => v.class("card__title"); v.a(href) { v => v.text(title) } } } else if title != "" { v.p { v => v.class("note__title"); v.text(title) } }
+    draw(inner, kit, mut v)
+    v.close()
+}
+
+/// The words under a picture. `check` has seen that there is nothing but words.
+fn caption(inner: Vec<Block>, mut v: web.View<web.NoMsg>) {
+    for b in inner { match b { .Para { text } => within("figcaption", "", text, mut v), _ => {} } }
+}
+
+/// A number with three figures that count, or as many as it has before its point.
+fn figures(x: f64) -> str {
+    let places: f64 = if x >= 100.0 { 1.0 } else { 10.0 }
+    let n = (x * places + 0.5).to_u64()
+    if places == 1.0 || n % 10 == 0 { "${n / places.to_u64()}" } else { "${n / 10}.${n % 10}" }
+}
+
+/// Medians as bars: ours first, then the rivals.
+fn bars(b: Bench, title: str, when: str, mut v: web.View<web.NoMsg>) {
+    let most: f64 = 0.0
+    for c in b.contenders { if c.median > most { most = c.median } }
+    v.figure { v =>
+        v.class("bars")
+        v.figcaption { v => v.text("$title: median, less is better${if when == "" { "" } else { ". Measured on $when" }}") }
+        v.table { v => v.tbody { v =>
+            let first = true
+            for c in b.contenders {
+                let name = if first { "Garden" } else { c.name.clone() }
+                let (ours, wide, reads) = (first, (c.median / most * 100.0).to_u64(), "${figures(c.median)} ${b.unit}")
+                first = false
+                v.tr { v =>
+                    v.th { v => v.attr("scope", "row"); v.text(name) }
+                    v.td { v => v.class("bars__bar"); v.div { v => v.class(if ours { "bar bar--ours" } else { "bar" }); v.attr("style", "width:$wide%") } }
+                    v.td { v => v.class("bars__number"); v.text(reads) }
+                }
+            }
+        } }
+    }
+}
+
+/// Every scenario of Garden itself, and which of its use cases have a Robot test. A case without one is still planned.
+fn use_cases(kit: Kit, mut v: web.View<web.NoMsg>) {
+    let (all, with): (u64, u64) = (0, 0)
+    for s in kit.scenarios { for c in s.cases { all += 1; if kit.proven.contains("garden/${s.id}/${c.id}") { with += 1 } } }
+    v.p { v => v.strong { v => v.text("$with of $all") }; v.text(" use cases have a Robot test.") }
+    for s in kit.scenarios {
+        let n: u64 = 0
+        for c in s.cases { if kit.proven.contains("garden/${s.id}/${c.id}") { n += 1 } }
+        let (name, count) = (s.name.clone(), "$n of ${s.cases.len()}")
+        v.details { v =>
+            v.class("cases")
+            v.summary { v => v.span { v => v.text(name) }; v.span { v => v.class("cases__count"); v.text(count) } }
+            v.ul { v =>
+                for c in s.cases {
+                    let (has, words) = (kit.proven.contains("garden/${s.id}/${c.id}"), c.name.clone())
+                    v.li { v => v.class(if has { "case case--tested" } else { "case" }); v.text(words); if !has { v.span { v => v.class("case__planned"); v.text(" planned") } } }
+                }
+            }
+        }
+    }
+}
+
+fn why_unfit(md: str, kit: Kit) -> str { match try { check("t.mdx", read("t.mdx", md)?, kit)?; true } { .Ok(_) => "", .Err(e) => e.why } }
+
+test "a component that isn't there, or lacks something, is refused" {
+    let kit = Kit { shots: [("a", "/a.png")] }
+    assert why_unfit("<Chart />\n", kit).contains("no component <Chart>")
+    assert why_unfit("<Shot src=\"a\" />\n", kit).contains("needs alt")
+    assert why_unfit("<Shot src=\"b\" alt=\"B\" />\n", kit).contains("docs/shots/b.png")
+    assert why_unfit("<Note big>\nx\n</Note>\n", kit).contains("has no big")
+    assert why_unfit("<Note>\n<Card href=\"/\" title=\"x\">\ny\n</Card>\n</Note>\n", kit).contains("goes in <Cards>")
+    assert why_unfit("<Shot src=\"a\" alt=\"A\">A caption</Shot>\n", kit) == ""
+}
+
+test "numbers in bars are short" { assert figures(590.37) == "590" && figures(24.81) == "24.8" && figures(3.0) == "3" }

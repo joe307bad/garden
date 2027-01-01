@@ -1,0 +1,71 @@
+---
+title: "Architecture"
+group: "Under the hood"
+order: 0
+description: "The packages of Garden, what each is allowed to do, where data lives, and how it reaches every device."
+---
+
+Garden is about 11,000 lines of [Blood](https://github.com/anomalyco/blood), in packages that are checked by the compiler for what they may touch.
+
+<Figure src="layers" alt="On one machine an agent talks MCP to garden mcp, which keeps everything in a SQLite file through garden.records. Garden for Mac reads the same file. garden.team syncs it over HTTPS with garden serve, where Keycloak signs people in, and other devices sync with the same server.">Garden on one machine, and with a team's server.</Figure>
+
+## Packages
+
+| Package | Job | May use |
+|---|---|---|
+| `garden.core` | Applications, tickets, gates, the queue, and readers for `.robot`, `output.xml` and `garden.toml` | Nothing |
+| `garden.app` | Every screen, the same on Mac and iPhone | Nothing |
+| `garden.records` | What this machine knows, in one SQLite file | Files, clock |
+| `garden.team` | Signing in, syncing, pictures, and what GitHub says | Files, network, clock, randomness |
+| `garden.cli` | `garden`: MCP, commands, the server, the Robot listener | All of these, and starting processes |
+| `garden.mac`, `garden.phone` | The apps around `garden.app` | The same |
+
+In Blood a package declares its capabilities, and the compiler refuses code that goes beyond them. `garden.core` declares none. It reads files that came from elsewhere, so whatever is in them, it can't open a file or a connection. It only turns text into values.
+
+That split also keeps the rules testable. Working out a gate is a plain function of an application, a ticket and its tests, with no clock and no database:
+
+```blood
+pub fn standings(a: App, t: Ticket, tests: Vec<Test>) -> Vec<Standing>
+```
+
+## One file on each machine
+
+Everything a machine knows is in `~/.garden/garden.db`. The agent's `garden mcp`, the commands and the Mac app all open that file. Several can write at once: each waits its turn, and starts from what the last one left.
+
+Screenshots and videos are files beside it, each named by its contents. The same picture is kept and sent once.
+
+## Local first
+
+Nothing waits for a server. A change is written to the local file, and then `garden.team` sends it when it can. Applications, tickets, results and queues are all rows that [Sync](https://github.com/joe307bad/blood/tree/main/sync) keeps the same between the devices of one team. The server decides the order.
+
+An agent's tool call is the exception that proves careful: it tries to send before it answers, and says whether the server has it. A cloud machine may be gone a minute later.
+
+## The server
+
+`garden serve` is one process with one folder: a SQLite database, the pictures and videos, and 14 daily backups. [Keycloak](https://www.keycloak.org) says who somebody is. Every request names a team, and the server checks that the person is in it. See [Host Garden yourself](/docs/host/) and [Security](/docs/security/).
+
+## The path of a result
+
+1. `start_run` checks what the project needs, gives a turn in the machine's queue, and answers with a `robot` command that loads Garden's listener.
+2. The listener records the window and tells `garden progress` how far the run has come, which every device shows.
+3. `add_evidence` reads `output.xml`. Each test becomes an outcome with its commit, steps, pictures and video.
+4. `check_gates` asks GitHub for the pull request's newest commit, reads the tests as they are there, and calls `standings`.
+5. The rows and files go to the server, and the other devices fetch them.
+
+## The queue
+
+A turn is a row with the process id of the `garden mcp` that holds it. When that process is gone, so is the turn, so a crashed agent blocks nobody. Queues are per machine and need no server.
+
+## The apps
+
+[Plasma](https://plasma.joebad.com) draws one description of each screen with Apple's own controls on both systems. It needs no Swift and no web view. The Mac app carries `garden` inside it, so an agent and the app are always the same version.
+
+## What it is built from
+
+| Dependency | For |
+|---|---|
+| [Plasma](https://github.com/joe307bad/plasma) | The Mac and iPhone apps |
+| [Sync](https://github.com/joe307bad/blood/tree/main/sync) | Keeping devices the same, and the server |
+| [blood-web](https://github.com/anomalyco/blood-web) | This site |
+
+`package.lock` pins every one of them to a commit and a checksum.

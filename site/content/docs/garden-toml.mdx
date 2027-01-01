@@ -1,0 +1,97 @@
+---
+title: "garden.toml"
+group: "Reference"
+order: 1
+description: "The file that keeps what an application must do beside its code, and every key it can have."
+---
+
+`.garden/garden.toml` at the top of a repository says what the application is, what must work, and what a machine needs to build and test it. It changes in the same pull request as the code.
+
+```toml
+[app]
+id = "shop"
+name = "Shop"
+about = "An online store."
+
+[[need]]
+id = "node"
+name = "Node 24"
+check = "node --version"
+expect = "v24."
+install = "brew install node@24"
+help = "Get it from https://nodejs.org"
+
+[[scenario]]
+id = "checkout"
+name = "Buy something"
+
+[[scenario.case]]
+id = "pay"
+name = "A card payment goes through"
+uses = ["payments"]
+setup = ["npm run build"]
+verify = ["The order is in the database"]
+```
+
+## The folder
+
+| Path | Holds |
+|---|---|
+| `.garden/garden.toml` | This file |
+| `.garden/tests/` | The Robot tests, unless `save_app` says they are elsewhere |
+| `.garden/plans/TICKET.md` | Each ticket's [plan](/docs/tickets/#the-plan), kept the same as the ticket |
+
+A repository with several products can have a folder for each, such as `products/till/garden.toml` with `products/till/tests/`.
+
+## Bring it into Garden
+
+An agent calls `sync_app` with the repository:
+
+```json
+{ "repo": "you/shop", "at": "main" }
+```
+
+Garden reads the file through GitHub's API at one commit, keeps that commit and its message, and makes the application exactly what the file says. From then on `save_scenario`, `rename` and `remove` are refused for its scenarios. They change only in the file, followed by another `sync_app`. Tickets and results stay.
+
+For a file elsewhere, give `file`. For a private repository, set `GITHUB_TOKEN`.
+
+## app
+
+| Key | Meaning |
+|---|---|
+| `id` | Lower-case letters, digits and hyphens. Required |
+| `name` | What people read. Required |
+| `about` | One sentence about it |
+
+## need
+
+What must be there before the application can be built and tested. `diagnose` checks each one, and `start_run` gives no turn while one is missing.
+
+| Key | Meaning |
+|---|---|
+| `id`, `name` | What it is |
+| `check` | A command that works when it is there |
+| `expect` | Text that the command's answer must have |
+| `install` | A command that gets it, if one can |
+| `path` | Folders to add to `PATH` |
+| `help` | What a person should do when nothing here can |
+
+These commands run only from the checkout an agent works in.
+
+## scenario and scenario.case
+
+Both have an `id`, a `name` and an `about`. A case can also have:
+
+| Key | Meaning |
+|---|---|
+| `uses` | Other applications it depends on, by id |
+| `setup` | What to do before its tests run |
+| `verify` | What to check after |
+
+Garden shows `setup` and `verify` to the agent and runs neither.
+
+## benchmark and guardrail
+
+Garden leaves these tables alone. They are for a program that measures: see [Benchmarks and limits](/docs/limits/#measuring-well).
+
+An unknown table or key is refused with its name, so a typing mistake can't hide a use case.

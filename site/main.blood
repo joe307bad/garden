@@ -1,0 +1,410 @@
+/// Builds Garden's website into a fully static site: the front page, the docs and the blog, with no WebAssembly and
+/// one small script, for the light and dark button.
+///
+///     blood build site.main -o target/site-build && target/site-build [OUT_DIR]
+///
+/// Run it from the repository's root. It writes target/site-dist unless told otherwise, and fails on a page that can't
+/// be drawn whole and on a link that leads nowhere.
+///
+/// A page is an MDX file in site/content: `docs/NAME.mdx` is /docs/NAME/, in its `group` at its `order`, and
+/// `blog/NAME.mdx` is /blog/NAME/, newest first by its `date`.
+namespace site
+
+const ORIGIN: str = "https://garden.joebad.com"
+const REPO: str = "https://github.com/joe307bad/garden"
+const TAGLINE: str = "Raise the bar for software that agents write"
+/// The docs' sections, in order. A page in none of them is refused.
+const GROUPS: [str; 5] = ["Start", "Working with Garden", "Teams and servers", "Under the hood", "Reference"]
+
+struct Page { route: str, file: str, source: Source, blocks: Vec<Block> }
+
+fn leaf(mut v: web.View<web.NoMsg>) {
+    v.svg("0 0 32 32") { v =>
+        v.class("brand__mark")
+        v.aria_hidden()
+        v.svg_path("M27 4C14 4 6 9.500 6 19c0 2.300.7 4.300 1.800 5.900C10.500 17 15.500 13 21 11c-5.500 3.300-10 8.500-12 17h2.600c.3-1.300.7-2.500 1.100-3.600C22.500 25.500 28 18 27 4z")
+    }
+}
+
+fn header(here: str, mut v: web.View<web.NoMsg>) {
+    v.a("#main") { v => v.class("skip"); v.text("Skip to the page") }
+    v.header { v =>
+        v.class("top")
+        v.a("/") { v => v.class("brand"); v.aria_label("Garden's front page"); leaf(mut v); v.span { v => v.text("Garden") } }
+        v.nav { v =>
+            v.class("top__links")
+            v.aria_label("Site")
+            for (to, words) in [("/docs/", "Docs"), ("/blog/", "Blog")] { v.a(to) { v => if here.starts_with(to) { v.attr("aria-current", "true") }; v.text(words) } }
+            v.a(REPO) { v => v.text("GitHub") }
+            theme_button(mut v)
+        }
+    }
+}
+
+/// Switches between light and dark; site/theme.js shows it and makes it work.
+fn theme_button(mut v: web.View<web.NoMsg>) {
+    v.button { v =>
+        v.class("theme")
+        v.attr("type", "button")
+        v.aria_label("Switch between light and dark")
+        v.svg("0 0 24 24") { v =>
+            v.class("theme__sun")
+            v.aria_hidden()
+            v.svg_circle { v => v.attr("cx", "12"); v.attr("cy", "12"); v.attr("r", "4.5") }
+            v.svg_path("M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8")
+        }
+        v.svg("0 0 24 24") { v => v.class("theme__moon"); v.aria_hidden(); v.svg_path("M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z") }
+    }
+}
+
+/// The docs, grouped, with the open page marked.
+fn sidebar(docs: Vec<Page>, here: str, mut v: web.View<web.NoMsg>) {
+    v.nav { v =>
+        v.class("side")
+        v.aria_label("Documentation")
+        for g in GROUPS {
+            v.p { v => v.class("side__group"); v.text(g) }
+            v.ul { v =>
+                for p in docs {
+                    if p.source.group != g { continue }
+                    let (route, title) = (p.route.clone(), p.source.title.clone())
+                    v.li { v => v.a(route) { v => if route == here { v.attr("aria-current", "page") }; v.text(title) } }
+                }
+            }
+        }
+    }
+}
+
+/// What is on this page, from its second-level headings.
+fn contents(blocks: Vec<Block>, mut v: web.View<web.NoMsg>) {
+    let hs: Vec<(str, str)> = []
+    for (level, words, id) in headings(blocks) { if level == 2 { hs.push((words.clone(), id.clone())) } }
+    if hs.len() < 2 { return }
+    v.aside { v =>
+        v.class("toc")
+        v.aria_label("On this page")
+        v.p { v => v.class("toc__title"); v.text("On this page") }
+        v.ul { v => for (words, id) in hs { v.li { v => v.a("#$id") { v => v.text(words) } } } }
+    }
+}
+
+fn turn(p: Page, words: str, class: str, mut v: web.View<web.NoMsg>) {
+    let title = p.source.title.clone()
+    v.a(p.route) { v => v.class(class); v.span { v => v.text(words) }; v.strong { v => v.text(title) } }
+}
+
+fn footer(file: str, mut v: web.View<web.NoMsg>) {
+    v.footer { v =>
+        v.class("foot")
+        if file != "" { v.a("$REPO/edit/main/$file") { v => v.text("Edit this page") } }
+        v.a("/rss.xml") { v => v.text("RSS") }
+        v.span { v => v.text("Built in Blood with blood-web, from MDX. It sets no cookies and tracks nobody.") }
+    }
+}
+
+fn head(title: str, description: str, canonical: str, css: str, image: str) -> web.Head {
+    let h = web.Head.new(title)
+    h.description = description.clone()
+    h.canonical = canonical.clone()
+    h.theme_color = "#0e120f"
+    h.color_scheme = "dark light"
+    h.favicon_svg("/favicon.svg")
+    h.stylesheet(css)
+    h.strict_csp = true
+    h.links.push(web.LinkTag { rel: "alternate", href: "/rss.xml", type_attr: "application/rss+xml", title: "Garden's blog" })
+    h.og = web.OgMeta { site_name: "Garden", title: title.clone(), description: description.clone(), url: canonical.clone() }
+    h.og.image = image.clone()
+    h.og.image_type = "image/png"
+    h.og.image_width = "1200"
+    h.og.image_height = "630"
+    h.og.image_alt = "Garden: $TAGLINE"
+    h.twitter = web.TwitterMeta { title: title.clone(), description: description.clone(), image: image.clone(), image_alt: "Garden: $TAGLINE" }
+    h
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+/// "2026-12-31" as people read it, or nothing if it isn't a day.
+fn day(date: str) -> Option<str> {
+    if date.len() != 10 || date.byte(4) != 45 || date.byte(7) != 45 { return .None }
+    let _ = std.num.parse_u64(date[..4]) catch { _ => return .None }
+    let m = std.num.parse_u64(date[5..7]) catch { _ => return .None }
+    let d = std.num.parse_u64(date[8..]) catch { _ => return .None }
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    .Some("$d ${MONTHS[m - 1]} ${date[..4]}")
+}
+/// The same for a feed: "Thu, 31 Dec 2026 00:00:00 GMT". Feeds may leave the day of the week out, so it is.
+fn feed_day(date: str) -> str { let m = std.num.parse_u64(date[5..7]) ?? 1; "${date[8..]} ${MONTHS[m - 1][..3]} ${date[..4]} 00:00:00 GMT" }
+
+fn byline(s: Source, mut v: web.View<web.NoMsg>) {
+    let (date, author) = (s.date.clone(), s.author.clone())
+    v.p { v => v.class("byline"); v.time_el { v => v.attr("datetime", date); v.text(day(date) ?? "") }; if author != "" { v.text(" · $author") } }
+}
+
+fn front(p: Page, kit: Kit, css: str, image: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.div { v =>
+        v.class("shell")
+        header("/", mut v)
+        v.main_el { v => v.id("main"); v.class("front"); v.div { v => v.class("prose prose--front"); draw(p.blocks, kit, mut v) }; footer(p.file, mut v) }
+    }
+    web.Document.from_view(head("Garden: $TAGLINE", p.source.description, "$ORIGIN/", css, image), v)
+}
+
+fn doc(docs: Vec<Page>, i: u64, kit: Kit, css: str, image: str) -> web.Document {
+    let p = docs[i].clone()
+    let v = web.View.new<web.NoMsg>()
+    v.div { v =>
+        v.class("shell")
+        header(p.route, mut v)
+        v.div { v =>
+            v.class("layout")
+            sidebar(docs, p.route, mut v)
+            v.main_el { v =>
+                v.id("main")
+                v.class("doc")
+                v.article { v =>
+                    v.class("prose")
+                    v.p { v => v.class("eyebrow"); v.text(p.source.group) }
+                    v.h1 { v => v.text(p.source.title) }
+                    v.p { v => v.class("lede"); v.text(p.source.description) }
+                    draw(p.blocks, kit, mut v)
+                }
+                v.nav { v =>
+                    v.class("turns")
+                    v.aria_label("More pages")
+                    if i > 0 { turn(docs[i - 1], "Previous", "turn", mut v) }
+                    if i + 1 < docs.len() { turn(docs[i + 1], "Next", "turn turn--next", mut v) }
+                }
+                footer(p.file, mut v)
+            }
+            contents(p.blocks, mut v)
+        }
+    }
+    web.Document.from_view(head("${p.source.title} · Garden docs", p.source.description, "$ORIGIN${p.route}", css, image), v)
+}
+
+fn post(p: Page, kit: Kit, css: str, image: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.div { v =>
+        v.class("shell")
+        header(p.route, mut v)
+        v.main_el { v =>
+            v.id("main")
+            v.class("doc doc--alone")
+            v.article { v =>
+                v.class("prose prose--post")
+                v.p { v => v.class("eyebrow"); v.a("/blog/") { v => v.text("Blog") } }
+                v.h1 { v => v.text(p.source.title) }
+                byline(p.source, mut v)
+                v.p { v => v.class("lede"); v.text(p.source.description) }
+                draw(p.blocks, kit, mut v)
+            }
+            footer(p.file, mut v)
+        }
+    }
+    let h = head("${p.source.title} · Garden", p.source.description, "$ORIGIN${p.route}", css, image)
+    h.og.kind = "article"
+    web.Document.from_view(h, v)
+}
+
+fn blog(posts: Vec<Page>, css: str, image: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.div { v =>
+        v.class("shell")
+        header("/blog/", mut v)
+        v.main_el { v =>
+            v.id("main")
+            v.class("doc doc--alone")
+            v.div { v =>
+                v.class("prose")
+                v.h1 { v => v.text("Blog") }
+                v.p { v => v.class("lede"); v.text("How Garden is made, and what it teaches us about software that agents write.") }
+                for p in posts {
+                    let (route, s) = (p.route.clone(), p.source.clone())
+                    v.article { v => v.class("entry"); byline(s, mut v); v.h2 { v => v.a(route) { v => v.text(s.title) } }; v.p { v => v.text(s.description) } }
+                }
+            }
+            footer("", mut v)
+        }
+    }
+    web.Document.from_view(head("Blog · Garden", "How Garden is made, and what it teaches us about software that agents write.", "$ORIGIN/blog/", css, image), v)
+}
+
+fn missing(css: str, image: str) -> web.Document {
+    let v = web.View.new<web.NoMsg>()
+    v.div { v =>
+        v.class("shell")
+        header("", mut v)
+        v.main_el { v =>
+            v.id("main")
+            v.class("doc doc--alone")
+            v.div { v => v.class("prose"); v.h1 { v => v.text("Page not found") }; v.p { v => v.text("Nothing lives at this address.") }; v.p { v => v.a("/docs/") { v => v.text("Go to the docs") } } }
+            footer("", mut v)
+        }
+    }
+    let h = head("Page not found · Garden", "Nothing lives at this address.", "", css, image)
+    h.robots = "noindex"
+    let d = web.Document.from_view(h, v)
+    d.in_sitemap = false
+    d
+}
+
+fn text_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, BadPage } {
+    try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail BadPage { why: "$path: isn't UTF-8" }, _ => ? }
+}
+/// The names of a folder's files that end in `ext`, without it, in order.
+fn names_in(folder: str, ext: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? { if e.name.ends_with(ext) { out.push(e.name[..e.name.len() - ext.len()].clone()) } }
+    out.sort()
+    out
+}
+fn page(file: str, route: str, kit: Kit) -> Page needs { std.sys.Fs } fails { std.sys.IoError, BadPage } {
+    let source = Source.parse(file, text_at(file)?)?
+    let blocks = read(file, source.body)?
+    check(file, blocks, kit)?
+    Page { route: route.clone(), file: file.clone(), source, blocks }
+}
+
+/// What components draw from: pictures, drawings, measurements, and what Garden must do.
+fn gather(mut site: web_build.Site) -> Kit needs { std.sys.Fs } fails { std.sys.IoError, BadPage } {
+    let kit = Kit {}
+    for n in names_in("docs/shots", ".png")? { let url = site.add_asset("$n.png", "docs/shots/$n.png")?; kit.shots.push((n.clone(), url)) }
+    for n in names_in("site/figures", ".svg")? { kit.figures.push((n.clone(), text_at("site/figures/$n.svg")?)) }
+    for n in names_in("docs/records", ".json")? {
+        if n.ends_with("-cases") { continue }
+        let text = text_at("docs/records/$n.json")?
+        kit.records.push((n.clone(), std.json.decode<Record>(text) catch { e => fail BadPage { why: "docs/records/$n.json: ${e.format()}" } }))
+    }
+    let project = text_at(".garden/garden.toml")?
+    let p = garden.core.Project.parse(project) catch { e => fail BadPage { why: ".garden/garden.toml: ${e.at}: ${e.why}" } }
+    kit.scenarios = p.scenarios.clone()
+    for n in names_in(".garden/tests", ".robot")? { for t in garden.core.tests_in("garden", "$n.robot", text_at(".garden/tests/$n.robot")?) { for c in t.cases() { kit.proven.push(c.clone()) } } }
+    kit
+}
+
+fn docs_in(kit: Kit) -> Vec<Page> needs { std.sys.Fs } fails { std.sys.IoError, BadPage } {
+    let all: Vec<Page> = []
+    for n in names_in("site/content/docs", ".mdx")? { all.push(page("site/content/docs/$n.mdx", if n == "index" { "/docs/" } else { "/docs/$n/" }, kit)?) }
+    let out: Vec<Page> = []
+    for g in GROUPS {
+        let some: Vec<Page> = []
+        for p in all { if p.source.group == g { some.push(p.clone()) } }
+        some.sort_by(|a: Page, b: Page| -> Ordering { a.source.order.cmp(b.source.order) })
+        for i in 1..some.len() { if some[i].source.order == some[i - 1].source.order { fail BadPage { why: "${some[i].file} and ${some[i - 1].file} have the same order" } } }
+        for p in some { out.push(p.clone()) }
+    }
+    for p in all { let known = false; for g in GROUPS { if g == p.source.group { known = true } }; if !known { fail BadPage { why: "${p.file}: there is no group `${p.source.group}`" } } }
+    out
+}
+
+fn posts_in(kit: Kit) -> Vec<Page> needs { std.sys.Fs } fails { std.sys.IoError, BadPage } {
+    let all: Vec<Page> = []
+    for n in names_in("site/content/blog", ".mdx")? {
+        let p = page("site/content/blog/$n.mdx", "/blog/$n/", kit)?
+        if day(p.source.date) is .None { fail BadPage { why: "${p.file}: its date isn't a day such as 2026-12-31" } }
+        all.push(p)
+    }
+    all.sort_by(|a: Page, b: Page| -> Ordering { b.source.date.cmp(a.source.date) })
+    all
+}
+
+fn xml(t: str) -> str { t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+fn feed(posts: Vec<Page>) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\"><channel><title>Garden</title><link>$ORIGIN/blog/</link><description>$TAGLINE</description><atom:link href=\"$ORIGIN/rss.xml\" rel=\"self\" type=\"application/rss+xml\"/>\n"
+    for p in posts { out.push("<item><title>${xml(p.source.title)}</title><link>$ORIGIN${p.route}</link><guid>$ORIGIN${p.route}</guid><pubDate>${feed_day(p.source.date)}</pubDate><description>${xml(p.source.description)}</description></item>\n") }
+    out.push("</channel></rss>\n")
+    out
+}
+
+/// What an attribute says each time it is in a page.
+fn said(html: str, before: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while next(html, before, at) is .Some(i) { let from = i + before.len(); let end = next(html, "\"", from) ?? return out; out.push(html[from..end].clone()); at = end }
+    out
+}
+/// Every link must lead somewhere, to the very heading it names, and no page may have an id twice.
+fn broken(out: str, routes: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let bad: Vec<str> = []
+    let made: Vec<(str, str)> = []
+    for r in routes { made.push((r.clone(), std.sys.Fs.read_text("$out${web_build.route_to_file(r)}") ?? std.sys.Fs.read_text("$out/${web_build.route_to_file(r)}") ?? "")) }
+    for (route, html) in made {
+        if html == "" { bad.push("$route wasn't written"); continue }
+        let ids = said(html, " id=\"")
+        for i in 0..ids.len() { for j in i + 1..ids.len() { if ids[i] == ids[j] { bad.push("$route has two elements called ${ids[i]}") } } }
+        let links = said(html, " href=\"")
+        for s in said(html, " src=\"") { links.push(s.clone()) }
+        for to in links {
+            if to.contains(":") { continue }
+            let hash = to.find("#") ?? to.len()
+            let target = if hash == 0 { route.clone() } else { to[..hash].clone() }
+            let id = if hash < to.len() { to[hash + 1..].clone() } else { "" }
+            let found: Option<str> = .None
+            for (r, h) in made { if r == target { found = .Some(h.clone()) } }
+            if found is .Some(h) { if id != "" && !said(h, " id=\"").contains(id) { bad.push("$route links to $to, and that page has no such heading") } }
+            else if target.ends_with("/") || !(std.sys.Fs.exists("$out$target") ?? false) { bad.push("$route links to $to, which isn't there") }
+        }
+    }
+    bad
+}
+
+/// Puts the theme script at the top of every page's head. blood-web adds scripts only at the end of the body, which
+/// would draw the page in the wrong colours first.
+fn add_theme_script(out: str, routes: Vec<str>, src: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let marker = "<meta charset=\"utf-8\">\n"
+    for route in routes {
+        let file = if route.ends_with("/") { "$out${route}index.html" } else { "$out$route" }
+        let html = std.sys.Fs.read_text(file) ?? ""
+        if next(html, marker, 0) is .Some(at) { let end = at + marker.len(); std.sys.write_text(file, "${html[0..end]}<script src=\"$src\"></script>\n${html[end..]}")? }
+    }
+}
+
+fn build(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BadPage } {
+    let site = web_build.Site.new(out)
+    site.origin = ORIGIN
+    site.public_dir = "site/public"
+    // That file is for Cloudflare; Caddy sets the headers here.
+    site.emit_cf_headers = false
+    let css = site.add_asset("site.css", "site/site.css")?
+    let theme = site.add_asset("theme.js", "site/theme.js")?
+    let image = "$ORIGIN${site.add_asset("og.png", "site/og.png")?}"
+    let kit = gather(mut site)?
+    let (docs, posts) = (docs_in(kit)?, posts_in(kit)?)
+    let routes: Vec<str> = ["/", "/blog/", "/404.html"]
+    site.add_page("/", front(page("site/content/index.mdx", "/", kit)?, kit, css, image))
+    for i in 0..docs.len() { site.add_page(docs[i].route, doc(docs, i, kit, css, image)); routes.push(docs[i].route.clone()) }
+    for p in posts { site.add_page(p.route, post(p, kit, css, image)); routes.push(p.route.clone()) }
+    site.add_page("/blog/", blog(posts, css, image))
+    site.add_page("/404.html", missing(css, image))
+    site.add_raw("rss.xml", feed(posts))
+    // For agents: every page with what it is about.
+    let index = "# Garden\n\n> $TAGLINE. Garden holds the plan, the gates and the evidence; agents do the work over MCP.\n\n## Docs\n\n"
+    for p in docs { index.push("- [${p.source.title}]($ORIGIN${p.route}): ${p.source.description}\n") }
+    index.push("\n## Blog\n\n")
+    for p in posts { index.push("- [${p.source.title}]($ORIGIN${p.route}): ${p.source.description}\n") }
+    site.add_raw("llms.txt", index)
+    let report = site.build()?
+    add_theme_script(out, routes, theme)?
+    let bad = broken(out, routes)
+    if !bad.is_empty() { fail BadPage { why: std.text.join(bad, "\n") } }
+    std.sys.Stdio.write_out(report.format_table())?
+    std.sys.Stdio.write_out("${routes.len()} pages, and no broken links\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try { build(if args.len() > 0 { args[0].clone() } else { "target/site-dist" })?; 0u8 } catch {
+            BadPage { why } => { std.sys.Stdio.eprintln("the site wasn't built:\n$why"); 1u8 }
+            e => { std.sys.Stdio.eprintln("the site wasn't built: $e"); 1u8 }
+        }
+    }
+}
+
+test "days are read, and what isn't one is refused" {
+    assert day("2026-12-31") == .Some("31 December 2026") && feed_day("2026-12-01") == "01 Dec 2026 00:00:00 GMT"
+    for bad in ["", "2026-13-01", "2026-1-1", "31-12-2026", "2026-12-xx"] { assert day(bad) is .None }
+}
+
+test "links and ids are found in a page" { assert said("<a href=\"/a/#b\"></a><p id=\"x\"></p><a href=\"#x\">", " href=\"") == ["/a/#b", "#x"] }

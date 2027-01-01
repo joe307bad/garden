@@ -139,7 +139,7 @@ class clean_machine:
     @keyword
     def the_guide_is_enough(self):
         """Every command of the page, word for word, but for the address, which isn't on the internet here."""
-        with open(os.path.join(ROOT, 'site', 'docs', 'garden', 'host.mdx'), encoding='utf-8') as f:
+        with open(os.path.join(ROOT, 'site', 'content', 'docs', 'host.mdx'), encoding='utf-8') as f:
             page = f.read()
         steps = re.findall(r'^```sh (\w+)\n(.*?)^```', page, re.S | re.M)
         assert [s for s, _ in steps] == ['install', 'status', 'update', 'backup', 'restore', 'remove'], str(steps)

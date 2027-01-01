@@ -1,0 +1,16 @@
+/// `site`: Garden's website, docs and blog, built into a fully static site with blood-web. Pages are MDX, read by
+/// `site/mdx.blood`. `blood build site.main -o target/site-build && target/site-build` writes target/site-dist.
+Package {
+    name: "site"
+    src: "."
+    entry: "site.main"
+    // .Env reads the output folder from the command line; .Fs reads the pages and writes the site.
+    caps: [.Env, .Fs, .Stdio]
+    test_caps: []
+    deps: [
+        // Garden's own reader of garden.toml and .robot files, so the list of what works is what Garden itself sees.
+        Dep { name: "garden.core" }
+        Dep { name: "web", caps: [], source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4", path: "pkg/web" } }
+        Dep { name: "web_build", caps: [.Fs, .Stdio], source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "0cad9e775519704e4b986a0b8c9a15ffa6078bd4", path: "pkg/web_build" } }
+    ]
+}

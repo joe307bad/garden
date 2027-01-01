@@ -1,31 +1,30 @@
 ---
 title: "The older hub"
-order: 11
+group: "Teams and servers"
+order: 3
 description: "The hub on Marrow that came before garden serve, for those who still run one."
 ---
 
 <Note>
 
-For a new server, use [Host Garden yourself](/docs/garden/host/). This page is for a hub that already runs. Its links with keys will go away.
+For a new server, use [Host Garden yourself](/docs/host/). This page is for a hub that already runs. Its links with keys will go away.
 
 </Note>
 
-A **hub** is [Sync](/docs/sync/), a Postgres database, Keycloak for signing in, a store for pictures and videos, and a daily backup, on a machine that is always on. Every Garden that joins shares its applications, tickets, test results, recordings and queues. Each keeps working without the hub, and catches up later.
+A **hub** is [Sync](https://github.com/joe307bad/blood/tree/main/sync), a Postgres database, Keycloak for signing in, a store for pictures and videos, and a daily backup, on a machine that is always on. Every Garden that joins shares its applications, tickets, test results, recordings and queues. Each keeps working without the hub, and catches up later.
 
-[Run Garden on Marrow](/blog/garden-on-marrow/) goes through all of it step by step.
+Sync, Marrow and Vessel live in [the blood repository](https://github.com/joe307bad/blood). `garden/parts.sh` builds them at the commit that `package.lock` pins.
 
 ## Start a hub
 
 It needs Linux, Docker, and an address that only your devices can reach, such as the machine's Tailscale address. Put that address in `listen` in `garden/hub/hub.toml`, then:
 
 ```sh
-blood build marrow.init.main --target x86_64-unknown-linux-musl -o target/marrow-init
-blood build marrow.cli.main --target x86_64-unknown-linux-musl -o target/bin/marrow
-blood build sync.service.main --target x86_64-unknown-linux-musl -o target/sync-service
+sh garden/parts.sh --linux sync-service marrow marrow-init
 target/bin/marrow up garden/hub/hub.toml
 ```
 
-[Marrow](/docs/marrow/) is the first program in the container. It starts each service in a container of [Vessel's](/docs/vessel/) runtime. The container starts again with the machine. Run `up` again after a change; the data stays. [The file's reference](/docs/marrow/up/) has every key.
+[Marrow](https://github.com/joe307bad/blood/tree/main/marrow) is the first program in the container. It starts each service in a container of [Vessel's](https://github.com/joe307bad/blood/tree/main/vessel) runtime. The container starts again with the machine. Run `up` again after a change; the data stays. [The file's reference](https://github.com/joe307bad/blood/tree/main/marrow) has every key.
 
 <Note>
 

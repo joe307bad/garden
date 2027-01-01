@@ -1,6 +1,7 @@
 ---
 title: "Host Garden yourself"
-order: 8
+group: "Teams and servers"
+order: 0
 description: "Run one script on a machine with Docker, sign in, and follow your team's agents from every device."
 ---
 
@@ -17,14 +18,14 @@ A **server** keeps every Mac, iPhone and agent's machine on the same application
 On Linux or a Mac:
 
 ```sh install
-curl -fsSL -o install.sh https://github.com/joe307bad/blood/releases/latest/download/install.sh
+curl -fsSL -o install.sh https://github.com/joe307bad/garden/releases/latest/download/install.sh
 sh install.sh --address garden.example.com
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://github.com/joe307bad/blood/releases/latest/download/install.ps1 -OutFile install.ps1
+irm https://github.com/joe307bad/garden/releases/latest/download/install.ps1 -OutFile install.ps1
 ./install.ps1 -Address garden.example.com
 ```
 
@@ -64,7 +65,7 @@ A cloud machine that is new for each session needs this once each time. If it re
 
 Open `https://ADDRESS/admin/` and sign in as `admin`. Its password is `ADMIN_PASSWORD` in `~/garden-server/.env`. Choose the realm **garden**, then **Users**.
 
-Everybody gets a team of their own. People then invite each other in the app: see [Organizations and teams](/docs/garden/organizations/). An administrator can also put people together here, by giving them the same **Team**.
+Everybody gets a team of their own. People then invite each other in the app: see [Organizations and teams](/docs/organizations/). An administrator can also put people together here, by giving them the same **Team**.
 
 Somebody you disable there loses access within five minutes. To end one device only, open Settings, then Server, and press Sign Out This Device beside it.
 
@@ -79,7 +80,7 @@ sh install.sh status
 Update, by running the script again. The data stays:
 
 ```sh update
-curl -fsSL -o install.sh https://github.com/joe307bad/blood/releases/latest/download/install.sh
+curl -fsSL -o install.sh https://github.com/joe307bad/garden/releases/latest/download/install.sh
 sh install.sh
 ```
 
@@ -107,7 +108,7 @@ In PowerShell each is the same word after `./install.ps1`.
 
 ## Without Docker
 
-Each [release](https://github.com/joe307bad/blood/releases/latest) has `garden` for Linux, Windows and Mac as one file that needs nothing else. You bring a Keycloak.
+Each [release](https://github.com/joe307bad/garden/releases/latest) has `garden` for Linux, Windows and Mac as one file that needs nothing else. You bring a Keycloak.
 
 1. Give Keycloak Garden's realm: `garden realm > realm.json`, and import that file in its admin pages under **Create realm**.
 2. Download `garden`, and on Linux or a Mac make it executable: `chmod +x garden`.

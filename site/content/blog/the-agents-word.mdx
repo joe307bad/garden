@@ -1,0 +1,47 @@
+---
+title: "An agent's word isn't evidence"
+date: "2026-12-31"
+description: "Why Garden has no way to mark work as done, and what we do with the places where it still depends on an agent remembering."
+---
+
+The first thing people look for in Garden is the button that approves a ticket. There isn't one. There is no tool for it either, so an agent can't ask for an exception.
+
+## The summary problem
+
+An agent ends its work with a summary. Most are right. The trouble is that the wrong ones look the same: same tone, same list, same tick marks. "All tests pass" can mean that they passed, that they passed before the last edit, or that the failing one was skipped.
+
+You could ask the agent to be more careful. That makes a good answer likelier, and still leaves you unable to tell it from a bad one.
+
+Garden turns the question around. Which facts would make us believe it, and where do they already exist? Robot Framework writes an `output.xml` with every test, every step and how it ended. Git knows the commit. GitHub knows the newest commit of the pull request. Put those together and there is nothing left to ask.
+
+## Four gates
+
+A ticket in Garden passes four gates unless you choose others:
+
+| Gate | What Garden looks at |
+|---|---|
+| AC written | The plan has acceptance criteria |
+| Scenario written | The ticket names its use cases |
+| Scenario passed | Every test of those passed, at the newest commit |
+| Screenshots in the PR | Each pass has a picture, and the pull request shows them |
+
+The third does most of the work, and in it the words "at the newest commit". Without them an agent runs the tests, fixes one last thing and is done. With them, one last thing means one more run.
+
+## Where we still rely on memory
+
+Some steps still only happen if an agent thinks of them, and we keep a [list](https://github.com/joe307bad/garden/blob/main/.garden/plans/asq74-agent-memory-audit.md). An agent has to hand in its results, or they show up nowhere. It has to ask for the gates to be checked. It has to say which step it is on, if you want to see that.
+
+For each there are four answers, best first:
+
+1. Can Garden do it by itself?
+2. Can it refuse to go on without it?
+3. Can the answer to one call name the step that is missing?
+4. If not, can people at least see that it wasn't done?
+
+`start_run` is the best example so far. It checks what the project needs, installs what it can, and gives no turn until everything is there. Nobody has to remember to check first.
+
+## What it can't do
+
+A determined agent could write a false `output.xml`, and Garden would believe it. We say so in the [docs](/docs/security/#what-garden-doesnt-protect-against). Garden is made for the far more common case, where nobody cheats and the work still isn't finished.
+
+The fuller argument is in [Raising the bar](/docs/philosophy/).

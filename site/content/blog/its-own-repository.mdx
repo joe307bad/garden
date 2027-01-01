@@ -1,0 +1,31 @@
+---
+title: "Garden has a repository of its own"
+date: "2026-12-31"
+description: "Garden grew up inside a workspace with four other projects. Now it stands alone, and you can read all of it."
+---
+
+Garden began as one folder among several. It shared a repository with a container runtime, a sync engine and an init system, because it was how we kept track of whether those worked. Today it moved out, with its whole history, to [joe307bad/garden](https://github.com/joe307bad/garden).
+
+## Why move
+
+Garden isn't tied to those projects. It can hold an online store or a backend API to its plans just as well. Inside the workspace that was hard to see: its issues, releases and docs were mixed with theirs.
+
+Moving out also tests what we claim. If Garden really doesn't depend on its surroundings, taking them away should break nothing.
+
+It broke a few things.
+
+## What we found
+
+**The server had no front door of its own.** Garden's server is built on [Sync](https://github.com/joe307bad/blood/tree/main/sync), which was a program as well as a library. As a neighbour that made no difference. As a package fetched from elsewhere it did: Blood doesn't let a dependency take the machine's powers for itself. The program is now a thin one beside the library, and only the program asks.
+
+**Releases were missing half their files.** Our instructions told people to download an install script from the newest release. A job on GitHub was meant to put it there, and that job had never run. We found out by reading what the releases held, not what the script said. Release files are now made on the same Mac as the rest, and the script rehearses without publishing.
+
+**Two builds could stop each other.** Linux builds from different checkouts shared a cache, and one would end with an error about somebody else's source. They now take turns.
+
+None of these were hidden. Moving gave us a reason to look.
+
+## What stayed
+
+Folder names, tags and every commit came along, so old plans and results still point at something. Sync, Vessel and Marrow stay in [blood](https://github.com/joe307bad/blood), and Garden pins the version of Sync that it uses.
+
+Start with the [quick start](/docs/quick-start/), or with [why Garden is the way it is](/docs/philosophy/).

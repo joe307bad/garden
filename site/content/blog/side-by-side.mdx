@@ -1,0 +1,32 @@
+---
+title: "From 34 minutes to 18, with more tests"
+date: "2026-12-31"
+description: "Agents wait for tests more than people ever did. What it took to run Garden's end-to-end tests side by side."
+---
+
+Garden asks for a full run on the newest commit before a ticket is through. That only works if a full run is bearable. Ours took 34 minutes, one test after the other.
+
+| When | Tests | Time |
+|---|---|---|
+| 30 December, one after the other | 113 | 34 minutes |
+| 31 December, side by side | 122 | 18 minutes |
+
+Both are from a MacBook Pro with macOS 26, from the start of the build to the last result.
+
+## Tests that share nothing
+
+Tests can only run at once if they share nothing, and they share more than they say: a port, a database in the home folder, the simulator, the name of a container.
+
+Each group of tests now has its own checkout, ports, folders, databases, containers and iPhone simulator. What was built is built once and copied. A group can't tell that others are running.
+
+## What stays in line
+
+Some tests measure how quick Garden is. Run beside others, they would measure the others. They have their own command, run one by one and need a quiet machine. They take 22 minutes, and we run them when speed is what changed.
+
+Leaving them in the fast run with looser limits would make them pass, and say nothing.
+
+## Why it matters more now
+
+A person starts the tests and gets a coffee. An agent waits, and behind it in the [queue](/docs/agents/#a-queue-on-each-machine) waits the next one. On a machine with several agents, a slow suite holds all of them up.
+
+There is a second reason. The longer a run takes, the stronger the pull to skip it after a small change.

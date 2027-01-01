@@ -1,0 +1,64 @@
+---
+title: "Raising the bar"
+group: "Start"
+order: 3
+description: "What software quality means when agents write most of the code, and the rules Garden takes from it."
+---
+
+For decades the slow part of software was writing it. Quality lived in that slowness. Whoever wrote the code understood it, whoever reviewed it read it, and a team shipped about as much as it could look at.
+
+Agents took that away. Code now arrives faster than anybody can read it, in a confident voice, with a summary that says it works. A team can respond in two ways. It can lower the bar: skim, trust, merge. Or it can notice that if writing got cheap, so did writing tests, recording evidence and doing the work again. What used to be too expensive to ask for is now a fair thing to demand of every change.
+
+Garden is built on the second answer.
+
+## Done is a fact, not a claim
+
+Ask an agent whether its work is finished and it says yes. It isn't lying: it says what is likely, and after a long session, finished is likely. People do the same on a Friday afternoon.
+
+So Garden never asks. No tool marks a gate as passed, and there is no button for it in the apps. The agent hands in files, and the gates follow from them.
+
+> Anything that can be worked out from evidence shouldn't depend on somebody saying it.
+
+## Evidence has an address
+
+"The tests pass" is half a sentence. Which tests, on which commit, on which machine? Each result in Garden carries all three. When the code moves on, the result stays behind, and the gate opens again.
+
+It is strict, and sometimes annoying. A change to a comment asks for another run. We accept that because the alternative is a judgement about which changes matter, made by the one who wants to be finished.
+
+## Say what must work before how
+
+A plan begins with what people will see and what must be true. Those sentences outlive the code. When an agent rewrites a module in an afternoon, the use cases are what stays the same, and the tests tied to them show whether it did.
+
+This is also the best place for people to spend their attention. Ten criteria are easier to judge than two thousand changed lines, and a wrong one is cheaper to fix.
+
+## Test what people meet
+
+A unit test written by the agent that wrote the code often shares its misunderstanding. So Garden's gates look at end-to-end tests: start the program, do what a person does, look at what they would see. Each pass keeps screenshots and, where it can, a video. A minute of looking tells you whether it is what you meant, which no assertion can.
+
+Unit tests still matter. Garden has more than a hundred. They tell the agent where it broke something, and the end-to-end tests tell you whether to merge.
+
+## Make the right way the easy way
+
+A rule that depends on remembering fails on the busiest day. Wherever we can, we move a rule from the instructions into the machine:
+
+- Two agents don't *promise* not to test over each other. There is a queue.
+- An agent isn't *asked* to install what a project needs. `start_run` gives no turn until it is there.
+- A late result isn't *discouraged*. It doesn't count.
+
+Where the machine can't decide, it says which step is missing. Where even that isn't possible, people can at least see it wasn't done.
+
+## People decide
+
+Passing every gate doesn't make a change good. It may solve the wrong problem in an ugly way, with every test green. Gates remove the questions a machine can answer, so the ones left for you are worth your time: Is this what we wanted? Is it kind to whoever uses it? Should it exist?
+
+That is why Garden merges nothing.
+
+## Say what isn't known
+
+A planned use case shows as planned. A test that made no video says why. A benchmark whose range crosses its limit is *unsure*, not passed. A tool about trust has to be plain about its own gaps, so our [front page](/#held-to-its-own-bar) lists what Garden itself can't prove yet.
+
+## What this costs
+
+More tests to run, and time on machines to run them. Discipline about writing criteria before code. Some friction on small changes, where a ticket is too much: then don't open one.
+
+What you get back is being able to let agents run without watching each one, because you know what it takes for their work to reach you.

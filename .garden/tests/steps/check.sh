@@ -438,7 +438,7 @@ T
     told "garden status: one version of an application at a time, and other applications beside it" "$out" ;;
   told) # Agents hear when to give a turn up, and who waits for it.
     shop; session 3; session 4; session 5
-    for f in "$root/garden/cli/mcp.blood" "$root/garden/README.md" "$root/site/docs/garden/agents.mdx"; do
+    for f in "$root/garden/cli/mcp.blood" "$root/garden/README.md" "$root/site/content/docs/agents.mdx"; do
       grep -q "before any longer editing" "$f" && grep -q "ready to run tests" "$f" && grep -q "short fix" "$f" || fail "$f doesn't say when to give a turn up"
       ! grep -qi "keeps\{0,1\} \(the\|its\) turn while\|when you are done\.\|turn for the whole loop" "$f" || fail "$f says to keep a turn until the work is done"
     done

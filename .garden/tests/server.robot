@@ -107,7 +107,7 @@ Running the script again updates the server and keeps its data
     Running It Again Keeps Everything
 
 The site's instructions are enough to host Garden
-    [Documentation]    Runs each command of site/docs/garden/host.mdx on a clean machine.
+    [Documentation]    Runs each command of site/content/docs/host.mdx on a clean machine.
     [Tags]    case:garden/server/guide
     Needs A Clean Machine
     The Guide Is Enough

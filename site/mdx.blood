@@ -1,0 +1,456 @@
+/// MDX for this site: Markdown with components, read into plain values and then drawn as blood-web views.
+///
+/// Markdown: `#` headings with anchors, paragraphs, `-` and `1.` lists, fenced code, tables, `>` quotes, `---` rules,
+/// inline code, links, pictures, `**strong**` and `*emphasis*`. Components: `<Note>` … `</Note>` or `<UseCases />`, each
+/// on lines of its own, with attributes as `name="text"`, `name={3}` or a bare `name`; what is between the tags is MDX
+/// again. `{/* comments */}` are left out. There is no JavaScript, so `import`, `export` and other `{expressions}` are
+/// refused, and so is a component that `site/parts.blood` doesn't have: the site isn't built with a hole in it.
+namespace site
+
+/// A page that can't be built, and why.
+@derive(Eq, Show)
+pub struct BadPage { pub why: str }
+
+/// One page's words: what is between the `---` lines at its top, and the rest.
+@derive(Eq, Show)
+pub struct Source { pub title: str, pub description: str = "", pub date: str = "", pub author: str = "", pub group: str = "", pub order: u64 = 0, pub body: str }
+
+pub fn Source.parse(name: str, text: str) -> Source fails { BadPage } {
+    let all = text.replace("\r", "")
+    if !all.starts_with("---\n") { fail BadPage { why: "$name: starts without its --- title block" } }
+    let end = all[4..].find("\n---") ?? fail BadPage { why: "$name: its title block has no closing ---" }
+    let s = Source { title: "", body: all[4 + end + 4..].clone() }
+    let block = all[4..4 + end].clone()
+    for line in block.split("\n") {
+        if line.trim() == "" { continue }
+        let colon = line.find(":") ?? fail BadPage { why: "$name: `$line` in its title block isn't `key: value`" }
+        let value = line[colon + 1..].trim().clone()
+        let plain = if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") { value[1..value.len() - 1].clone() } else { value }
+        match line[..colon].trim() {
+            "title" => s.title = plain
+            "description" => s.description = plain
+            "date" => s.date = plain
+            "author" => s.author = plain
+            "group" => s.group = plain
+            "order" => s.order = std.num.parse_u64(plain) catch { _ => fail BadPage { why: "$name: its order isn't a number" } }
+            other => fail BadPage { why: "$name: nothing here reads `$other`" }
+        }
+    }
+    if s.title == "" { fail BadPage { why: "$name: has no title" } }
+    if s.description == "" { fail BadPage { why: "$name: has no description, which search engines and shared links show" } }
+    s
+}
+
+/// A part of a page.
+@derive(Eq, Show)
+pub enum Block {
+    Heading { level: u64, text: str }
+    Para { text: str }
+    Code { lang: str, text: str }
+    Table { head: Vec<str>, rows: Vec<Vec<str>> }
+    Quote { paras: Vec<str> }
+    Items { numbered: bool, first: u64, items: Vec<str> }
+    Rule
+    Part { name: str, attrs: Vec<(str, str)>, inner: Vec<Block> }
+}
+
+/// What an attribute of a component says, or nothing.
+pub fn attr_of(attrs: Vec<(str, str)>, name: str) -> Option<str> { for (k, v) in attrs { if k == name { return .Some(v.clone()) } }; .None }
+
+/// The address of a heading: lower-case words joined by hyphens.
+pub fn slug(text: str) -> str {
+    let out: str = ""
+    let dash = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let lower = if b >= 65 && b <= 90 { b + 32 } else { b }
+        if lower >= 97 && lower <= 122 || lower >= 48 && lower <= 57 {
+            if dash && out != "" { out.push("-") }
+            dash = false
+            out.push(text[i..i + 1].lower())
+        } else if b == 32 || b == 45 || b == 95 || b == 47 || b == 46 { dash = true }
+    }
+    out
+}
+
+/// What a heading line says, without its marks.
+fn heading_of(t: str) -> Option<(u64, str)> {
+    let n: u64 = 0
+    while n < t.len() && t.byte(n) == 35 { n += 1 }
+    if n == 0 || n > 4 || n >= t.len() || t.byte(n) != 32 { return .None }
+    .Some((n, t[n + 1..].trim().clone()))
+}
+
+/// The words of inline Markdown, without its marks.
+pub fn plain_words(t: str) -> str { t.replace("`", "").replace("**", "") }
+
+/// Every heading of a page, in order: its level, words and address.
+pub fn headings(blocks: Vec<Block>) -> Vec<(u64, str, str)> {
+    let out: Vec<(u64, str, str)> = []
+    for b in blocks { match b { .Heading { level, text } => { let w = plain_words(text); out.push((level, w.clone(), slug(w))) }, _ => {} } }
+    out
+}
+
+/// A list item's text, its number if it has one, or nothing if the line isn't an item.
+fn item_of(t: str) -> Option<(Option<u64>, str)> {
+    if t.starts_with("- ") || t.starts_with("* ") { return .Some((.None, t[2..].trim().clone())) }
+    let i: u64 = 0
+    while i < t.len() && t.byte(i) >= 48 && t.byte(i) <= 57 { i += 1 }
+    if i > 0 && i < 5 && i + 1 < t.len() && (t.byte(i) == 46 || t.byte(i) == 41) && t.byte(i + 1) == 32 { return .Some((.Some(std.num.parse_u64(t[..i]) ?? 1), t[i + 2..].trim().clone())) }
+    .None
+}
+
+/// Whether a line is a table's rule under its head, such as `|---|:--|`.
+fn is_rule(t: str) -> bool {
+    if !t.starts_with("|") { return false }
+    for i in 0..t.len() { let b = t.byte(i); if !(b == 124 || b == 45 || b == 58 || b == 32) { return false } }
+    true
+}
+
+/// A table line's cells. A `|` inside backticks belongs to the code.
+fn cells(t: str) -> Vec<str> {
+    let inner = t.trim()
+    let a: u64 = if inner.starts_with("|") { 1 } else { 0 }
+    let b: u64 = if inner.ends_with("|") && inner.len() > a { inner.len() - 1 } else { inner.len() }
+    let out: Vec<str> = []
+    let start = a
+    let code = false
+    for i in a..b {
+        let c = inner.byte(i)
+        if c == 96 { code = !code }
+        if c == 124 && !code { out.push(inner[start..i].trim().clone()); start = i + 1 }
+    }
+    out.push(inner[start..b].trim().clone())
+    out
+}
+
+fn is_tag(t: str) -> bool {
+    if t.len() < 2 || t.byte(0) != 60 { return false }
+    let at: u64 = if t.byte(1) == 47 { 2 } else { 1 }
+    at < t.len() && t.byte(at) >= 65 && t.byte(at) <= 90
+}
+
+/// Whether a line starts a block of its own, which ends a paragraph.
+fn starts_block(t: str) -> bool {
+    t == "" || t.starts_with("```") || t.starts_with(">") || t.starts_with("|") || t == "---" || t.starts_with("{/*") || is_tag(t) || heading_of(t) is .Some(_) || item_of(t) is .Some(_)
+}
+
+/// Words that MDX would take for code of its own are refused outside backticks, so a page means the same to any MDX reader.
+fn plain(name: str, t: str) -> str fails { BadPage } {
+    let code = false
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b == 96 { code = !code }
+        if code { continue }
+        if b == 123 || b == 125 { fail BadPage { why: "$name: an expression in `$t`; put code in backticks" } }
+        if b == 60 && i + 1 < t.len() { let n = t.byte(i + 1); if n >= 65 && n <= 90 || n >= 97 && n <= 122 || n == 47 { fail BadPage { why: "$name: a tag inside the words `$t`; a component goes on lines of its own" } } }
+    }
+    t.clone()
+}
+
+/// A component's opening tag: its name, its attributes, whether it closes itself, and what follows it on the line.
+fn tag_of(name: str, t: str) -> (str, Vec<(str, str)>, bool, str) fails { BadPage } {
+    let i: u64 = 1
+    while i < t.len() && is_word(t.byte(i)) { i += 1 }
+    let called = t[1..i].clone()
+    let attrs: Vec<(str, str)> = []
+    loop {
+        while i < t.len() && t.byte(i) == 32 { i += 1 }
+        if i >= t.len() { fail BadPage { why: "$name: <$called has no end on its line" } }
+        if t.byte(i) == 62 { return (called, attrs, false, t[i + 1..].trim().clone()) }
+        if t[i..].starts_with("/>") { return (called, attrs, true, t[i + 2..].trim().clone()) }
+        let from = i
+        while i < t.len() && is_word(t.byte(i)) { i += 1 }
+        if i == from { fail BadPage { why: "$name: <$called has an attribute that can't be read: ${t[from..]}" } }
+        let key = t[from..i].clone()
+        if i >= t.len() || t.byte(i) != 61 { attrs.push((key, "true")); continue }
+        i += 1
+        let close = if i < t.len() && t.byte(i) == 34 { "\"" } else if i < t.len() && t.byte(i) == 123 { "}" } else { fail BadPage { why: "$name: $key of <$called needs \"text\" or {a number}" } }
+        let end = next(t, close, i + 1) ?? fail BadPage { why: "$name: $key of <$called has no end" }
+        let value = t[i + 1..end].clone()
+        if close == "}" && value != "true" && value != "false" { let _ = std.num.parse_f64(value) catch { _ => fail BadPage { why: "$name: $key of <$called is an expression; only numbers, true and false can be in braces" } } }
+        attrs.push((key, value))
+        i = end + 1
+    }
+}
+fn is_word(b: u8) -> bool { b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 95 }
+
+/// Reads a whole page.
+pub fn read(name: str, md: str) -> Vec<Block> fails { BadPage } {
+    let lines: Vec<str> = []
+    for l in md.split("\n") { lines.push(l.clone()) }
+    let (found, _) = read_until(name, lines, 0, "")?
+    found
+}
+
+/// The blocks from line `i` on, until `inside` is closed or the page ends, and the line after.
+fn read_until(name: str, lines: Vec<str>, from: u64, inside: str) -> (Vec<Block>, u64) fails { BadPage } {
+    let out: Vec<Block> = []
+    let n = lines.len()
+    let i = from
+    while i < n {
+        let t = lines[i].trim().clone()
+        if t == "" { i += 1; continue }
+        if t.starts_with("```") {
+            let lang = t[3..].trim().clone()
+            let code: str = ""
+            let first = true
+            i += 1
+            loop {
+                if i >= n { fail BadPage { why: "$name: code that begins with $t never ends" } }
+                if lines[i].trim() == "```" { break }
+                if !first { code.push("\n") }
+                first = false
+                code.push(lines[i])
+                i += 1
+            }
+            i += 1
+            out.push(.Code { lang, text: code })
+            continue
+        }
+        if t.starts_with("import ") || t.starts_with("export ") && !t.starts_with("export PATH") { fail BadPage { why: "$name: `$t`: pages here have every component already, and no JavaScript" } }
+        if t.starts_with("{/*") {
+            while i < n && !lines[i].contains("*/}") { i += 1 }
+            if i >= n { fail BadPage { why: "$name: a comment never ends" } }
+            i += 1
+            continue
+        }
+        if is_tag(t) {
+            if t.starts_with("</") {
+                if inside != "" && t == "</$inside>" { return (out, i + 1) }
+                fail BadPage { why: "$name: $t closes nothing${if inside == "" { "" } else { "; <$inside> is open" }}" }
+            }
+            let (called, attrs, closed, rest) = tag_of(name, t)?
+            i += 1
+            if closed {
+                if rest != "" { fail BadPage { why: "$name: words after <$called />" } }
+                out.push(.Part { name: called, attrs, inner: [] })
+            } else if rest != "" {
+                // All on one line: <Shot …>caption</Shot>
+                let end = "</$called>"
+                if !rest.ends_with(end) { fail BadPage { why: "$name: <$called> goes on after its line; put its words on lines of their own" } }
+                let words = plain(name, rest[..rest.len() - end.len()].trim())?
+                out.push(.Part { name: called, attrs, inner: [.Para { text: words }] })
+            } else {
+                let (inner, after) = read_until(name, lines, i, called)?
+                out.push(.Part { name: called, attrs, inner })
+                i = after
+            }
+            continue
+        }
+        if heading_of(t) is .Some((level, words)) { out.push(.Heading { level, text: plain(name, words)? }); i += 1; continue }
+        if t.starts_with("|") && i + 1 < n && is_rule(lines[i + 1].trim()) {
+            let head = cells(plain(name, t)?)
+            let rows: Vec<Vec<str>> = []
+            i += 2
+            while i < n && lines[i].trim().starts_with("|") {
+                let row = cells(plain(name, lines[i])?)
+                if row.len() != head.len() { fail BadPage { why: "$name: a table has ${head.len()} columns and a row of ${row.len()}: ${lines[i]}" } }
+                rows.push(row)
+                i += 1
+            }
+            out.push(.Table { head, rows })
+            continue
+        }
+        if t.starts_with(">") {
+            let paras: Vec<str> = []
+            let now: str = ""
+            while i < n && lines[i].trim().starts_with(">") {
+                let q = lines[i].trim()[1..].trim().clone()
+                if q == "" { if now != "" { paras.push(now.clone()); now = "" } } else { now.push(if now == "" { q } else { " $q" }) }
+                i += 1
+            }
+            if now != "" { paras.push(now) }
+            for p in paras { let _ = plain(name, p)? }
+            out.push(.Quote { paras })
+            continue
+        }
+        if t == "---" { out.push(.Rule); i += 1; continue }
+        if item_of(t) is .Some((number, _)) {
+            let items: Vec<str> = []
+            while i < n {
+                let u = lines[i].trim().clone()
+                match item_of(u) {
+                    .Some((k, words)) => { if k.is_some() != number.is_some() { break }; items.push(words) }
+                    .None => {
+                        // A line indented under an item goes on with it.
+                        if u != "" && lines[i].starts_with("  ") && !items.is_empty() { let last = items.len() - 1; items[last].push(" $u") } else { break }
+                    }
+                }
+                i += 1
+            }
+            for x in items { let _ = plain(name, x)? }
+            out.push(.Items { numbered: number.is_some(), first: number ?? 1, items })
+            continue
+        }
+        let para: str = ""
+        while i < n && (para == "" || !starts_block(lines[i].trim())) {
+            if para != "" { para.push(" ") }
+            para.push(lines[i].trim())
+            i += 1
+        }
+        out.push(.Para { text: plain(name, para)? })
+    }
+    if inside != "" { fail BadPage { why: "$name: <$inside> is never closed" } }
+    (out, i)
+}
+
+/// Draws what was read. `kit` holds what components need.
+pub fn draw(blocks: Vec<Block>, kit: Kit, mut v: web.View<web.NoMsg>) { for b in blocks { draw_one(b, kit, mut v) } }
+
+fn draw_one(b: Block, kit: Kit, mut v: web.View<web.NoMsg>) {
+    match b {
+        .Code { lang, text } => code_block(lang, text, mut v)
+        .Heading { level, text } => {
+            let id = slug(plain_words(text))
+            match level {
+                1 => v.h1 { v => v.id(id); inline(text, mut v) }
+                2 => v.h2 { v => v.id(id); inline(text, mut v); anchor(id, mut v) }
+                3 => v.h3 { v => v.id(id); inline(text, mut v); anchor(id, mut v) }
+                _ => v.h4 { v => v.id(id); inline(text, mut v) }
+            }
+        }
+        .Table { head, rows } => v.div { v =>
+            v.class("table")
+            // It scrolls sideways where it doesn't fit, so the keyboard must reach it.
+            v.attr("tabindex", "0"); v.attr("role", "region"); v.aria_label("Table")
+            v.table { v =>
+                v.thead { v => v.tr { v => for h in head { v.th { v => v.attr("scope", "col"); inline(h, mut v) } } } }
+                v.tbody { v => for r in rows { v.tr { v => for c in r { v.td { v => inline(c, mut v) } } } } }
+            }
+        }
+        .Quote { paras } => v.el("blockquote") { v => for p in paras { v.p { v => inline(p, mut v) } } }
+        .Rule => v.hr()
+        .Items { numbered, first, items } => {
+            if numbered { v.ol { v => if first != 1 { v.attr("start", "$first") }; for it in items { v.li { v => inline(it, mut v) } } } } else { v.ul { v => for it in items { v.li { v => inline(it, mut v) } } } }
+        }
+        .Para { text } => v.p { v => inline(text, mut v) }
+        .Part { name, attrs, inner } => part(name, attrs, inner, kit, mut v)
+    }
+}
+
+/// Code, with its comments set apart. Only the language's first word is shown; the rest is for tests that read the page.
+fn code_block(lang: str, text: str, mut v: web.View<web.NoMsg>) {
+    let shown = if next(lang, " ", 0) is .Some(at) { lang[..at].clone() } else { lang.clone() }
+    let mark = match shown { "sh" => "#", "toml" => "#", "yaml" => "#", "robot" => "#", "blood" => "//", _ => "" }
+    v.pre { v =>
+        if shown != "" { v.attr("data-lang", shown) }
+        v.attr("tabindex", "0")
+        v.code { v =>
+            let first = true
+            for line in text.split("\n") {
+                if !first { v.text("\n") }
+                first = false
+                let at: Option<u64> = if mark == "" { .None } else if line.trim().starts_with(mark) { next(line, mark, 0) } else { next(line, "  $mark ", 0) }
+                if at is .Some(k) {
+                    if k > 0 { v.text(line[..k].clone()) }
+                    let rest = line[k..].clone()
+                    v.span { v => v.class("rem"); v.text(rest) }
+                } else if line != "" { v.text(line.clone()) }
+            }
+        }
+    }
+}
+
+/// A link to the heading it sits in, for sharing a place on a page.
+fn anchor(id: str, mut v: web.View<web.NoMsg>) { v.a("#$id") { v => v.class("anchor"); v.aria_label("Link to this section"); v.text("#") } }
+
+/// Where `mark` next appears in `t` from `from`, if it does.
+fn next(t: str, mark: str, from: u64) -> Option<u64> {
+    if from >= t.len() { return .None }
+    let at = t[from..].find(mark) ?? return .None
+    .Some(from + at)
+}
+
+/// An element with inline Markdown in it. What may hold more of itself is opened and closed by hand: Blood links no
+/// function that reaches itself through a block such as `v.strong { … }`.
+fn within(tag: str, class: str, words: str, mut v: web.View<web.NoMsg>) {
+    let _ = v.open(tag)
+    if class != "" { v.class(class) }
+    inline(words, mut v)
+    v.close()
+}
+
+/// Draws inline Markdown: code, links, strong and emphasis, and the words between.
+pub fn inline(t: str, mut v: web.View<web.NoMsg>) {
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < t.len() {
+        let b = t.byte(i)
+        if b == 96 {
+            if next(t, "`", i + 1) is .Some(e) {
+                if i > start { v.text(t[start..i].clone()) }
+                let code = t[i + 1..e].clone()
+                v.code { v => v.text(code) }
+                i = e + 1; start = i; continue
+            }
+        }
+        if b == 91 {
+            if next(t, "](", i + 1) is .Some(mid) {
+                if next(t, ")", mid + 2) is .Some(close) {
+                    if i > start { v.text(t[start..i].clone()) }
+                    let words = t[i + 1..mid].clone()
+                    let to = t[mid + 2..close].clone()
+                    let _ = v.open("a")
+                    v.attr("href", to)
+                    if to.starts_with("http") { v.class("out") }
+                    inline(words, mut v)
+                    v.close()
+                    i = close + 1; start = i; continue
+                }
+            }
+        }
+        if b == 42 && i + 1 < t.len() && t.byte(i + 1) == 42 {
+            if next(t, "**", i + 2) is .Some(e) {
+                if i > start { v.text(t[start..i].clone()) }
+                let words = t[i + 2..e].clone()
+                within("strong", "", words, mut v)
+                i = e + 2; start = i; continue
+            }
+        }
+        // Not a lone star between spaces.
+        if b == 42 && i + 1 < t.len() && t.byte(i + 1) != 32 {
+            if next(t, "*", i + 1) is .Some(e) {
+                if i > start { v.text(t[start..i].clone()) }
+                let words = t[i + 1..e].clone()
+                within("em", "", words, mut v)
+                i = e + 1; start = i; continue
+            }
+        }
+        i += 1
+    }
+    if start < t.len() { v.text(t[start..].clone()) }
+}
+
+fn html_of(md: str) -> str fails { BadPage } { let v = web.View.new<web.NoMsg>(); draw(read("t.mdx", md)?, Kit {}, mut v); v.render_html(.Static) }
+fn why_not(md: str) -> str { match try read("t.mdx", md) { .Ok(_) => "", .Err(e) => e.why } }
+
+test "a page's title block is read, and a key nobody reads is refused" {
+    let s = Source.parse("a.mdx", "---\ntitle: \"Tickets\"\ndescription: What a ticket holds\norder: 3\n---\n\nHi\n")?
+    assert s.title == "Tickets" && s.description == "What a ticket holds" && s.order == 3
+    for bad in ["# none\n", "---\ntitle: A\n", "---\ntitle: A\n---\n", "---\ntitle: A\ndescription: b\ntagz: c\n---\n"] { assert (try Source.parse("b.mdx", bad)) is .Err(_) }
+}
+
+test "components hold MDX, nest, and take attributes" {
+    let b = read("t.mdx", "<Cards>\n<Card href=\"/docs/\" title=\"Docs\">\nAll **of** it\n</Card>\n</Cards>\n\n<Bars wide n={3} />\n")?
+    assert b.len() == 2
+    match b[0] { .Part { name, inner, .. } => { assert name == "Cards" && inner.len() == 1 }, _ => assert false }
+    match b[1] { .Part { name, attrs, .. } => { assert name == "Bars" && attr_of(attrs, "n") == .Some("3") && attr_of(attrs, "wide") == .Some("true") && attr_of(attrs, "x") is .None }, _ => assert false }
+}
+
+test "what would leave a hole in a page is refused, with the reason" {
+    assert why_not("<Note>\nopen\n").contains("never closed")
+    assert why_not("</Note>\n").contains("closes nothing")
+    assert why_not("Costs {1 + 1}\n").contains("expression")
+    assert why_not("<Bars n={a.b} />\n").contains("expression")
+    assert why_not("import X from 'x'\n").contains("no JavaScript")
+    assert why_not("some <b>html</b>\n").contains("tag")
+    assert why_not("```sh\nopen\n").contains("never ends")
+    assert why_not("| a | b |\n|---|---|\n| 1 |\n").contains("columns")
+    assert why_not("`{fine}` and `<b>` in code, 1 < 2\n\n{/* left out */}\n") == ""
+}
+
+test "Markdown becomes plain HTML" {
+    let html = html_of("## The `x` type\n\nUse `a|b` and **one [main](/docs/)** action.\n\n- a\n- b\n\n3. c\n\n| A | B |\n|---|---|\n| `1|2` | 2 |\n\n```sh run\nls  # all\n```\n")?
+    for part in ["id=\"the-x-type\"", "<code>a|b</code>", "<a href=\"/docs/\">main</a>", "<li>a</li>", "start=\"3\"", "<code>1|2</code>", "data-lang=\"sh\"", "<span class=\"rem\">"] { assert html.contains(part) }
+}

@@ -1,0 +1,50 @@
+---
+title: "How it fits together"
+group: "Start"
+order: 2
+description: "Applications, scenarios and use cases say what must work. Tickets, gates and evidence say whether a change may be merged."
+---
+
+Two lists make up Garden. One says what your software must do, and lasts for years. The other says what you are changing now.
+
+## What must work
+
+| Level | Meaning | Example |
+|---|---|---|
+| **Application** | Something you ship | Shop |
+| **Scenario** | One of its overarching features | Buy something |
+| **Use case** | One thing that must work | A card payment goes through |
+
+A use case is a sentence about what somebody can do. It isn't a function or a screen, so it survives a rewrite. Its path, such as `shop/checkout/pay`, is how everything refers to it.
+
+A use case without a test is *planned*. That is fine to have, and Garden shows it.
+
+## What you are changing
+
+A **ticket** is one piece of work to be merged. It has a plan, names the use cases it adds or changes, and has a pull request. Its **gates** are what must be true first. See [Tickets and gates](/docs/tickets/).
+
+## Tags tie tests to both
+
+```robot
+A declined card is explained
+    [Tags]    case:shop/checkout/pay    AC-2
+```
+
+- `case:APP/SCENARIO/CASE` says which use case the test proves. It stays as long as the test does.
+- `AC-2` says which acceptance criterion of the ticket it proves.
+
+Garden finds tests by reading your `.robot` files. Nothing is registered by hand, and no tool of Garden's writes a test.
+
+## How work flows
+
+<Figure src="loop" alt="The agent plans, writes code and tests, runs Robot and hands in the evidence. Garden works out the gates at the pull request's newest commit. People look and decide whether to merge.">An open gate or a new commit sends the work back.</Figure>
+
+1. **Plan.** The agent, or you, writes the goal, the criteria and the use cases.
+2. **Build and test.** The agent writes the code and the tests, takes its turn in this machine's [queue](/docs/agents/#a-queue-on-each-machine), and runs `robot`.
+3. **Evidence.** It hands in `output.xml`. Garden keeps each test's result, [screenshots and video](/docs/records/), with the commit they are from.
+4. **Gates.** Garden works out each one. What is open says why, by name: "“A declined card is explained” last ran on 3f2a91c, not 8be04d7".
+5. **Merge.** A person looks and decides.
+
+## Evidence belongs to a commit
+
+A test that passed yesterday passed on yesterday's code. So every result carries its commit, and only results from the pull request's newest commit open a gate. This is the rule that changes habits most: the last thing an agent does is a full run on exactly what will be merged.

@@ -1,0 +1,46 @@
+---
+title: "What Garden is"
+group: "Start"
+order: 0
+description: "Garden holds the plan for each piece of work, its gates and the evidence. Agents do the work over MCP, and people follow it in a Mac and iPhone app."
+---
+
+Garden holds three things for everything you build:
+
+- **The plan.** Each ticket has a goal, what users will see, mockups, and numbered acceptance criteria.
+- **The gates.** What must be true before the work is merged.
+- **The evidence.** Robot Framework results, screenshots, videos, numbers and links, each tied to the commit it is about.
+
+Garden runs nothing. An agent writes the tests as ordinary files in the repository, runs them with its own shell, and hands in the results over [MCP](/docs/agents/). Garden works out every gate from those files, never from the agent's word.
+
+## The parts
+
+| Part | Is |
+|---|---|
+| `garden` | One program: the MCP server for agents, the command line, and the server a team shares |
+| Garden for Mac and iPhone | Native apps that show how everything stands, and where people write plans |
+| A server | Optional. Keeps every device of a team the same |
+
+## What it can't do
+
+- **It doesn't run tests or start agents.** You bring those.
+- **It doesn't stop a merge on GitHub by itself.** `garden ticket ID` ends with 0 only if every gate is passed, so a pipeline of yours can.
+- **It doesn't detect forged results.** An agent that wants to cheat can write a false `output.xml`. Garden catches mistakes, old results and wishful thinking. [Security](/docs/security/#what-garden-doesnt-protect-against) says more.
+- **It sends no notifications.**
+
+## Where to go next
+
+<Cards>
+<Card href="/docs/quick-start/" title="Quick start">
+From nothing to a first result.
+</Card>
+<Card href="/docs/concepts/" title="How it fits together">
+Applications, use cases, tickets, gates and evidence.
+</Card>
+<Card href="/docs/philosophy/" title="Why it is like this">
+What raising the bar means when agents write the code.
+</Card>
+<Card href="/docs/architecture/" title="Architecture">
+The packages, the data and what each may do.
+</Card>
+</Cards>

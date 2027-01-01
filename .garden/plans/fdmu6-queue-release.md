@@ -25,7 +25,7 @@ Seen on 2026-12-29: `list-pictures-drawings` held Plasma's turn for over 20 minu
 
 - `garden/cli/mcp.blood`: rewrite the descriptions of `start_run` and `end_run`, and the last line of `start_run`'s answer. Ask when ready to run; keep the turn for a short fix and rerun; end it after handing in the results or before longer editing; it passes on after 10 unused minutes if others wait.
 - The "Not your turn" answer says to ask again with `start_run` every few minutes, not to watch `status`: only asking keeps the place and can take an unused turn.
-- Same words in `site/docs/garden/agents.mdx` and `garden/README.md`.
+- Same words in `site/content/docs/agents.mdx` and `garden/README.md`.
 
 ### 2. Tell the holder who waits
 

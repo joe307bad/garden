@@ -1,0 +1,81 @@
+---
+title: "Benchmarks and limits"
+group: "Working with Garden"
+order: 3
+description: "A benchmark is a gate with a number. How it is set, measured and judged."
+---
+
+Garden knows nothing special about benchmarks. A benchmark is a [gate](/docs/tickets/#gates-of-your-own) with a number and a limit, such as "launch to window, under 300 ms". Each type of project has different ones.
+
+## A number gate
+
+```json
+{ "id": "launch", "name": "Launch to window", "needs": "number", "unit": "ms", "under": 300 }
+```
+
+| Key | Meaning |
+|---|---|
+| `needs` | `number` |
+| `unit` | What it is measured in. Only for reading |
+| `under` | The number must be below this |
+| `over` | The number must be above this |
+
+A number gate has exactly one of `under` and `over`, and no other gate has either.
+
+## Measuring
+
+The agent measures, however suits the project, and hands in the number:
+
+```json
+{ "ticket": "checkout", "gate": "launch", "number": 212 }
+```
+
+That is `add_evidence`. Garden keeps the commit it was measured at, compares the number with the limit, and says both. A newer number for the same gate replaces the older.
+
+## Measuring well
+
+A number from one run proves little. Garden takes the number it is given, so the care goes into measuring. What has worked for us:
+
+- **Compare with something people know.** "Opens faster than TextEdit" can be checked. "Opens fast" can't.
+- **Take turns in a shuffled order,** so that a busy moment hurts every contender equally.
+- **Report a median,** and the range that the true one lies in, not the best run.
+- **Use a quiet machine.** Garden's own speed tests never run beside others.
+
+The `checks` program in [the blood repository](https://github.com/joe307bad/blood/tree/main/tools/checks) does all of this. It reads `[[benchmark]]` and `[[guardrail]]` tables, which can stand in the same [garden.toml](/docs/garden-toml/). Garden leaves them alone:
+
+```toml
+[[benchmark]]
+name = "search"
+run = "shop search shoes"
+samples = 40
+
+[[benchmark.baseline]]
+name = "grep"
+run = "grep -r shoes catalogue"
+
+[[guardrail]]
+benchmark = "search"
+of = "grep"
+```
+
+A `[[guardrail]]` names a `benchmark` and either `under`, a number the median must stay below, or `of`, a rival it must be no worse than.
+
+## The three answers
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| holds | The whole range is on the right side of the limit | Nothing |
+| **FAILS** | The whole range is on the wrong side | Fix it |
+| unsure | The range crosses the limit | Take more samples, or find a quieter machine |
+
+Only *holds* passes. Beating a rival that failed to run counts as unsure, because it proves nothing.
+
+## How Garden itself does
+
+Medians on a MacBook Pro, measured with `checks`. Garden for Mac is a native app, drawn with Apple's own controls by [Plasma](https://plasma.joebad.com).
+
+<Bars record="plasma" benchmark="launch to window" title="From launch to a window" />
+
+<Bars record="plasma" benchmark="memory" title="Memory" />
+
+These are from before the last rebuild of its screens, so they are a record and not a promise. The [record](https://github.com/joe307bad/garden/blob/main/docs/records/plasma.json) has every sample.

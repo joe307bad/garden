@@ -1,6 +1,7 @@
 ---
 title: "Command line"
-order: 6
+group: "Reference"
+order: 0
 description: "Every command and option of garden."
 ---
 
@@ -27,7 +28,7 @@ garden update                      installs the newest release, if there is one
 
 `PATH` is `app`, `app/scenario` or `app/scenario/case`.
 
-Garden runs nothing. An agent runs the tests and hands in the evidence, through `garden mcp`. To share with others, see [Host Garden yourself](/docs/garden/host/).
+Garden runs nothing. An agent runs the tests and hands in the evidence, through `garden mcp`. To share with others, see [Host Garden yourself](/docs/host/).
 
 `garden ticket` exits with `0` only if the ticket is through every gate.
 
@@ -43,11 +44,12 @@ Garden runs nothing. An agent runs the tests and hands in the evidence, through 
 |---|---|
 | `GARDEN_DB` | The database file |
 | `GARDEN_SERVER` | The server's address, for a machine with nobody at it. Until somebody has signed in there, every tool answers with the link to do that |
-| `GARDEN_TEAM` | The [team](/docs/garden/organizations/) this machine works in, by name, when somebody signs in there |
+| `GARDEN_TEAM` | The [team](/docs/organizations/) this machine works in, by name, when somebody signs in there |
 | `GARDEN_TRUST` | The fingerprint of a server that made its own certificate |
 | `HTTPS_PROXY`, `NO_PROXY` | A web proxy to go through, and what to reach without it |
-| `GARDEN_HUB` | The link to an [older hub](/docs/garden/team/). It goes away once nothing uses one |
+| `GARDEN_HUB` | The link to an [older hub](/docs/team/). It goes away once nothing uses one |
 | `GARDEN_MACHINE` | What queues and results call this machine. Its host name, unless given |
 | `GARDEN_PROJECT_APP`, `GARDEN_TESTS_APP` | Where an application's project and tests are on this machine. `APP` is its id in capitals, `-` as `_` |
 | `GARDEN_PLACES` | A file of those places, instead of `~/.garden/places.toml` |
+| `GITHUB_TOKEN` | For private repositories, and to ask GitHub more often |
 | `GARDEN_WINDOW` | On a Mac, the app whose window the listener records, if the test didn't start it itself |

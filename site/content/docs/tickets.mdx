@@ -1,6 +1,7 @@
 ---
 title: "Tickets and gates"
-order: 3
+group: "Working with Garden"
+order: 1
 description: "A plan for each piece of work, what must be true before it is merged, and how Garden finds out by itself."
 ---
 
@@ -39,19 +40,20 @@ A test proves a criterion when it is tagged with its number, such as `AC-1`. If 
 
 ## The usual gates
 
-An application that says nothing about gates gets these five:
+An application that says nothing about gates gets these four:
 
-| Gate | Passes when |
-|---|---|
-| AC written | The plan has acceptance criteria |
-| Every AC has a test | A Robot test is tagged with each AC |
-| Every test passed | Each of those passed, at the pull request's newest commit |
-| Every AC has a screenshot | Each AC has a passing test with a screenshot, at that commit |
-| PR added | The ticket has its pull request |
+| Gate | Id | Passes when |
+|---|---|---|
+| AC written | `criteria` | The plan has acceptance criteria |
+| Scenario written | `scenario` | The ticket names the use cases it is about |
+| Scenario passed | `passed` | Every one of those has Robot tests, and they all passed at the pull request's newest commit |
+| Screenshots in the PR | `shots` | Each has a screenshot of its pass, and a link to where the pull request shows them was handed in |
 
 ## Stale results
 
 Every result names the commit it tested. Only results from the pull request's newest commit count. So a new commit reopens the test and screenshot gates, until the agent runs the ticket's tests again.
+
+Once the pull request is merged, the commit it was merged with counts too. So one run on `main` can bring every merged ticket through its gates.
 
 ## Gates of your own
 
@@ -62,12 +64,15 @@ A gate has an `id`, a `name`, and `needs`, the evidence it asks for:
 | `needs` | Passes when |
 |---|---|
 | `criteria` | The plan has acceptance criteria |
+| `cases` | The ticket names its use cases |
+| `scenario` | Each of those has tests, and all of them passed at the newest commit |
+| `posted` | That, each with a screenshot, and a link to the screenshots in the pull request was handed in |
 | `tests` | Every AC has a test |
 | `results` | Every AC's tests passed at the newest commit |
 | `pictures` | Every AC has a screenshot at the newest commit |
 | `link` | An address was handed in. For the gate `pr`, the ticket's pull request |
 | `picture` | A picture was handed in |
-| `number` | A number was handed in, and it is `under` or `over` the limit. See [Benchmarks and limits](/docs/garden/limits/) |
+| `number` | A number was handed in, and it is `under` or `over` the limit. See [Benchmarks and limits](/docs/limits/) |
 
 ```json
 {
@@ -84,7 +89,7 @@ An empty list of `gates` brings the usual ones back.
 
 ## Checking a ticket
 
-Agents call `check_gates`. It asks GitHub for the pull request's newest commit, reads the tests' files again, and works out every gate. Which tests a ticket has comes from that commit, whatever is checked out, so tickets on different branches don't change each other. It needs the GitHub command line, `gh`, signed in.
+Agents call `check_gates`. It asks GitHub for the pull request's newest commit, reads the tests' files again, and works out every gate. Which tests a ticket has comes from that commit, whatever is checked out, so tickets on different branches don't change each other. It asks GitHub's API. A private repository needs a token in `$GITHUB_TOKEN`.
 
 ```sh
 garden ticket checkout

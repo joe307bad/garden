@@ -1,6 +1,7 @@
 ---
 title: "Evidence and recordings"
-order: 7
+group: "Working with Garden"
+order: 2
 description: "What Garden keeps from a test run, the video and screenshots of each test, and where they are kept."
 ---
 
@@ -40,6 +41,6 @@ A recording shows whatever is in the window, or on the whole display on Linux. U
 
 Everything is in one SQLite file, `~/.garden/garden.db`, or `$GARDEN_DB`. Several Gardens can write to it at once.
 
-Pictures and videos are too big to sync as rows. They go to a folder on the [server](/docs/garden/host/), kept apart for each team. Results sync at once; a device fetches a picture or a video when a page shows it. Each file is named by its contents, so the same picture is only kept and sent once.
+Pictures and videos are too big to sync as rows. They go to a folder on the [server](/docs/host/), kept apart for each team. Results sync at once; a device fetches a picture or a video when a page shows it. Each file is named by its contents, so the same picture is only kept and sent once.
 
 The newest run of each test, and every run a ticket relies on, are kept. Older ones are deleted, with the files only they had.

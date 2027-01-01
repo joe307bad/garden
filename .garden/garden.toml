@@ -9,7 +9,7 @@ name = "Garden"
 about = "Holds plans, gates and evidence. Agents do the work through MCP; Garden runs nothing."
 
 # What must be there first. `diagnose` checks each one, and runs `install` when it is missing. `help` is
-# for what only a person can do. The hub's tests in team.robot also need Linux, and are skipped on a Mac; GitHub's checks run them.
+# for what only a person can do. The hub's tests in team.robot also need Linux on x86-64, and some are skipped elsewhere.
 [[need]]
 id = "blood"
 name = "Blood 0.0.23"

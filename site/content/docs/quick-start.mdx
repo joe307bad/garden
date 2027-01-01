@@ -1,21 +1,28 @@
 ---
 title: "Quick start"
+group: "Start"
 order: 1
 description: "Connect an agent, describe an application, and see its first test result in Garden."
 ---
 
 ## Get the program
 
+Garden has no release from this repository yet, so build it. You need [Blood](https://github.com/anomalyco/blood) 0.0.23. On a Mac with Apple silicon the script below installs it into `~/.garden/tools`. On Linux, get it from [its releases](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and leave out the second and third lines:
+
 ```sh
-blood build garden.cli.main --target x86_64-unknown-linux-musl -o target/garden
-export PATH="$PWD/target:$PATH"
+git clone https://github.com/joe307bad/garden && cd garden
+sh .garden/blood.sh
+export PATH="$HOME/.garden/tools/blood-0.0.23:$PATH"
+blood pkg fetch
+blood build garden.cli.main -o target/garden
+mkdir -p ~/.local/bin && cp target/garden ~/.local/bin/    # or anywhere else on your PATH
 ```
 
 The agent also needs [Robot Framework](https://robotframework.org), `robot`, on the machine where it runs the tests.
 
 ## Connect an agent
 
-Garden is driven by agents. Give yours this in its MCP settings:
+Give your agent this in its MCP settings:
 
 ```json
 {
@@ -55,15 +62,34 @@ From here on the agent does everything. Below is what it does, so you know what 
 }
 ```
 
+Once the list grows, keep it in the repository as a [garden.toml](/docs/garden-toml/).
+
+## Plan a ticket
+
+`save_ticket` holds the plan. Name the use cases it is about, and write what must be true as criteria:
+
+```json
+{
+  "id": "card-payments",
+  "name": "Pay by card",
+  "app": "shop",
+  "goal": "People can pay by card.",
+  "criteria": ["A card payment goes through", "A declined card is explained"],
+  "cases": ["shop/checkout/pay"]
+}
+```
+
 ## Write a test
 
 A test is an ordinary file in the tests folder, written as any code is. Its tags tie it to Garden:
 
-```text
+```robot
 *** Test Cases ***
 A card payment goes through
     [Tags]    case:shop/checkout/pay    AC-1
-    ...
+    Open The Shop
+    Pay With Card    4242 4242 4242 4242
+    The Receipt Shows    Paid
 ```
 
 ## Run it
@@ -76,8 +102,9 @@ A card payment goes through
 ## Look at it
 
 ```sh
-garden status        # every application, ticket and queue
-garden show shop     # its scenarios, use cases and tests
+garden status                  # every application, ticket and queue
+garden show shop               # its scenarios, use cases and tests
+garden ticket card-payments    # its plan, gates and evidence
 ```
 
-Everything is kept in `~/.garden/garden.db`. The Mac app reads the same file.
+Everything is kept in `~/.garden/garden.db`. The Mac app reads the same file. To share it with other people and devices, [host a server](/docs/host/).
