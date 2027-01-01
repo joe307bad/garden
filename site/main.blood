@@ -12,7 +12,7 @@ namespace site
 
 const ORIGIN: str = "https://garden.joebad.com"
 const REPO: str = "https://github.com/joe307bad/garden"
-const TAGLINE: str = "Build serious software"
+const TAGLINE: str = "Build serious software."
 /// The docs' sections, in order. A page in none of them is refused.
 const GROUPS: [str; 5] = ["Start", "Working with Garden", "Teams and servers", "Under the hood", "Reference"]
 
@@ -386,7 +386,7 @@ fn build(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
     site.add_page("/404.html", missing(css))
     site.add_raw("rss.xml", feed(posts))
     // For agents: every page with what it is about.
-    let index = "# Garden\n\n> $TAGLINE. The purpose of Garden is to make iterative software design with agents a fluid, reliable and observable process. It holds the plan, the gates and the evidence; agents do the work over MCP.\n\n## Docs\n\n"
+    let index = "# Garden\n\n> $TAGLINE The purpose of Garden is to make iterative software design with agents a fluid, reliable and observable process. It holds the plan, the gates and the evidence; agents do the work over MCP.\n\n## Docs\n\n"
     for p in docs { index.push("- [${p.source.title}]($ORIGIN${p.route}): ${p.source.description}\n") }
     index.push("\n## Blog\n\n")
     for p in posts { index.push("- [${p.source.title}]($ORIGIN${p.route}): ${p.source.description}\n") }

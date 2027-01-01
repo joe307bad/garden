@@ -2,7 +2,7 @@
 
 # Garden
 
-**Build serious software**
+**Build serious software.**
 
 The purpose of Garden is to make iterative software design with agents a fluid, reliable and observable process.
 
