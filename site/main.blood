@@ -18,6 +18,9 @@ const GROUPS: [str; 5] = ["Start", "Working with Garden", "Teams and servers", "
 
 struct Page { route: str, file: str, source: Source, blocks: Vec<Block> }
 
+/// What people post about their results. Garden's own server writes it when somebody asks: see site/fly.
+const POSTS: str = "/posts"
+
 fn leaf(mut v: web.View<web.NoMsg>) {
     v.svg("0 0 32 32") { v =>
         v.class("brand__mark")
@@ -34,7 +37,7 @@ fn header(here: str, mut v: web.View<web.NoMsg>) {
         v.nav { v =>
             v.class("top__links")
             v.aria_label("Site")
-            for (to, words) in [("/docs/", "Docs"), ("/blog/", "Blog")] { v.a(to) { v => if here.starts_with(to) { v.attr("aria-current", "true") }; v.text(words) } }
+            for (to, words) in [("/docs/", "Docs"), ("/blog/", "Blog"), (POSTS, "Posts")] { v.a(to) { v => if here.starts_with(to) { v.attr("aria-current", "true") }; v.text(words) } }
             v.a(REPO) { v => v.text("GitHub") }
             theme_button(mut v)
         }
@@ -336,7 +339,7 @@ fn broken(out: str, routes: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
         let links = said(html, " href=\"")
         for s in said(html, " src=\"") { links.push(s.clone()) }
         for to in links {
-            if to.contains(":") { continue }
+            if to.contains(":") || to == POSTS { continue }
             let hash = to.find("#") ?? to.len()
             let target = if hash == 0 { route.clone() } else { to[..hash].clone() }
             let id = if hash < to.len() { to[hash + 1..].clone() } else { "" }

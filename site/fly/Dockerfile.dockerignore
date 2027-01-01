@@ -4,3 +4,5 @@ target
 shots
 *.db
 .DS_Store
+# Garden for Linux, from site/garden.sh.
+!target/site-garden

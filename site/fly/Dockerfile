@@ -18,3 +18,10 @@ RUN blood pkg fetch && blood build site.main -o target/site-build && target/site
 FROM caddy:2-alpine
 COPY site/fly/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /src/target/site-dist /site
+# What people post is served by `garden posts` beside Caddy. Posts are on a volume at /data, so a new image has them too.
+# `sh site/garden.sh` puts Garden for Linux there.
+RUN adduser -D -H -s /sbin/nologin posts
+COPY site/fly/start.sh site/fly/posts /usr/local/bin/
+COPY target/site-garden /usr/local/bin/garden
+ENV POSTS_ADDRESS=https://garden.joebad.com
+CMD ["sh", "/usr/local/bin/start.sh"]

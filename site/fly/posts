@@ -1,0 +1,5 @@
+#!/bin/sh
+# `garden posts` for this site's posts, as the user they belong to: a file that root made couldn't be changed by the server.
+# usage: posts allow NAME | posts people | posts remove NAME | posts list
+case ${1:-} in allow) set -- "$@" --address "$POSTS_ADDRESS" ;; esac
+exec su -s /bin/sh -c 'exec garden posts "$@" --data /data/posts' -- posts posts "$@"
