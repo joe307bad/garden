@@ -71,7 +71,16 @@ fn part(name: str, attrs: Vec<(str, str)>, inner: Vec<Block>, kit: Kit, mut v: w
         "Note" => holding("aside", "note", "", "", inner, kit, mut v)
         "Warning" => holding("aside", "note note--warning", "Careful", "", inner, kit, mut v)
         "Hero" => holding("div", "hero", "", "", inner, kit, mut v)
-        "Pair" => holding("div", "pair", "", "", inner, kit, mut v)
+        "Pair" => {
+            // It scrolls sideways on small screens, which a keyboard must be able to do too.
+            let _ = v.open("div")
+            v.class("pair")
+            v.attr("role", "group")
+            v.aria_label("Screenshots")
+            v.attr("tabindex", "0")
+            draw(inner, kit, mut v)
+            v.close()
+        }
         "Cards" => holding("div", "cards", "", "", inner, kit, mut v)
         "Card" => holding("div", "card", attr_of(attrs, "title") ?? "", attr_of(attrs, "href") ?? "", inner, kit, mut v)
         "Shot" => {
