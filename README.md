@@ -12,7 +12,7 @@ Garden runs nothing and never takes an agent's word.
 
 [Quick start](site/content/docs/quick-start.mdx) · [Docs](site/content/docs/index.mdx) · [Blog](site/content/blog) · [Working on Garden](CONTRIBUTING.md)
 
-<p><img src="docs/shots/garden-mac-results.png" width="74%" alt="Garden for Mac: use cases, and the screenshots from a test"> <img src="docs/shots/garden-phone-results.png" width="23%" alt="The same result on an iPhone"></p>
+<p><img src="docs/shots/garden-mac-board.png" width="74%" alt="Garden for Mac: every ticket, with a dot for each gate"> <img src="docs/shots/garden-phone-board.png" width="23%" alt="The same tickets on an iPhone"></p>
 
 ## Raising the bar
 

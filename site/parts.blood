@@ -7,7 +7,7 @@
 ///     <Cards> <Card href="/docs/" title="…"> … </Card> </Cards>
 ///     <Bars record="plasma" benchmark="memory" title="…" />  medians from docs/records, with the day
 ///     <UseCases />                                          what must work, from .garden, and which have a test
-///     <Pair> <Shot … /> <Shot … /> </Pair>                 a Mac picture with a phone in front of its corner
+///     <Pair> <Shot … /> <Shot … /> </Pair>                 a Mac picture and a phone beside it, as tall
 ///     <Hero> … </Hero>                                      the top of the front page
 namespace site
 
