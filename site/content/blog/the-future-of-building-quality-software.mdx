@@ -4,21 +4,19 @@ date: "2026-12-31"
 description: "Agents will write most of the code. What makes software good will be how clearly we say what we want, and how well we check what we got."
 ---
 
-Most teams know what good software would take. They know which flows nobody tests, which screen is slow, and which form falls apart with a screen reader. They left those things for later because later was cheaper.
+Most teams know what good software would take. They know which flows nobody tests, which screen is slow, and which form falls apart with a screen reader. Those things wait for a later that seldom comes.
 
-That sum has changed. Agents will write most of the code, and soon that won't be worth remarking on. Everybody will be able to make software quickly, so quick won't set anybody apart. Good will. We think the future of quality belongs to the people who can say exactly what they want, and can tell whether they got it.
+They don't have to wait any more. Agents will write most of the code, and soon that won't be worth remarking on. Everybody will be able to make software quickly, so quick won't set anybody apart. Good will. We think the future of quality belongs to the people who can say exactly what they want, and can tell whether they got it.
 
 How you get there won't change much. Good software has always been designed in rounds: make something, use it, see what is wrong, make it better. What changes is that a round can take an hour instead of a week. Speed alone only gets you to the wrong place sooner, so a round needs three more things. It has to be **reliable**, so that what worked yesterday works today. It has to be **observable**, so that you can see what happened without reading everything. And it has to be **fluid**, so that the next round is easy to start.
 
 Making it so is the purpose of Garden.
 
-## We skipped tests because they cost too much
+## Test everything people rely on
 
-A good end-to-end test starts the real program, does what a person does and looks at what they would see. Writing one took an afternoon. Keeping it alive took many more, as every redesign broke it. So teams made a sensible bargain: many small tests that were cheap to write, a few big ones for the flows that earn the money, and a person clicking around before a release.
+A good end-to-end test starts the real program, does what a person does and looks at what they would see. An agent can write one in minutes, and mend it when the screen changes. It doesn't get bored on the fortieth edge case.
 
-An agent writes that test in minutes, and mends it when the screen changes. It doesn't get bored on the fortieth edge case. What you pay for now is the machine that runs it, and the thought about what is worth proving.
-
-The bargain was made for a price that no longer holds. "We don't have time to test that" was true for most of our careers. Now it is mostly a habit.
+So every use case can have one, not only the important few. Your part is to decide what is worth proving: what people count on, and what would hurt if it broke.
 
 This is what makes rounds **reliable**. When every use case has a test that runs on every change, you can redesign a screen on a Tuesday and know by lunch what you broke. Without that, each round puts the last one at risk, and people slow down for good reason.
 
@@ -51,7 +49,7 @@ Nobody who uses your software has ever seen its architecture. They have waited f
 Tidy code still helps, because it is easier to change, for agents too. But it is a means, and for years we reviewed the means because it was the part we could see. An agent can replace a module before lunch. What has to survive is what the person in front of it gets, and that is more than the happy path:
 
 - **Performance.** Slow is a bug that nobody files. Give it a number and a limit, and [hold every change to it](/docs/limits/).
-- **Edge cases.** The declined card, the empty list, the lost connection, the second click. These used to be cut first, because each took a test of its own. Each still does, and the test is now cheap.
+- **Edge cases.** The declined card, the empty list, the lost connection, the second click. This is where people decide whether they trust you. Give each one a test of its own.
 - **Accessibility.** Can it be used from a keyboard? Does every button have a name? Does it hold up with large text? These have answers that a test can give, so they belong among the criteria and not in an audit next year.
 
 Write these down as things that must be true, and they get built like everything else. Leave them out, and an agent will do exactly what you asked for.
@@ -70,7 +68,7 @@ So Garden is built around small rounds, each one finished:
 4. Look at the evidence, and decide what you think of it now that it is real.
 5. Keep the proof, so that the next change can't quietly undo it.
 
-Step 4 is where the design happens. You rarely know what you want until you have seen the first version, and seeing it is now cheap enough to do many times.
+Step 4 is where the design happens. You rarely know what you want until you have seen the first version, and with agents you can see one the same day, and then another.
 
 This is the **fluid** part. Nothing in the loop waits for a meeting, a handover or a status update. An agent can stop halfway and another can go on, because the plan and the proof are in Garden and not in a chat. Each round leaves the product a little better and the list of things you can rely on a little longer, and that makes the next one easier to start.
 
@@ -78,4 +76,4 @@ This is the **fluid** part. Nothing in the loop waits for a meeting, a handover 
 
 It would be easy to end up with more software and worse software. That is what happens if we spend all the new speed on features. We could spend some of it on the things we always said we would get to: the slow screen, the odd case, the person using a keyboard.
 
-That is the future we are building Garden for. Quality used to take a large team and a lot of patience. It now takes an engineer who cares, a few agents, and a process that is fluid enough to keep going, reliable enough to trust and observable enough to steer. [Start with one ticket](/docs/quick-start/).
+That is the future we are building Garden for. It takes an engineer who cares, a few agents, and a process that is fluid enough to keep going, reliable enough to trust and observable enough to steer. [Start with one ticket](/docs/quick-start/).
