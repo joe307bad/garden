@@ -1,6 +1,4 @@
-# Everything the workspace names; not build output.
-.git
-target
-shots
-*.db
-.DS_Store
+# Only the built site and how to serve it.
+*
+!site/fly/Caddyfile
+!target/site-dist

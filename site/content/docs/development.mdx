@@ -59,15 +59,16 @@ python3 site/dev.py    # http://localhost:8000, built again and reloaded when yo
 To build the files that are published, into `target/site-dist`:
 
 ```sh
-blood build site.main -o target/site-build && target/site-build
+sh site/build.sh
 ```
 
 - A docs page needs `title`, `description`, `group` and `order`. A post needs `title`, `description` and `date`.
-- The components are in `site/parts.blood`: `<Note>`, `<Warning>`, `<Cards>` and `<Card>`, `<Shot>`, `<Figure>`, `<Bars>` and `<UseCases>`.
+- The components are in `site/parts.blood`: `<Note>`, `<Warning>`, `<Cards>` and `<Card>`, `<Shot>`, `<Pair>`, `<Figure>`, `<Bars>` and `<UseCases>`.
 - There is no JavaScript in a page. An `import` or an `{expression}` is refused.
+- Every page gets a picture of its own for shared links, 2400 by 1260, drawn from its title and description by `site/og.py`. That needs Google Chrome or Chromium.
 - The build fails on an unknown component, a missing picture, and a link or `#heading` that leads nowhere.
 
-`flyctl deploy --config site/fly/fly.toml` publishes it.
+`sh site/deploy.sh` builds it here and publishes it: Fly only serves the files.
 
 ## Release
 

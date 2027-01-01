@@ -157,7 +157,7 @@ Garden is young. We use it for our own work. What to know before you depend on i
 
 ```sh
 python3 site/dev.py                                                # http://localhost:8000, reloads when you save
-blood build site.main -o target/site-build && target/site-build    # writes target/site-dist, which is published
+sh site/build.sh                              # writes target/site-dist, which is published
 ```
 
 The build fails on a broken link, a missing picture or an unknown component.

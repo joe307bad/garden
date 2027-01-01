@@ -45,6 +45,10 @@ def build(compile_too):
         shutil.rmtree(NEW, ignore_errors=True)
         trouble = run(TOOL, NEW)
     if not trouble:
+        # Without Chrome there are no pictures for shared links, and the pages are still worth seeing.
+        no_pictures = run(sys.executable, os.path.join(ROOT, 'site', 'og.py'), NEW)
+        if no_pictures:
+            print(no_pictures, flush=True)
         shutil.rmtree(OUT, ignore_errors=True)
         os.rename(NEW, OUT)
     state['trouble'] = trouble

@@ -102,7 +102,15 @@ fn footer(file: str, mut v: web.View<web.NoMsg>) {
     }
 }
 
-fn head(title: str, description: str, canonical: str, css: str, image: str) -> web.Head {
+/// Where a page's picture for shared links is. site/og.py draws it from what the page's head says, after the build.
+fn picture(canonical: str) -> str {
+    if canonical == "" { return "/og/404.png" }
+    let route = canonical[ORIGIN.len()..].clone()
+    if route == "/" { "/og/front.png" } else { "/og${route[..route.len() - 1]}.png" }
+}
+
+fn head(title: str, description: str, canonical: str, css: str) -> web.Head {
+    let image = "$ORIGIN${picture(canonical)}"
     let h = web.Head.new(title)
     h.description = description.clone()
     h.canonical = canonical.clone()
@@ -115,10 +123,10 @@ fn head(title: str, description: str, canonical: str, css: str, image: str) -> w
     h.og = web.OgMeta { site_name: "Garden", title: title.clone(), description: description.clone(), url: canonical.clone() }
     h.og.image = image.clone()
     h.og.image_type = "image/png"
-    h.og.image_width = "1200"
-    h.og.image_height = "630"
-    h.og.image_alt = "Garden: $TAGLINE"
-    h.twitter = web.TwitterMeta { title: title.clone(), description: description.clone(), image: image.clone(), image_alt: "Garden: $TAGLINE" }
+    h.og.image_width = "2400"
+    h.og.image_height = "1260"
+    h.og.image_alt = title.clone()
+    h.twitter = web.TwitterMeta { title: title.clone(), description: description.clone(), image: image.clone(), image_alt: title.clone() }
     h
 }
 
@@ -140,17 +148,17 @@ fn byline(s: Source, mut v: web.View<web.NoMsg>) {
     v.p { v => v.class("byline"); v.time_el { v => v.attr("datetime", date); v.text(day(date) ?? "") }; if author != "" { v.text(" · $author") } }
 }
 
-fn front(p: Page, kit: Kit, css: str, image: str) -> web.Document {
+fn front(p: Page, kit: Kit, css: str) -> web.Document {
     let v = web.View.new<web.NoMsg>()
     v.div { v =>
         v.class("shell")
         header("/", mut v)
         v.main_el { v => v.id("main"); v.class("front"); v.div { v => v.class("prose prose--front"); draw(p.blocks, kit, mut v) }; footer(p.file, mut v) }
     }
-    web.Document.from_view(head("Garden: $TAGLINE", p.source.description, "$ORIGIN/", css, image), v)
+    web.Document.from_view(head("Garden: $TAGLINE", p.source.description, "$ORIGIN/", css), v)
 }
 
-fn doc(docs: Vec<Page>, i: u64, kit: Kit, css: str, image: str) -> web.Document {
+fn doc(docs: Vec<Page>, i: u64, kit: Kit, css: str) -> web.Document {
     let p = docs[i].clone()
     let v = web.View.new<web.NoMsg>()
     v.div { v =>
@@ -180,10 +188,10 @@ fn doc(docs: Vec<Page>, i: u64, kit: Kit, css: str, image: str) -> web.Document 
             contents(p.blocks, mut v)
         }
     }
-    web.Document.from_view(head("${p.source.title} · Garden docs", p.source.description, "$ORIGIN${p.route}", css, image), v)
+    web.Document.from_view(head("${p.source.title} · Garden docs", p.source.description, "$ORIGIN${p.route}", css), v)
 }
 
-fn post(p: Page, kit: Kit, css: str, image: str) -> web.Document {
+fn post(p: Page, kit: Kit, css: str) -> web.Document {
     let v = web.View.new<web.NoMsg>()
     v.div { v =>
         v.class("shell")
@@ -202,12 +210,12 @@ fn post(p: Page, kit: Kit, css: str, image: str) -> web.Document {
             footer(p.file, mut v)
         }
     }
-    let h = head("${p.source.title} · Garden", p.source.description, "$ORIGIN${p.route}", css, image)
+    let h = head("${p.source.title} · Garden", p.source.description, "$ORIGIN${p.route}", css)
     h.og.kind = "article"
     web.Document.from_view(h, v)
 }
 
-fn blog(posts: Vec<Page>, css: str, image: str) -> web.Document {
+fn blog(posts: Vec<Page>, css: str) -> web.Document {
     let v = web.View.new<web.NoMsg>()
     v.div { v =>
         v.class("shell")
@@ -227,10 +235,10 @@ fn blog(posts: Vec<Page>, css: str, image: str) -> web.Document {
             footer("", mut v)
         }
     }
-    web.Document.from_view(head("Blog · Garden", "How Garden is made, and what it teaches us about software that agents write.", "$ORIGIN/blog/", css, image), v)
+    web.Document.from_view(head("Blog · Garden", "How Garden is made, and what it teaches us about software that agents write.", "$ORIGIN/blog/", css), v)
 }
 
-fn missing(css: str, image: str) -> web.Document {
+fn missing(css: str) -> web.Document {
     let v = web.View.new<web.NoMsg>()
     v.div { v =>
         v.class("shell")
@@ -242,7 +250,7 @@ fn missing(css: str, image: str) -> web.Document {
             footer("", mut v)
         }
     }
-    let h = head("Page not found · Garden", "Nothing lives at this address.", "", css, image)
+    let h = head("Page not found · Garden", "Nothing lives at this address.", "", css)
     h.robots = "noindex"
     let d = web.Document.from_view(h, v)
     d.in_sitemap = false
@@ -368,15 +376,14 @@ fn build(out: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, 
     site.emit_cf_headers = false
     let css = site.add_asset("site.css", "site/site.css")?
     let theme = site.add_asset("theme.js", "site/theme.js")?
-    let image = "$ORIGIN${site.add_asset("og.png", "site/og.png")?}"
     let kit = gather(mut site)?
     let (docs, posts) = (docs_in(kit)?, posts_in(kit)?)
     let routes: Vec<str> = ["/", "/blog/", "/404.html"]
-    site.add_page("/", front(page("site/content/index.mdx", "/", kit)?, kit, css, image))
-    for i in 0..docs.len() { site.add_page(docs[i].route, doc(docs, i, kit, css, image)); routes.push(docs[i].route.clone()) }
-    for p in posts { site.add_page(p.route, post(p, kit, css, image)); routes.push(p.route.clone()) }
-    site.add_page("/blog/", blog(posts, css, image))
-    site.add_page("/404.html", missing(css, image))
+    site.add_page("/", front(page("site/content/index.mdx", "/", kit)?, kit, css))
+    for i in 0..docs.len() { site.add_page(docs[i].route, doc(docs, i, kit, css)); routes.push(docs[i].route.clone()) }
+    for p in posts { site.add_page(p.route, post(p, kit, css)); routes.push(p.route.clone()) }
+    site.add_page("/blog/", blog(posts, css))
+    site.add_page("/404.html", missing(css))
     site.add_raw("rss.xml", feed(posts))
     // For agents: every page with what it is about.
     let index = "# Garden\n\n> $TAGLINE. Garden holds the plan, the gates and the evidence; agents do the work over MCP.\n\n## Docs\n\n"

@@ -1,5 +1,5 @@
 /// `site`: Garden's website, docs and blog, built into a fully static site with blood-web. Pages are MDX, read by
-/// `site/mdx.blood`. `blood build site.main -o target/site-build && target/site-build` writes target/site-dist.
+/// `site/mdx.blood`. `sh site/build.sh` writes target/site-dist.
 Package {
     name: "site"
     src: "."

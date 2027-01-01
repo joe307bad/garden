@@ -1,5 +1,5 @@
 # https://garden.joebad.com: Garden's site, as static files.
-# Deploy from the repository's root: flyctl deploy --config site/fly/fly.toml
+# Publish with: sh site/deploy.sh
 app = "garden-joebad"
 primary_region = "iad"
 
