@@ -1,0 +1,53 @@
+---
+title: "Post a result"
+group: "Working with Garden"
+order: 5
+description: "Turn a result into a post on a site of yours: a preview first, checked for private things, then published."
+---
+
+A ticket or a use case that was tested has words, screenshots and recordings that say what was made. **Promote to Post** makes a post of them. Nothing is public until somebody publishes it.
+
+## From a result to a post
+
+1. Open a ticket, or a use case's results, and choose **Promote to Post**. An agent can do it too, with `promote_result`.
+2. Garden makes a **preview**. It looks as the post will, and only people who may publish can open it.
+3. Garden marks what may be private, in the text, in screenshots and in recordings: IP addresses, host names, e-mail addresses, home folders, tokens and keys. Each mark says what it is and where.
+4. Decide about each mark. Hide it, change the text, cover that part of the picture, leave the picture or video out, or say that it is fine.
+5. **Ask an Agent to Review**, if you like. It reads every word and looks at every picture, and what it finds joins the marks.
+6. **Publish**. The post says who published it, and when.
+
+What you hid or covered isn't in the published files either. A picture is written anew with that part filled in.
+
+<Warning>
+
+Garden reads what it can. It doesn't know a customer's name from any other word, and it reads two pictures of each second of a video. Look at every picture and video yourself before you publish.
+
+</Warning>
+
+## Who may publish
+
+The server has a list of people. Whoever looks after it adds somebody, and sends them the line it prints:
+
+```sh
+garden posts allow Ann --data /data/posts --address https://garden.example.com
+```
+
+Ann pastes that line under **Settings, Posts**, on a Mac or an iPhone, or types `garden posts join LINE`. It works once, for a day. `garden posts remove Ann` ends it for all of Ann's devices at once; what Ann published stays.
+
+An agent on Ann's Mac can make a preview, change it and review it. It can't say that a mark is fine, and it can publish only a post for which Ann chose **Let an Agent Publish**.
+
+## Correct it, or take it down
+
+Under **Settings, Posts** choose the post. **Correct It** makes a preview of it; the post stays as it is until you publish that, at the same address. **Take Down** removes the post with its pictures and videos.
+
+## Host it
+
+`garden posts serve` is one program and a folder. It needs no database and no other server:
+
+```sh
+garden posts serve --data /data/posts --address https://garden.example.com --inside
+```
+
+- `--inside` listens on this machine only, on port 8438. Put a web server with HTTPS in front, and send it `/posts` and `/posts/*`.
+- Keep the folder on a disk that stays, and back it up. Everything is in it.
+- Posts are pages without any script. They are written when somebody asks, so a refresh shows the newest.

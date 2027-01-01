@@ -7,6 +7,13 @@ primary_region = "iad"
 dockerfile = "Dockerfile"
 ignorefile = "Dockerfile.dockerignore"
 
+# What people posted. It outlives each deploy, and Fly keeps a copy of every day for a month.
+[mounts]
+source = "posts"
+destination = "/data"
+initial_size = "1gb"
+snapshot_retention = 30
+
 [http_service]
 internal_port = 8080
 force_https = true
@@ -24,4 +31,5 @@ path = "/"
 
 [[vm]]
 size = "shared-cpu-1x"
-memory = "256mb"
+# A screenshot is taken apart and put together again when somebody posts it.
+memory = "512mb"

@@ -62,7 +62,14 @@ python3 -m http.server -d target/site-dist 8000
 - There is no JavaScript in a page. An `import` or an `{expression}` is refused.
 - The build fails on an unknown component, a missing picture, and a link or `#heading` that leads nowhere.
 
-`flyctl deploy --config site/fly/fly.toml` publishes it.
+`sh site/try.sh` runs the whole site on your machine as Fly would, with [posts](/docs/posts/). To publish it:
+
+```sh
+sh site/garden.sh                                 # Garden for Linux, which serves the posts
+flyctl deploy --config site/fly/fly.toml
+```
+
+What people posted is on a volume, so it is there after each deploy.
 
 ## Release
 
