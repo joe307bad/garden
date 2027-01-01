@@ -225,8 +225,8 @@ fn blog(posts: Vec<Page>, css: str) -> web.Document {
             v.class("doc doc--alone")
             v.div { v =>
                 v.class("prose")
-                v.h1 { v => v.text("Blog") }
-                v.p { v => v.class("lede"); v.text("How Garden is made, and what it teaches us about software that agents write.") }
+                v.h1 { v => v.text("Thoughts on building software") }
+                v.p { v => v.class("lede"); v.text("How we think about making good software with agents.") }
                 for p in posts {
                     let (route, s) = (p.route.clone(), p.source.clone())
                     v.article { v => v.class("entry"); byline(s, mut v); v.h2 { v => v.a(route) { v => v.text(s.title) } }; v.p { v => v.text(s.description) } }
@@ -235,7 +235,7 @@ fn blog(posts: Vec<Page>, css: str) -> web.Document {
             footer("", mut v)
         }
     }
-    web.Document.from_view(head("Blog · Garden", "How Garden is made, and what it teaches us about software that agents write.", "$ORIGIN/blog/", css), v)
+    web.Document.from_view(head("Blog · Garden", "How we think about making good software with agents.", "$ORIGIN/blog/", css), v)
 }
 
 fn missing(css: str) -> web.Document {

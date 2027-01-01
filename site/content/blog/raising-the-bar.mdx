@@ -1,5 +1,5 @@
 ---
-title: "Raising the bar on software"
+title: "It's time to raise the bar on software"
 date: "2026-12-31"
 description: "Good software is designed in rounds. Agents make each round fast. The work now is to make it fluid, reliable and observable too."
 ---
@@ -12,7 +12,7 @@ Good software has always been designed in rounds: make something, use it, see wh
 
 Making it so is the purpose of Garden.
 
-## Reliable: testing used to be expensive
+## We skipped tests because they cost too much
 
 A good end-to-end test starts the real program, does what a person does and looks at what they would see. Writing one took an afternoon. Keeping it alive took many more, as every redesign broke it. So teams made a sensible bargain: many small tests that were cheap to write, a few big ones for the flows that earn the money, and a person clicking around before a release.
 
@@ -20,9 +20,9 @@ An agent writes that test in minutes, and mends it when the screen changes. It d
 
 The bargain was made for a price that no longer holds. "We don't have time to test that" was true for most of our careers. Now it is mostly a habit.
 
-This is what makes rounds safe. When every use case has a test that runs on every change, you can redesign a screen on a Tuesday and know by lunch what you broke. Without that, each round puts the last one at risk, and people slow down for good reason.
+This is what makes rounds **reliable**. When every use case has a test that runs on every change, you can redesign a screen on a Tuesday and know by lunch what you broke. Without that, each round puts the last one at risk, and people slow down for good reason.
 
-## Observable: look at what goes in and what comes out
+## If you're not reading the code, what should you look at?
 
 We are hurtling towards not reading the code. You may not like it, and there are places where somebody still must. But agents write more in a day than a team can review in a week, and skimming two thousand lines only feels like control.
 
@@ -32,7 +32,7 @@ If the middle goes dark, the two ends have to be bright.
 
 Most teams have both, scattered. The intent is in a chat, a ticket and somebody's head. The results are in a log that is deleted after thirty days. Nobody can lay one beside the other.
 
-Garden keeps the two ends together, where you can see them:
+Garden makes the work **observable** by keeping the two ends together:
 
 | | In Garden |
 |---|---|
@@ -42,7 +42,7 @@ Garden keeps the two ends together, where you can see them:
 
 So "does paying by card work?" has one place to look. You find the sentence that says what should happen, the test that proves it, and a video of it happening. When the code changes, [old results stop counting](/docs/tickets/#stale-results), and you see what has to be shown again. You can also watch the work while it goes on: which gate an agent is at, and which test is running.
 
-## What to hold steady: the experience, not the implementation
+## People don't care how you built it
 
 In a process like this the implementation doesn't matter. It may be different after every round. The user experience is what each round is for.
 
@@ -56,7 +56,7 @@ Tidy code still helps, because it is easier to change, for agents too. But it is
 
 Write these down as things that must be true, and they get built like everything else. Leave them out, and an agent will do exactly what you asked for.
 
-## Fluid: for the engineers who own the product
+## We made this for product engineers
 
 Most tools for planning work are made for the product: roadmaps, boards, what ships in which quarter. They are good at saying what was decided. They know little about whether it works, and a card moves to Done because somebody dragged it there.
 
@@ -72,9 +72,9 @@ So Garden is built around small rounds, each one finished:
 
 Step 4 is where the design happens. You rarely know what you want until you have seen the first version, and seeing it is now cheap enough to do many times.
 
-Nothing in the loop waits for a meeting, a handover or a status update. An agent can stop halfway and another can go on, because the plan and the proof are in Garden and not in a chat. Each round leaves the product a little better and the list of things you can rely on a little longer, and that makes the next one easier to start.
+This is the **fluid** part. Nothing in the loop waits for a meeting, a handover or a status update. An agent can stop halfway and another can go on, because the plan and the proof are in Garden and not in a chat. Each round leaves the product a little better and the list of things you can rely on a little longer, and that makes the next one easier to start.
 
-## Serious software
+## So what makes software serious?
 
 Serious doesn't mean big, or slow to make. It means that somebody decided what it should be like to use, and can show that it is.
 

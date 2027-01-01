@@ -18,36 +18,36 @@ The purpose of Garden is to make iterative software design with agents a fluid, 
 <Shot src="garden-phone-board" alt="The same tickets in Garden for iPhone" />
 </Pair>
 
-## Writing code got cheap. Trusting it didn't.
+## How do you know it actually works?
 
 An agent can open ten pull requests before lunch, each with a confident summary. Reading every line no longer keeps up, and a green tick from last Tuesday's commit says nothing about today's. Garden asks for evidence instead.
 
 <Cards>
-<Card href="/docs/tickets/" title="Nobody can tick a gate">
+<Card href="/docs/tickets/" title="You can't just mark it done">
 There is no button and no tool for it. Each gate is worked out from the plan, the results and what was handed in.
 </Card>
-<Card href="/docs/tickets/#stale-results" title="Old results don't count">
+<Card href="/docs/tickets/#stale-results" title="New code needs a new test run">
 Every result names its commit. Push again, and the gates open again until the tests have run there.
 </Card>
-<Card href="/docs/records/" title="You can watch it work">
+<Card href="/docs/records/" title="See it working for yourself">
 Each test keeps its screenshots and a video, so checking a feature takes a minute, not a checkout.
 </Card>
-<Card href="/docs/agents/#a-queue-on-each-machine" title="Agents take turns">
+<Card href="/docs/agents/#a-queue-on-each-machine" title="Agents wait their turn">
 Many agents share one machine without testing over each other's ports, apps and data.
 </Card>
-<Card href="/docs/host/" title="Your server, or none">
+<Card href="/docs/host/" title="Use it alone or with your team">
 Everything works on one machine. With a server of your own, every Mac, iPhone and cloud agent shows the same.
 </Card>
-<Card href="/docs/limits/" title="Numbers have limits">
+<Card href="/docs/limits/" title="Decide how fast is fast enough">
 "Opens in under 300 ms" is a gate like any other, with the measurement beside it.
 </Card>
 </Cards>
 
-## How work flows
+## What happens from start to finish
 
 <Figure src="loop" alt="The agent plans, writes code and tests, runs Robot and hands in the evidence. Garden works out the gates at the pull request's newest commit. People look and decide whether to merge. An open gate or a new commit goes back to the agent.">Garden runs nothing and never takes the agent's word.</Figure>
 
-## Connect an agent
+## Hook up your agent
 
 Any agent that speaks MCP can use it:
 
@@ -61,7 +61,7 @@ Any agent that speaks MCP can use it:
 
 Then ask for what you want: "Plan a ticket for paying by card in Garden, and bring it through its gates." The [quick start](/docs/quick-start/) shows what happens next.
 
-## Held to its own bar
+## We use Garden to build Garden
 
 Garden is built with Garden. These are the things it must do, read from its [own list](https://github.com/joe307bad/garden/blob/main/.garden/garden.toml) when this page was built. What has no test yet says so.
 
