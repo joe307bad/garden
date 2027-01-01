@@ -53,8 +53,13 @@ This repository has none, on purpose. The apps need a Mac with a screen, which a
 Pages are MDX in `site/content`. The generator is a small Blood program that writes plain files, with one script for the light and dark button:
 
 ```sh
+python3 site/dev.py    # http://localhost:8000, built again and reloaded when you save
+```
+
+To build the files that are published, into `target/site-dist`:
+
+```sh
 blood build site.main -o target/site-build && target/site-build
-python3 -m http.server -d target/site-dist 8000
 ```
 
 - A docs page needs `title`, `description`, `group` and `order`. A post needs `title`, `description` and `date`.
