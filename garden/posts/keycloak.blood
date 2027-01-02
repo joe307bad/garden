@@ -3,7 +3,7 @@
 namespace garden.posts
 
 @derive(std.Json)
-struct Tokens { id_token: str = "", refresh_token: str = "" }
+struct Tokens { id_token: str = "", refresh_token: str = "", error: str = "" }
 @derive(std.Json)
 struct Claims { iss: str = "", sub: str = "", azp: str = "", exp: i64 = 0, preferred_username: str = "", nonce: str = "" }
 
@@ -30,7 +30,7 @@ fn somebody(door: garden.core.Door, t: Tokens, now: i64) -> Option<Somebody> {
 
 /// The address of Keycloak's page for a browser that wants to sign in.
 fn page_to_enter(door: garden.core.Door, back: str, state: str, nonce: str, verifier: str) -> str {
-    "${door.issuer}/protocol/openid-connect/auth?${form_of([("client_id", door.client.clone()), ("response_type", "code"), ("scope", "openid offline_access"), ("redirect_uri", back.clone()), ("state", state.clone()), ("nonce", nonce.clone()), ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256")])}"
+    "${door.issuer}/protocol/openid-connect/auth?${form_of([("client_id", door.client.clone()), ("response_type", "code"), ("scope", "openid"), ("redirect_uri", back.clone()), ("state", state.clone()), ("nonce", nonce.clone()), ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256")])}"
 }
 /// What goes to Keycloak ahead of a secret, which only whoever began can show later (RFC 7636).
 pub fn challenge(verifier: str) -> str { let s = std.crypto.Sha256.new(); s.update(verifier); std.enc.base64_str(s.finish(), .UrlNoPad) }
@@ -64,12 +64,14 @@ fn post(door: garden.core.Door, inside: str, what: str, form: Vec<(str, str)>) -
         (status, text)
     }
 }
-/// 400 and 401 are Keycloak's own no: the login is over, or was never one. All else says nothing about the person.
+/// `invalid_grant` is Keycloak's own no: the login is over, or was never one. All else, such as a mistake in how Keycloak is
+/// set up, says nothing about the person: nobody is let in then, and nobody is signed out.
 fn tokens(door: garden.core.Door, inside: str, form: Vec<(str, str)>) -> Said needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
     let (status, text) = post(door, inside, "token", form) catch { No { why, .. } => return .Away(why) }
-    if status == 400 || status == 401 { return .Out }
-    if status != 200 { return .Away("the server for signing in answered $status") }
-    match somebody(door, std.json.decode<Tokens>(text) catch { _ => return .Away("the answer of the server for signing in can't be understood") }, std.sys.Clock.wall().ns / 1_000_000_000) { .Some(x) => .In(x), .None => .Out }
+    let t = std.json.decode<Tokens>(text) catch { _ => return .Away("the answer of the server for signing in can't be understood") }
+    if status == 400 && t.error == "invalid_grant" { return .Out }
+    if status != 200 { return .Away("the server for signing in answered $status${if t.error == "" { "" } else { ", ${t.error}" }}") }
+    match somebody(door, t, std.sys.Clock.wall().ns / 1_000_000_000) { .Some(x) => .In(x), .None => .Away("the server for signing in isn't set up for this site") }
 }
 
 fn a_token(iss: str, azp: str, exp: i64) -> Tokens { Tokens { id_token: "x.${std.enc.base64_str(std.bytes.of_str("{\"iss\":\"$iss\",\"azp\":\"$azp\",\"aud\":[\"garden-posts\"],\"exp\":$exp,\"sub\":\"s1\",\"preferred_username\":\"joe\"}").view_of(), .UrlNoPad)}.y", refresh_token: "r" } }

@@ -21,8 +21,6 @@ for whoever runs a site, each with --data FOLDER, where the posts are:
        garden posts resume NAME        they may sign in again
        garden posts down ID            takes anybody's post down
 """
-/// The name by which Keycloak knows a site with posts.
-const POSTS_CLIENT: str = "garden-posts"
 
 @derive(std.Json)
 struct PostsSite { name: str = "", home: str = "", login: str = "" }
@@ -43,14 +41,15 @@ fn posts_home(argv: Vec<str>, had: str) -> str fails { garden.core.Invalid } {
 fn posts_site(argv: Vec<str>) -> garden.posts.Site needs { std.sys.Fs } fails { garden.core.Invalid } {
     let folder = posts_folder_of(argv)?
     let had = std.json.decode<PostsSite>(std.sys.Fs.read_text("$folder/site.json") catch { _ => "{}" }) catch { _ => fail garden.core.Invalid { at: "$folder/site.json", why: "can't be understood: nothing was changed" } }
-    garden.posts.Site { folder, name: "Results and releases", home: had.home, door: garden.core.Door { issuer: had.login, client: POSTS_CLIENT }, frame: garden.core.Frame { html: "" } }
+    garden.posts.Site { folder, name: "Results and releases", home: had.home.clone(), door: garden.core.Door { issuer: had.login.clone(), client: garden.core.posts_client(had.home) }, frame: garden.core.Frame { html: "" } }
 }
 fn serve_posts(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid, garden.posts.No } {
     let s = posts_site(argv)?
     let port = std.num.parse_u16(option(argv, "--port", "8438")) catch { _ => fail garden.core.Invalid { at: "--port", why: "is a number up to 65535" } }
     s.home = posts_home(argv, s.home)?
+    s.door.client = garden.core.posts_client(s.home)
     s.door.issuer = without_end(option(argv, "--login", s.door.issuer))
-    if !is_safe_address(s.door.issuer) || !s.door.issuer.contains("/realms/") { fail garden.core.Invalid { at: "--login", why: "is the realm where people sign in, such as https://login.example.com/realms/garden" } }
+    if !is_safe_address(s.door.issuer[..garden.team.end_of_host(s.door.issuer)].clone()) || !s.door.issuer.contains("/realms/") { fail garden.core.Invalid { at: "--login", why: "is the realm where people sign in, such as https://login.example.com/realms/garden" } }
     let file = option(argv, "--frame", "")
     s.frame.html = std.sys.Fs.read_text(file) catch { _ => fail garden.core.Invalid { at: "--frame", why: "is the page that the site's build writes for posts: posts/frame.html" } }
     if !s.frame.usable() { fail garden.core.Invalid { at: file.clone(), why: "isn't the page that the site's build writes for posts" } }
@@ -63,7 +62,7 @@ fn serve_posts(argv: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
 fn posts_client(home: str) -> str {
     """
     {
-      "clientId": "$POSTS_CLIENT",
+      "clientId": "${garden.core.posts_client(home)}",
       "name": "Garden's posts",
       "baseUrl": ${std.json.encode("$home/posts")},
       "enabled": true,
@@ -88,7 +87,7 @@ fn people_text(s: garden.posts.Site) -> str needs { std.sys.Fs } fails { garden.
     for p in s.people()? {
         let on: Vec<str> = []
         for l in logins { if l.person == p.id { on.push("${if l.device == "" { "a browser" } else { l.device.clone() }} since ${l.since[..std.num.min(10, l.since.len())]}") } }
-        out.push("${p.name}: ${if p.stopped { "stopped" } else if on.is_empty() { "not signed in now" } else { garden.core.joined(on, ", ") }}\n")
+        out.push("${p.name}: ${if p.stopped { "stopped" } else if p.sub == "" { "from before people signed in here with an account" } else if on.is_empty() { "not signed in now" } else { garden.core.joined(on, ", ") }}\n")
     }
     if out == "" { "Nobody has signed in there yet." } else { out.trim().clone() }
 }
@@ -126,7 +125,7 @@ fn posts(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
 
 test "what Keycloak is told of a site leads back to that site alone" {
     let c = posts_client("https://x.example")
-    assert c.contains("\"redirectUris\": [\"https://x.example/posts/signed-in\"]") && c.contains("\"pkce.code.challenge.method\": \"S256\"") && !c.contains("*")
+    assert c.contains("\"clientId\": \"garden-posts-x.example\"") && c.contains("\"redirectUris\": [\"https://x.example/posts/signed-in\"]") && c.contains("\"pkce.code.challenge.method\": \"S256\"") && !c.contains("*")
 }
 
 // For agents

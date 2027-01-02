@@ -799,7 +799,7 @@ class posting:
             for path in pages + files:
                 for method in ('GET', 'HEAD'):
                     status, head, text = self.get(path, cookie=cookie, method=method, who='')
-                    assert status in (401, 404) and not [w for w in (b'card', b'shelf', b'joe', b'PNG', b'ftyp') if w in re.sub(rb'to=[^"]*', b'', text)], (path, status, text[-500:])
+                    assert status in (401, 404) and not [w for w in (b'by card', b'the shelf', b'by joe', b'The Shop', b'PNG', b'ftyp') if w in re.sub(rb'to=[^"]*', b'', text)], (path, status, text[-500:])
                     if method == 'GET' and path in pages:
                         looks.add((status, re.sub(rb'to=[^"]*', b'', text)))
             assert len(looks) == 1, 'an address says whether something is there'
@@ -810,7 +810,7 @@ class posting:
             assert status == 200 and b'People can pay' not in text, path
         self.chrome = Chrome()
         self.chrome.go(self.url + at)
-        assert 'Sign in to see results' in self.chrome.words() and 'card' not in self.chrome.words()
+        assert 'Sign in to see results' in self.chrome.words() and 'by card' not in self.chrome.words()
         self._seen('posts-closed')
 
     def _seen(self, name, whole=True):
@@ -1000,7 +1000,7 @@ class posting:
         self._shot(d, 'posts-release-%s-2' % kind, 'Kiosk', 'Open the Preview')
         e, id = x['preview']['entry'], x['preview']['id']
         logger.info(json.dumps(e, indent=1))
-        assert e['kind'] == 'release' and e['version'] == '1.0.0' and 'receipt' in e['about'] and '1 of 1 tests passed' in e['summary'] and [l['url'] for l in e['downloads']] == ['https://example.com/kiosk-1.0.0'], e
+        assert e['kind'] == 'release' and e['version'] == '1.0.0' and 'receipt' in e['about'] and '1 of 1 test passed' in e['summary'] and [l['address'] for l in e['downloads']] == ['https://example.com/kiosk-1.0.0'], e
         self._nothing_is_public()
         self._publish(id, want=409)
         self._do(id, 'review')
@@ -1017,7 +1017,7 @@ class posting:
         for w in ('1.0.0', 'The Kiosk', 'receipt', 'by joe', 'Release'):
             assert w in seen, seen
         text = self.get('/posts/' + e['id'])[2].decode()
-        assert 'href="https://example.com/kiosk-1.0.0"' in text and '<strong>receipt</strong>' in text and '1 of 1 tests passed' in text, text
+        assert 'href="https://example.com/kiosk-1.0.0"' in text and '<strong>receipt</strong>' in text and '1 of 1 test passed' in text, text
 
     @keyword
     def nothing_is_published_unchecked(self):

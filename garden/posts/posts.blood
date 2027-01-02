@@ -253,7 +253,7 @@ pub fn Site.publish(s: Site, id: str, seen: u64, who: Caller) -> garden.core.Ent
     if why != "" { fail no(if why.starts_with("a person") { 403 } else { 409 }, why) }
     let e = p.entry.clone()
     // Somebody else's post of the same name came first: both stay, and nothing of this one changes but its address.
-    if p.over == "" && s.stands(e.id) != "" && s.post(e.id)?.owner != who.person { e.id = s.address_for(e.id, who)?; p.over = s.stands(e.id) }
+    if p.over == "" && s.stands(e.id) != "" && s.post(e.id)?.owner != who.person { e.id = s.address_for(e.id, who)? }
     let at = s.post_folder(e.id)?
     // Somebody may have published, corrected or taken down the post at this address in the meantime.
     if s.stands(e.id) != p.over { fail no(409, if p.over == "" { "a post was published at this address since this preview was made: correct that one" } else { "the post was corrected or taken down since this preview was made: make a new one" }) }

@@ -95,12 +95,13 @@ fn turn(p: Page, words: str, class: str, mut v: web.View<web.NoMsg>) {
     v.a(p.route) { v => v.class(class); v.span { v => v.text(words) }; v.strong { v => v.text(title) } }
 }
 
-fn footer(file: str, mut v: web.View<web.NoMsg>) {
+/// `cookie` is for the pages where somebody can be signed in.
+fn footer(file: str, mut v: web.View<web.NoMsg>, cookie: bool = false) {
     v.footer { v =>
         v.class("foot")
         if file != "" { v.a("$REPO/edit/main/$file") { v => v.text("Edit this page") } }
         v.a("/rss.xml") { v => v.text("RSS") }
-        v.span { v => v.text("Built in Blood with blood-web, from MDX. It sets no cookies and tracks nobody.") }
+        v.span { v => v.text("Built in Blood with blood-web, from MDX. ${if cookie { "Its one cookie keeps you signed in, and it" } else { "It sets no cookies and" }} tracks nobody.") }
     }
 }
 
@@ -251,7 +252,7 @@ fn frame(css: str) -> web.Document {
             v.id("main")
             v.class("doc doc--alone")
             v.div { v => v.class("prose posts"); v.text("@@main@@") }
-            footer("", mut v)
+            footer("", mut v, true)
         }
     }
     let h = web.Head.new("@@title@@ · Garden")

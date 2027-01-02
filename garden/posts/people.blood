@@ -21,7 +21,8 @@ pub service Doorman {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Person { pub id: str, pub sub: str, pub name: str, pub since: str = "", pub stopped: bool = false }
+/// `sub` is who they are in Keycloak; without one they are from before people signed in there, and get in no more.
+pub struct Person { pub id: str, pub sub: str = "", pub name: str, pub since: str = "", pub stopped: bool = false }
 @derive(Eq, Show, std.Json)
 struct People { people: Vec<Person> = [] }
 /// `device` is empty for a browser. A device has a key for the person and one for the agents that work there.
@@ -127,9 +128,15 @@ fn Site.forget(s: Site, login: str) needs { std.sys.Fs, std.sys.Clock } fails { 
     for l in s.logins()? { if l.id != login { kept.push(l.clone()) } }
     s.keep_logins(kept)?
 }
-/// Signs out here and, with that, at Keycloak. Answers what Keycloak gave the browser to say who it is.
+/// Signs out here and, in a browser, with that at Keycloak. Answers what Keycloak gave the browser to say who it is.
 pub fn Site.sign_out(s: Site, who: Caller) -> str needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } {
-    for l in s.logins()? { if l.id == who.login { s.forget(l.id)?; Doorman.leave(l.refresh); return l.token.clone() } }
+    for l in s.logins()? { if l.id == who.login {
+        s.forget(l.id)?
+        // A device's login at Keycloak may be one with that of its team, if the same browser made both. It stays, and nobody
+        // has it here any more.
+        if l.device == "" { Doorman.leave(l.refresh) }
+        return l.token.clone()
+    } }
     ""
 }
 

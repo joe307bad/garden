@@ -89,6 +89,35 @@ test "signing in leads back to the page that was wanted, counts only in the brow
         let r = ask(s, .Post, "/posts/sign-out", "", "", cookie)
         assert r.status == 303 && (r.header("Location") ?? "").contains("/logout?client_id=garden-posts&post_logout_redirect_uri=https%3A%2F%2Fposts.example.com%2Fposts&id_token_hint=t") && ask(s, .Get, "/posts", "", "", cookie).status == 401 && (std.sys.Fs.exists("${s.folder}/keycloak/left-joe") ?? false)
         assert ask(s, .Get, "/posts/sign-out", "", "", cookie).status == 303
+        // Another site's page sends the form without the cookie: nobody is signed out by it.
+        assert ask(s, .Post, "/posts/sign-out").header("Set-Cookie") is .None
+        // A device that signs out leaves the login at Keycloak, which may be its team's too.
+        let ann = keys_for(s, "ann")?
+        assert ask(s, .Post, "/posts/api/sign-out", ann.key).status == 204 && ask(s, .Get, "/posts/api", ann.key).status == 401 && !(std.sys.Fs.exists("${s.folder}/keycloak/left-ann") ?? false)
+    }
+}
+
+test "people and posts from before there were accounts stand in nobody's way" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let s = a_site("before")
+        std.sys.write_text("${s.folder}/people.json", "{\"people\":[{\"id\":\"p1\",\"name\":\"Joe\",\"code\":\"\",\"until\":0,\"devices\":[{\"name\":\"mac\",\"sum\":\"x\",\"agent\":\"y\"}]}]}")?
+        let joe = keys_for(s, "joe")?
+        assert ask(s, .Get, "/posts/api", joe.key).status == 200 && s.people()?.len() == 2
+    }
+}
+
+test "a second preview never replaces what was published since, also where somebody else has the address" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let s = a_site("twice")
+        let (joe, ann) = (keys_for(s, "joe")?, keys_for(s, "ann")?)
+        let (one, two) = (a_preview(s, joe.key)?.preview, a_preview(s, joe.key)?.preview)
+        assert ask(s, .Post, "${ready(s, ann.key)?}/publish", ann.key, "{\"version\":3}").status == 200
+        let wants: Vec<(garden.core.Preview, u64)> = [(one, 200), (two, 409)]
+        for (p, want) in wants {
+            for k in p.marks([]) { assert ask(s, .Post, "/posts/api/previews/${p.id}", joe.key, "{\"do\":\"fine\",\"version\":1,\"mark\":\"${k.id}\"}").status == 200 }
+            assert ask(s, .Post, "/posts/api/previews/${p.id}", joe.key, "{\"do\":\"review\",\"version\":1}").status == 200
+            assert ask(s, .Post, "/posts/api/previews/${p.id}/publish", joe.key, "{\"version\":1}").status.to_u64() == want
+        }
     }
 }
 

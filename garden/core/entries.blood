@@ -62,7 +62,11 @@ pub fn release_id(app: str, version: str) -> str {
     for i in 0..all.len() { let b = all.byte(i); out.push(if b >= 97 && b <= 122 || b >= 48 && b <= 57 { all[i..i + 1].clone() } else { "-" }) }
     while out.contains("--") { out = out.replace("--", "-") }
     while out.ends_with("-") { out = out[..out.len() - 1].clone() }
-    out[..std.num.min(64, out.len())].clone()
+    // Numbers and dots alone can be read back from it. All else could be another version's too, as 2.0.0-RC1 and 2.0.0-rc1.
+    let plain = out.len() <= 64
+    for i in 0..version.len() { let b = version.byte(i); if !(b >= 48 && b <= 57 || b == 46) { plain = false } }
+    for i in 0..app.len() { let b = app.byte(i); if !(b >= 97 && b <= 122 || b == 45) { plain = false } }
+    if plain { out } else { "${out[..std.num.min(51, out.len())]}-${std.enc.hex_32(one_sum("$app\n$version"))[..12]}" }
 }
 
 /// What a ticket's results show, with every picture and video under the name it gets, and the file it is now. Those that are
@@ -310,7 +314,9 @@ test "text from a ticket can't become anything but text" {
 test "the newest entry is first, and an entry that leads out of its folder is refused" {
     let all: Vec<Entry> = [Entry { id: "a", title: "A", posted: "1" }, Entry { id: "c", title: "C", posted: "3" }, Entry { id: "b", title: "B", posted: "2" }]
     assert in_order(all).map(|e: Entry| -> str { e.id.clone() }) == ["c", "b", "a"]
-    assert release_id("garden", "0.0.10 (beta)") == "garden-0-0-10-beta"
+    assert release_id("garden", "0.0.10") == "garden-0-0-10" && release_id("garden", "0.0.10 (beta)").starts_with("garden-0-0-10-beta-")
+    let all: Vec<str> = []
+    for v in ["1.0.0-1", "1.0.0+1", "1.0.0.1", "2.0.0-RC1", "2.0.0-rc1", "1-0-0"] { let id = release_id("shop", v); assert is_id(id) && !among(all, id); all.push(id) }
     for bad_one in [Entry { id: "../a", title: "A" }, Entry { id: "a", title: "A", tests: [Shown { name: "x", passed: true, media: [Media { file: "../../x.png" }] }] }, Entry { id: "a", title: "A", downloads: [Download { name: "x", address: "javascript:x" }] }] {
         assert (match try bad_one.check() { .Ok(_) => false, .Err(_) => true })
     }

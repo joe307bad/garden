@@ -51,6 +51,13 @@ pub struct AllPosts { pub name: str, pub agent: bool = false, pub site: str = ""
 /// Where people sign in for a site: Keycloak's address, and the name by which it knows the site.
 @derive(Eq, Show, std.Json)
 pub struct Door { pub issuer: str, pub client: str }
+/// The name by which Keycloak knows the site at this address. Each site has one of its own, and a device asks for a login only
+/// with that: so no site gets a login that is good at another one, or at a team's server.
+pub fn posts_client(home: str) -> str {
+    let from = (home.find("://") ?? return "garden-posts") + 3
+    let host = home[from..].clone()
+    "garden-posts-${host[..host.find("/") ?? host.len()].clone().replace(":", "-")}"
+}
 /// A device that waits for somebody to sign in on a page in the browser.
 @derive(Eq, Show, std.Json)
 pub struct Waiting { pub home: str, pub door: Door, pub code: str, pub secret: str, pub page: str, pub until: i64, pub next: i64 = 0, pub pause: i64 = 5, pub trouble: str = "" }

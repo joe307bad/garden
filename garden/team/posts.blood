@@ -108,6 +108,8 @@ pub fn join_posts(db: str, typed: str) -> str needs { std.sys.Net, std.sys.Dns, 
     let home = site_of(typed)?
     let door = std.json.decode<garden.core.Door>(site_says(home, "", .Get, "/sign-in")?) catch { _ => fail sad("$home isn't a site with Garden's posts") }
     if !door.issuer.starts_with("https://") && !here_only(door.issuer[..end_of_host(door.issuer)]) { fail sad("people sign in for $home without encryption, at ${door.issuer}; that isn't safe") }
+    // Whatever name a site gives, the login asked for is good there alone.
+    if door.client != garden.core.posts_client(home) { fail sad("$home asks for a login that isn't meant for it, so nobody is signed in there") }
     let b = std.sys.Random.bytes(32) catch { _ => fail sad("no random numbers") }
     let secret = std.enc.hex_str(b.view_of())
     let (status, answer) = fetch("${door.issuer}/protocol/openid-connect/auth/device", [("client_id", door.client.clone()), ("scope", "openid offline_access"), ("code_challenge", challenge(secret)), ("code_challenge_method", "S256")], 8000, 8000)?
@@ -116,7 +118,7 @@ pub fn join_posts(db: str, typed: str) -> str needs { std.sys.Net, std.sys.Dns, 
     keep_signing_in(db, garden.core.Waiting { home, door, code: started.device_code, secret, page: started.verification_uri_complete.clone(), until: wall() + started.expires_in })?
     started.verification_uri_complete
 }
-fn end_of_host(url: str) -> u64 { let from = (url.find("://") ?? return url.len()) + 3; from + (url[from..].find("/") ?? url.len() - from) }
+pub fn end_of_host(url: str) -> u64 { let from = (url.find("://") ?? return url.len()) + 3; from + (url[from..].find("/") ?? url.len() - from) }
 fn challenge(secret: str) -> str { let s = std.crypto.Sha256.new(); s.update(secret); std.enc.base64_str(s.finish(), .UrlNoPad) }
 
 @derive(std.Json)
