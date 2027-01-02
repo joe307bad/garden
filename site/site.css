@@ -499,6 +499,7 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus-visible { opacity: 1; text-dec
 .score::before, .prose .proof .passed h3::before { content: "\2713"; margin-right: .45rem; color: var(--accent); font-weight: 700; }
 .score--not::before, .prose .proof .failed h3::before { content: "\2717"; margin-right: .45rem; color: var(--bad); font-weight: 700; }
 .pages { display: flex; gap: 1.5rem; }
+.downloads a, .pages a { display: inline-block; padding: .3rem 0; }
 .prose .proof { list-style: none; margin-top: 1.4rem; padding: 0; }
 .prose .proof > li { margin: 0; padding: 1rem 0 1.2rem; border-top: 1px solid var(--line); }
 .prose .proof h3 { margin: 0; font-size: 1.02rem; }

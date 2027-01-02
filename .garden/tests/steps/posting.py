@@ -956,7 +956,7 @@ class posting:
           return JSON.stringify({
             files: [...document.querySelectorAll('link[rel=stylesheet], script[src]')].map(e => e.getAttribute('href') || e.getAttribute('src')),
             links: [...document.querySelectorAll('header nav a')].map(e => e.innerText + ' ' + e.getAttribute('href')).slice(0, 4),
-            body: s('body', 'fontFamily', 'fontSize', 'color', 'backgroundColor', 'lineHeight'), header: s('header', 'backgroundColor', 'color', 'fontFamily', 'position', 'height'), link: s('header nav a', 'color', 'fontSize', 'fontWeight'),
+            body: s('body', 'fontFamily', 'fontSize', 'color', 'backgroundColor', 'lineHeight'), header: s('header', 'backgroundColor', 'color', 'fontFamily', 'position', 'height'), link: s('header nav a[href*="github"]', 'color', 'fontSize', 'fontWeight'),
             h1: s('h1', 'fontFamily', 'color', 'fontWeight'), brand: box('.brand'), button: s('.theme', 'color', 'width', 'height'), footer: s('footer', 'color', 'fontSize', 'backgroundColor')}) })()"""
         for width in (390, 820, 1280):
             for dark in (False, True):
@@ -1088,7 +1088,7 @@ class posting:
         """What it could do is in the list: results and releases, corrected at their address and taken down. Its tests are those
         of the posts."""
         said = self._run('site', 'list', ok=False)
-        helps = self._run('help')
+        helps = self._run('help', ok=False)
         assert 'garden posts' in helps and 'garden site' not in helps, helps
         docs = os.path.join(BuiltIn().get_variable_value('${ROOT}'), 'site', 'content')
         for d, _, files in os.walk(docs):
@@ -1179,8 +1179,9 @@ class posting:
                 status, head, text = self.get(route, who='')
                 assert status == 200 and text == open(os.path.join(now, f), 'rb').read(), route
                 assert "script-src 'self'" in head['Content-Security-Policy'] and "media-src" not in head['Content-Security-Policy'], route
-                # The words are those of before, with one link more above them.
-                words = lambda b: re.sub(r'\s+', ' ', re.sub('<[^>]*>', ' ', b.decode())).replace(' Results GitHub', ' GitHub')
+                # The words are those of before, with one link more above them. Garden's own use cases, which the front page
+                # lists from garden.toml, are more by now.
+                words = lambda b: re.sub(r'\d+ of \d+ use cases', '', re.sub(r'\s+', ' ', re.sub('<[^>]*>', ' ', re.sub(r'(?s)<details class="cases">.*?</details>', '', b.decode())))).replace(' Results GitHub', ' GitHub')
                 if not route.startswith('/docs/'):
                     assert words(text) == words(open(os.path.join(old, f), 'rb').read()), route
             assert self.get('/nothing')[0] == 404 and self.get('/posts/frame.html', who='')[0] == 401
