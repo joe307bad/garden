@@ -401,7 +401,7 @@ class posting:
             self._shot(d, 'posts-%s-1-before' % who, 'Promote to Post', name, 'Make the Preview', 'Nothing is published')
             d.start(page, first + ', %d %d %d' % (d.least + 1500, DEED, mark_of('post-promote\n%s\n' % of)))
             servers.until('the preview', lambda: len(self._all()['previews']) > before and self._all()['previews'][0]['preview']['ready'], 90)
-            self._shot(d, 'posts-%s-2-preview' % who, 'marks to decide about', 'Open the Preview', 'Nothing of it is public')
+            self._shot(d, 'posts-%s-2-preview' % who, 'marks to decide about', 'Open the Preview', 'Nothing of it is published')
         now = self._all()
         assert len(now['previews']) == before + 1 and now['posts'] == [], now
         e = now['previews'][0]['preview']['entry']
@@ -708,11 +708,14 @@ class posting:
         assert self._preview(id)['marks'] == [], 'what was decided before is asked again'
         self._do(id, 'text', place='title', text='Pay by card, corrected')
         self._do(id, 'leave', file='video-1.mp4')
-        assert b'corrected' not in self.get(at)[2] and self.get(at + '/video-1.mp4')[0] == 200
+        before = self.get(at)[2].decode()
+        assert 'by card, corrected' not in before, before[-3000:]
+        assert self.get(at + '/video-1.mp4')[0] == 200, 'the video is gone before the correction is published'
         self._do(id, 'review')
         self._publish(id)
         text = self.get(at)[2].decode()
-        assert 'Pay by card, corrected' in text and 'Corrected on' in text and self.get(at + '/video-1.mp4')[0] == 404
+        assert 'Pay by card, corrected' in text and 'corrected on' in text, text[-3000:]
+        assert self.get(at + '/video-1.mp4')[0] == 404, 'the video that was left out is still there'
         assert [p['id'] for p in self._all()['posts']][0] == e['id'], 'the correction lost its place'
         phone = self._device('phone')
         self._open(phone, '/o/%s/down' % e['id'])
@@ -893,6 +896,9 @@ class posting:
         d.start(ROOT, '%d %d %d' % (d.least + 1500, DEED, mark_of('post-join\n\n')), self.url)
         waits = d.db + '.posts/waiting.json'
         page = json.loads(servers.until('the page to sign in on', lambda: open(waits).read(), 60))['page']
+        if kind == 'phone':  # the page is in Safari, over the app, which goes on waiting
+            self._shot(d, 'posts-phone-sign-in-page', 'Sign in to your account')
+            d.start(ROOT)
         self._shot(d, 'posts-%s-sign-in-2' % kind, 'Sign in on the page', 'Stop Waiting')
         assert page.startswith(self.keycloak.base), page
         servers.sign_in_page(page, name, name)
@@ -1027,7 +1033,7 @@ class posting:
             id = self._made(of, about='It ran at 203.0.113.7.')
             marks = self._preview(id)['marks']
             assert [m for m in marks if m['text'] == '203.0.113.7'], marks
-            self._publish(id, want=409), self._publish(id, agent=True, want=403)
+            self._publish(id, want=409), self._publish(id, agent=True, want=409)
             mac = self._device('mac')
             self._open(mac, '/p/' + id)
             self._shot(mac, 'posts-unchecked-' + of.split(':')[0], 'to decide about', '203.0.113.7')
@@ -1041,6 +1047,8 @@ class posting:
             self._publish(id, want=409)
             self._nothing_is_public()
             self._do(id, 'review')
+            self._publish(id, agent=True, want=403)  # no person let an agent publish this one
+            self._nothing_is_public()
             e = self._publish(id)
             assert b'203.0.113.7' not in self.get('/posts/' + e['id'])[2]
             self.get('/posts/api/posts/' + e['id'], self._keys()['key'], method='DELETE')

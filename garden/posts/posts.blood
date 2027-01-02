@@ -30,7 +30,13 @@ pub fn secret() -> str needs { std.sys.Random } fails { No } {
 fn clock() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
 fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
-fn put(path: str, text: str) needs { std.sys.Fs } fails { No } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of()) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") } }
+/// Everything here is closed to others on this computer, also if its folder is opened one day.
+fn put(path: str, text: str) needs { std.sys.Fs } fails { No } { put_bytes(path, std.bytes.of_str(text).view_of())? }
+fn put_bytes(path: str, bytes: [u8]) needs { std.sys.Fs } fails { No } {
+    let f = std.sys.AtomicFile.create(path, 0o600) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") }
+    f.write_all(bytes) catch { _ => { f.abort(); fail no(500, "this can't be kept: the server's disk may be full") } }
+    f.commit() catch { _ => fail no(500, "this can't be kept: the server's disk may be full") }
+}
 fn folder_for(path: str) needs { std.sys.Fs } fails { No } { std.sys.Fs.make_dir_all(path) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") } }
 fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
@@ -132,7 +138,7 @@ pub fn Site.took(s: Site, id: str, file: str, lines: Option<Vec<garden.core.Read
     let at = "${s.preview_folder(id)?}/$file"
     let raw = std.sys.Fs.read("$at.part") catch { _ => fail no(409, "the file isn't here") }
     let clean = clean_file(file, raw)?
-    std.sys.Fs.write_atomic(at, clean.view_of()) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") }
+    put_bytes(at, clean.view_of())?
     std.sys.Fs.remove("$at.part") ?? ()
     let left: Vec<str> = []
     for f in p.awaits { if f != file { left.push(f.clone()) } }
@@ -181,7 +187,7 @@ pub fn Site.change(s: Site, id: str, c: garden.core.PostChange, who: Caller) -> 
             if w == 0 || h == 0 || x + w > 10000 || y + h > 10000 { fail no(422, "say which part of the picture") }
             let at = "${s.preview_folder(id)?}/$file"
             let now = covered(file, std.sys.Fs.read(at) catch { _ => fail no(500, "the picture can't be read") }, x, y, w, h)?
-            std.sys.Fs.write_atomic(at, now.view_of()) catch { _ => fail no(500, "this can't be kept") }
+            put_bytes(at, now.view_of())?
             p = p.covered(file, x, y, w, h, me)
         }
         "leave" => {
