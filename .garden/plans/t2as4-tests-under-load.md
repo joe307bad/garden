@@ -1,0 +1,7 @@
+# Three Mac tests fail when the computer is busy
+
+- **An undo.** None was ever lost. The draft read `say **it**!` because the editor began with `say **it**`, the text of the step before: the test deleted the kept draft while that step's app was still running, and that app wrote it once more. The test also went on as soon as the draft read right, which it did halfway through the steps already. With the app held up for a moment, 6 of 24 tries went wrong; with the app ended first, none of 24. More than 1,000 double undos in Garden itself were all right, also on a busy Mac. Now the app ends before its draft is deleted, and a mark typed at the end tells that every step is done. What Plasma #41 changed (it waits until a step is closed) stays: without any wait, two tools that arrive together become one step.
+- **"Copied".** It shows for a moment, and reading one picture takes longer than that on a busy Mac. The test takes pictures from before it comes, one after another, and reads them afterwards.
+- **The join link.** macOS hands it to any Garden that is open, whichever path `open` is given, and other tests have theirs open at the same time. The test's app is a copy with an identifier of its own now. Beside another open Garden, the test failed before and passes since. macOS also answers -600 until it has noticed that the app is open, so the test asks again for 15 seconds at most.
+
+The editor's tests all failed in their preparation since #48: a ticket gets another name only by its whole ID now, and writing.sh gave just the words.

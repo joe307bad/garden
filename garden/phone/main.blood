@@ -188,29 +188,6 @@ const PHOTOS: u32 = 103
 const FILES: u32 = 104
 const UPLOAD: u32 = 105
 
-/// How a job went, for the main thread, as lines of text: that is what crosses between threads.
-struct How { at: str, done: garden.team.Done, was_ok: bool = true, busy: bool = false, same: bool = false, typed: str = "" }
-fn How.words(h: How) -> str {
-    let d = h.done
-    "${h.at}\n${d.changed}\n${d.reached}\n${d.sent}\n${d.received}\n${d.page}\n${h.was_ok}\n${h.busy}\n${h.same}\n${d.go}\n${h.typed.replace("\n", " ")}\n${d.why}"
-}
-fn How.read(text: str) -> How {
-    let l = text.split("\n")
-    if l.len() < 12 { return How { at: "", done: garden.team.Done { changed: false, reached: true } } }
-    let why = l[11].clone()
-    for i in 12..l.len() { why.push(" "); why.push(l[i]) }
-    How { at: l[0].clone(), done: garden.team.Done { changed: l[1] == "true", reached: l[2] == "true", sent: std.num.parse_u64(l[3]) ?? 0, received: std.num.parse_u64(l[4]) ?? 0, page: l[5].clone(), go: l[9].clone(), why }, was_ok: l[6] == "true", busy: l[7] == "true", same: l[8] == "true", typed: l[10].clone() }
-}
-
-test "how a job went crosses between threads as it was" {
-    let h = How { at: "track/go", done: garden.team.Done { changed: true, reached: false, sent: 3, received: 40, go: "settings/posts", why: "no answer" }, busy: true, typed: "A new text" }
-    let back = How.read(h.words())
-    assert back.at == h.at && back.done == h.done && back.busy && back.typed == h.typed && back.was_ok && !back.same
-    // An answer in several lines stays one message, and a broken one changes nothing.
-    h.done.why = "no\nanswer"
-    assert How.read(h.words()).done.why == "no answer" && !How.read("").done.changed
-}
-
 /// On a thread of its own: asks the team's server, saves, or fetches files. `words` is the place that was
 /// showing, or what was typed.
 @c_fn("garden_worked") pub fn worked(this: plasma.phone.Obj, _cmd: plasma.phone.Sel, job: plasma.phone.Obj) {
@@ -223,23 +200,23 @@ test "how a job went crosses between threads as it was" {
                 // Each shows as soon as it is here.
                 let got = false
                 for f in garden.team.missing(book_path(), model.files_shown()) {
-                    if got { plasma.phone.answer(this, plasma.Msg { kind: WENT, arg: FETCH.to_u64() }, How { at: words.clone(), done: garden.team.Done { changed: true, reached: true } }.words()) }
+                    if got { plasma.phone.answer(this, plasma.Msg { kind: WENT, arg: FETCH.to_u64() }, garden.team.How { at: words.clone(), done: garden.team.Done { changed: true, reached: true } }.words()) }
                     got = garden.team.fetch_shown(book_path(), [f.clone()])
                 }
-                How { at: words, done: garden.team.Done { changed: got, reached: true } }
+                garden.team.How { at: words, done: garden.team.Done { changed: got, reached: true } }
             }
-            UPLOAD => { let how = garden.team.go_on(book_path()); How { at: words, done: garden.team.Done { changed: how.news, reached: true }, busy: how.more } }
-            garden.app.GIVEN | garden.app.SAVE_NOTE | garden.app.DETACH => { let cut = words.find("\n") ?? words.len(); let what = words[std.num.min(words.len(), cut + 1)..].clone(); How { at: words[..cut].clone(), done: garden.team.act(book_path(), m.kind, what) } }
+            UPLOAD => { let how = garden.team.go_on(book_path()); garden.team.How { at: words, done: garden.team.Done { changed: how.news, reached: true }, busy: how.more } }
+            garden.app.GIVEN | garden.app.SAVE_NOTE | garden.app.DETACH => { let cut = words.find("\n") ?? words.len(); let what = words[std.num.min(words.len(), cut + 1)..].clone(); garden.team.How { at: words[..cut].clone(), done: garden.team.act(book_path(), m.kind, what) } }
             // A button on a page of Posts: it may send pictures for minutes.
-            garden.app.DEED => { let cut = words.find("\n") ?? words.len(); provide { garden.eyes.Eyes } { How { at: words[..cut].clone(), done: garden.team.act_on_posts(book_path(), words[std.num.min(words.len(), cut + 1)..].clone()), typed: words[std.num.min(words.len(), (words.rfind("\n") ?? 0) + 1)..].clone() } } }
-            garden.app.TAKE_OTHER => How { at: "track/${garden.app.edited(words).0}", done: garden.team.save(book_path(), m.kind, words) }
-            garden.app.SAVE | garden.app.SAVE_PLAN => How { at: words, done: garden.team.save(book_path(), m.kind, "") }
-            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.PAGE => How { at: words, done: garden.team.act(book_path(), m.kind, words) }
+            garden.app.DEED => { let cut = words.find("\n") ?? words.len(); provide { garden.eyes.Eyes } { garden.team.How { at: words[..cut].clone(), done: garden.team.act_on_posts(book_path(), words[std.num.min(words.len(), cut + 1)..].clone()), typed: words[std.num.min(words.len(), (words.rfind("\n") ?? 0) + 1)..].clone() } } }
+            garden.app.TAKE_OTHER => garden.team.How { at: "track/${garden.app.edited(words).0}", done: garden.team.save(book_path(), m.kind, words) }
+            garden.app.SAVE | garden.app.SAVE_PLAN => garden.team.How { at: words, done: garden.team.save(book_path(), m.kind, "") }
+            garden.app.SIGNIN | garden.app.SIGNOUT | garden.app.MOVE | garden.app.TRUST | garden.app.OUT | garden.app.PAGE => garden.team.How { at: words, done: garden.team.act(book_path(), m.kind, words) }
             _ => {
                 let before = load()
                 let done = garden.team.act(book_path(), if m.kind == garden.app.SYNC { garden.app.REFRESH } else { m.kind }, words, IPHONE)
                 let after = load()
-                How { at: words, done, was_ok: before.team.trouble == "", busy: before.team.page != "", same: same(before, after, words) }
+                garden.team.How { at: words, done, was_ok: before.team.trouble == "", busy: before.team.page != "", same: same(before, after, words) }
             }
         }
         plasma.phone.answer(this, plasma.Msg { kind: WENT, arg: m.kind.to_u64() }, how.words())
@@ -247,7 +224,7 @@ test "how a job went crosses between threads as it was" {
 }
 
 /// Shows how it went. The person may be somewhere else by now.
-fn went(this: plasma.phone.Obj, kind: u32, h: How) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+fn went(this: plasma.phone.Obj, kind: u32, h: garden.team.How) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
     let done = h.done
     let toast = plasma.phone.showing_toast(this)
     let looks = kind == garden.app.TICK
@@ -332,7 +309,7 @@ fn lead_to(this: plasma.phone.Obj, to: str, toast: Option<plasma.Toast>, why: st
 fn send_files(this: plasma.phone.Obj) needs { plasma.phone.Kit } { plasma.phone.beside(this, plasma.Msg { kind: UPLOAD }, "") }
 
 /// After a ticket's texts were saved: the page shows what else came, unless somebody writes on it again.
-fn saved(this: plasma.phone.Obj, h: How, at: str, toast: Option<plasma.Toast>) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
+fn saved(this: plasma.phone.Obj, h: garden.team.How, at: str, toast: Option<plasma.Toast>) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, plasma.phone.Kit } {
     if h.done.why != "" { std.sys.Stdio.eprintln("garden: ${h.done.why}") }
     if h.done.changed && at == h.at && !writing(this) { redraw(this, at, toast) }
     // It is safe on this phone; the team hears of it as soon as its server answers.
@@ -400,7 +377,7 @@ fn writing(this: plasma.phone.Obj) -> bool needs { std.sys.Fs, std.sys.Clock, st
                 plasma.phone.beside(this, m, place(this))
             }
             garden.app.PULL => if garden.app.pull_request(load(), m) is .Some(page) { std.sys.Stdio.eprintln("garden: opens $page"); plasma.phone.browse(page) }
-            WENT => went(this, m.arg.to_u32(), How.read(plasma.phone.words_with(control)))
+            WENT => went(this, m.arg.to_u32(), garden.team.How.read(plasma.phone.words_with(control)))
             garden.app.COPY_ID | garden.app.COPY_TITLE => {
                 let model = load()
                 if garden.app.copied(model, m) is .Some(words) { plasma.phone.copy(words) }

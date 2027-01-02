@@ -569,6 +569,10 @@ name = "All tests run side by side, each once and in nobody's way"
 about = "tools/test.py. A group that is missing or didn't finish counts as failed."
 
 [[scenario.case]]
+id = "unit"
+name = "Every part's unit tests link and pass, also those of the iPhone app"
+
+[[scenario.case]]
 id = "only-left"
 name = "Garden's own tests build and start only what the ones that are left need"
 

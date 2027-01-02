@@ -17,8 +17,14 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21+ 2>/dev/null) || { echo "devices: skipp
 log_in_app() { phonelog="$(xcrun simctl get_app_container "$phone" "$id" data)/tmp/team-phone.log"; mkdir -p "$(dirname "$phonelog")"; rm -f "$out/team-phone.log"; }
 keep_log() { [ -z "$phonelog" ] || cp "$phonelog" "$out/team-phone.log" 2>/dev/null || echo "the simulator didn't write the iPhone app's log; it should be at $phonelog"; }
 mac_quit() { [ -z "$macpid" ] || { kill "$macpid"; wait "$macpid" || true; } 2>/dev/null; macpid=; }
+# macOS hands a link to any Garden that is open, whichever path `open` is given, and other tests have theirs open at the same
+# time. So this one is a copy that is called something else, and macOS forgets it afterwards.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+mkdir "$work/own"; cp -R "$mac" "$work/own/"; mac="$work/own/$name.app"
+plutil -replace CFBundleIdentifier -string "$id.test$$" "$mac/Contents/Info.plist"
+codesign --force --sign - --preserve-metadata=entitlements,flags "$mac" 2> "$work/signed" || { cat "$work/signed"; exit 1; }
 # Each step is tried even if one before it fails, so that nothing is left running.
-stop() { set +e; mac_quit; keep_log; [ -z "$phone" ] || sh "$here/iphone.sh" done "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
+stop() { set +e; mac_quit; "$lsregister" -u "$mac"; keep_log; [ -z "$phone" ] || sh "$here/iphone.sh" done "$phone"; [ -z "$service" ] || kill "$service" $other $keycloak; "$pg/pg_ctl" -D "$work/pg" -m immediate stop; rm -rf "$work"; }
 trap 'stop >/dev/null 2>&1' EXIT; other= keycloak=
 fail() { echo "FAILED: $1"; keep_log; tail -5 "$work/sync.log" "$work/other.log" "$out"/team-*.log 2>/dev/null; exit 1; }
 wait_for() { n=0; until [ "$(sqlite3 -cmd '.timeout 3000' "$2" "$3" 2>/dev/null)" = "$4" ]; do n=$((n+1)); [ $n -lt "$5" ] || fail "$1: $(sqlite3 "$2" "$3" 2>&1) $(sqlite3 "$2" "${state:-select 1}" 2>&1)"; sleep 1; done; echo "$1: ok"; }
@@ -146,7 +152,9 @@ signed_in="select count(*) from team join login using (id) where id = 1 and trou
 
 # --- the Mac app
 offer='select count(*) from team where id = 2' joined='select count(*) from team where id = 1'
-mac_open "$macdb"; sleep 4; open -g -a "$mac" "garden://join?http://127.0.0.1:$hubport&$(key mac)"
+mac_open "$macdb"; sleep 4
+# A busy Mac knows a little later that the app is open, and until then can't hand it a link (error -600).
+n=0; until open -g -a "$mac" "garden://join?http://127.0.0.1:$hubport&$(key mac)" 2> "$work/link"; do n=$((n+1)); [ $n -lt 15 ] || fail "macOS hands the app no link: $(cat "$work/link")"; sleep 1; done
 wait_for "a link opens the Mac app and is offered" "$macdb" "$offer" 1 20; sleep 2; mac_shot garden-mac-join
 wait_for "the Mac joined nothing unasked" "$macdb" "$joined" 0 2; mac_quit
 GARDEN_DB=$macdb garden join "http://127.0.0.1:$hubport/#$(key mac)"; mac_open "$macdb"; sleep 3

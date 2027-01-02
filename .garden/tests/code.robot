@@ -18,6 +18,12 @@ The dot of a gate about the pull request opens it, however the gate stands
     Should Contain    ${out}    failed=0
     Should Contain    ${out}    refused=0
 
+Every part's unit tests link and pass, also those of the iPhone app
+    [Documentation]    One needed UIKit, which a Mac can't link, and was refused without a word.
+    [Tags]    case:garden/tests/unit    AC-1
+    ${said}=    Check    unit.sh
+    Picture Of    Every part's unit tests link and pass    tests-unit    What was checked    ${said}
+
 No Swift, Objective-C or C is involved
     [Tags]    case:garden/apps/only-blood
     ${out}=    In The Checkout    find    garden    -name    *.swift    -o    -name    *.m    -o    -name    *.mm    -o    -name    *.c    -o    -name    *.h

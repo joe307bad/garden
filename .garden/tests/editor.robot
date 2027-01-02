@@ -104,7 +104,7 @@ It fills the window or the screen, and leaves again
 What is typed survives leaving the page and the end of the app
     [Tags]    case:garden/editor/kept    AC-13    AC-10
     FOR    ${device}    IN    Mac    iPhone
-        Editing    ${device}    start    end;;type \ of a long storry    start of a long storry
+        Writing Begins    ${device}    start    end;;type \ of a long storry    start of a long storry
         # The app was ended without a word. The page says what waits, and the editor opens with it.
         ${pid}=    Write    ${device}
         Should Show    ${device}    ${pid}    kept-${device}    saved yet    Continue Writing    Discard Changes
@@ -151,7 +151,7 @@ Saving keeps every letter, touched or not
 When two write at once, both versions are kept until somebody chooses
     [Tags]    case:garden/editor/both    AC-14
     FOR    ${device}    IN    Mac    iPhone
-        Editing    ${device}    first    end;;type \ mine    first mine
+        Writing Begins    ${device}    first    end;;type \ mine    first mine
         An Agent Saves The Plan    ${device}    The other one, by an agent
         ${pid}=    Write    ${device}    Edit Plan    Save Plan
         Should Show    ${device}    ${pid}    both-${device}    Somebody else changed this    The other one, by an agent    Use This Instead    Keep Mine
@@ -177,8 +177,9 @@ The ID, and the ID with the title, are copied with one click
         Write    ${device}    Copy ID
         Copied Should Be    ${device}    go
         ${pid}=    Write    ${device}    Copy ID and Title
+        # It says so for three seconds.
+        It Should Say For A Moment    ${device}    ${pid}    copied-${device}    Copied
         Copied Should Be    ${device}    go It sells at the till, even when many people are waiting in line
-        Should Show    ${device}    ${pid}    copied-${device}    Copied
     END
 
 The page shows all that Markdown can say
@@ -240,6 +241,13 @@ Back To The First Database
 
 Editing
     [Documentation]    A plan that says `text` becomes `after` with these steps.
+    [Arguments]    ${device}    ${text}    ${steps}    ${after}
+    Forget Drafts    ${device}
+    An Agent Saves The Plan    ${device}    ${text}
+    Steps Should End With    ${device}    ${after}    ${steps}
+
+Writing Begins
+    [Documentation]    The same, where the test goes on with that draft.
     [Arguments]    ${device}    ${text}    ${steps}    ${after}
     Forget Drafts    ${device}
     An Agent Saves The Plan    ${device}    ${text}

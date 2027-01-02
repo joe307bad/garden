@@ -56,6 +56,7 @@ KEYS = [
 # A clipboard of the test's own: somebody may be using the other one.
 CLIPBOARD = 'com.joebad.garden.test'
 APART = '\n\nand\n\n'
+DONE = '¶'
 
 
 def on_each(rows, do):
@@ -143,6 +144,12 @@ class writing:
 
     @keyword
     def forget_drafts(self, device):
+        """Ends the app first: one that is still at its steps would write its draft once more, and the next editor begin with it."""
+        if device == 'Mac':
+            self.stop_writing()
+        else:
+            s = self._screen()
+            subprocess.run(['xcrun', 'simctl', 'terminate', s.phone, s.app], capture_output=True)
         for x in ('.drafts.json', '.drafts.json.new'):
             if os.path.exists(self._db(device) + x):
                 os.remove(self._db(device) + x)
@@ -253,8 +260,13 @@ class writing:
     def _whole(self, device, text, steps, after):
         self.forget_drafts(device)
         self.an_agent_saves_the_plan(device, text)
-        self.write(device, 'Edit Plan', *steps)
-        self.the_draft_should_be(device, after)
+        self.steps_should_end_with(device, after, *steps)
+
+    @keyword
+    def steps_should_end_with(self, device, after, *steps):
+        """The draft once every step is done, which a mark typed at the end tells: a text can be right halfway and wrong in the end."""
+        self.write(device, 'Edit Plan', *steps, 'end', f'type {DONE}')
+        self.the_draft_should_be(device, after + DONE)
 
     @keyword
     def links_open_in_the_browser(self, pid, *addresses):
