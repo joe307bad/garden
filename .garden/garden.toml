@@ -69,6 +69,10 @@ id = "refuse"
 name = "A bad call is explained, and changes nothing"
 
 [[scenario.case]]
+id = "alike"
+name = "A new ticket never takes the place of another one that is called alike"
+
+[[scenario.case]]
 id = "together"
 name = "Several agents work at once without losing anything"
 
@@ -105,12 +109,20 @@ id = "wrong"
 name = "An agent in the wrong folder, or on an older branch, wipes no results"
 
 [[scenario.case]]
+id = "elsewhere"
+name = "An agent in another project's folder changes none of an application's tests, and is told where to work"
+
+[[scenario.case]]
 id = "cloud"
 name = "A headless cloud agent joins its team from its environment"
 
 [[scenario]]
 id = "evidence"
 name = "It keeps what the tests saw"
+
+[[scenario.case]]
+id = "languages"
+name = "Robot files in any language are read whole, and their results are recorded"
 
 [[scenario.case]]
 id = "record"
@@ -160,6 +172,174 @@ about = "Two pull requests can each pass alone and break together. Merging main 
 [[scenario.case]]
 id = "number"
 name = "A benchmark is a gate with a number and a limit"
+
+[[scenario]]
+id = "posts"
+name = "Results and releases on the site"
+about = "One list of what was finished and what went out, for people with a Garden account. Each post is checked for private things before anybody else can see it."
+
+[[scenario.case]]
+id = "promote"
+name = "A result becomes the preview of a post from either app or an agent, and nothing is published"
+
+[[scenario.case]]
+id = "preview"
+name = "A preview looks as the post will, and only people who may publish can open it"
+
+[[scenario.case]]
+id = "marks"
+name = "What may be private is marked in texts, screenshots and recordings, with what it is and where"
+
+[[scenario.case]]
+id = "solve"
+name = "Each mark is solved by changing, hiding, covering, leaving out or saying it is fine"
+
+[[scenario.case]]
+id = "review"
+name = "An agent reviews the whole post when asked, and its findings stand beside Garden's"
+
+[[scenario.case]]
+id = "seen"
+name = "Only what was looked through last, with nothing open, is published"
+
+[[scenario.case]]
+id = "publish"
+name = "A person publishes, or lets an agent publish one post, and the post says who and when"
+
+[[scenario.case]]
+id = "readable"
+name = "Posts are readable without scripts, and what somebody writes stays words"
+
+[[scenario.case]]
+id = "newest"
+name = "A refresh shows the newest posts of everybody who may publish"
+
+[[scenario.case]]
+id = "correct"
+name = "A post is corrected at its address, or taken down with its pictures and videos"
+
+[[scenario.case]]
+id = "people"
+name = "Only people who are let in can publish, and the site's owner can stop anybody"
+
+[[scenario.case]]
+id = "lasting"
+name = "The front page and docs stay at their addresses, and posts stay when the site is deployed again"
+
+[[scenario.case]]
+id = "look"
+name = "The list and each post look like the rest of the site, in light and dark, on a computer and a phone"
+
+[[scenario.case]]
+id = "list"
+name = "Results and releases are in one list, newest first, with who, when, which application and which of the two"
+
+[[scenario.case]]
+id = "closed"
+name = "Nothing of a post, its pictures or videos can be read without signing in, and the rest of the site stays open"
+
+[[scenario.case]]
+id = "account"
+name = "Somebody signs in and out on the site with their Garden account, and is out as soon as they aren't let in any more"
+
+[[scenario.case]]
+id = "apps"
+name = "Whoever signs in from the Mac or iPhone app can publish, without a code"
+
+[[scenario.case]]
+id = "release"
+name = "A release that is out is posted from Garden with its version, notes and downloads"
+
+[[scenario.case]]
+id = "own"
+name = "People correct and take down their own posts and nobody else's, and the site's owner any"
+
+[[scenario.case]]
+id = "checked"
+name = "Results and releases are published only once each mark is decided and somebody looked through them"
+
+[[scenario.case]]
+id = "one"
+name = "There is one place for results and releases: `garden site` is gone"
+
+[[scenario.case]]
+id = "deploy"
+name = "What putting it online takes and costs is written down, and nothing is put online by itself"
+
+[[scenario]]
+id = "work"
+name = "Where agents work"
+about = "What is being tested now, which tickets and gates it counts for, and who does it."
+
+[[scenario.case]]
+id = "turns"
+name = "A dot turns for every ticket that needs the use case running now"
+
+[[scenario.case]]
+id = "held"
+name = "A ticket shows that an agent holds a turn for it, also between two tests"
+
+[[scenario.case]]
+id = "counts"
+name = "A running use case names the tickets and gates it counts for"
+
+[[scenario.case]]
+id = "share"
+name = "A ticket says how many of its tests passed, run and are to come"
+
+[[scenario.case]]
+id = "unbound"
+name = "A run for no ticket shows which tickets it can turn green"
+
+[[scenario.case]]
+id = "icon"
+name = "The pulsing icon opens what is running, and who runs it where"
+
+[[scenario.case]]
+id = "over"
+name = "Within ten seconds of the end of a run or its agent, everything stands still"
+
+[[scenario]]
+id = "guided"
+name = "An agent is told what to do next"
+about = "What an agent would have to remember or work out, Garden says: how a ticket is done, what is left, and where to run it."
+
+[[scenario.case]]
+id = "next"
+name = "An agent is told how a ticket is done, and what to do next"
+
+[[scenario.case]]
+id = "left"
+name = "A turn for a ticket runs only the tests that are left, where its commit is"
+
+[[scenario.case]]
+id = "commit"
+name = "No result is filed under a commit that isn't there, or that isn't what ran"
+
+[[scenario.case]]
+id = "folder"
+name = "A run in several parts is handed in as one"
+
+[[scenario]]
+id = "left-out"
+name = "What happens when an agent leaves a step out"
+about = "What .garden/plans/asq74-agent-memory-audit.md found. A test here that fails means that Garden got better or worse at it: then the report is out of date."
+
+[[scenario.case]]
+id = "green"
+name = "Steps that can show a ticket green that isn't"
+
+[[scenario.case]]
+id = "lost"
+name = "Steps that lose work or time"
+
+[[scenario.case]]
+id = "hidden"
+name = "Steps that hide what goes on"
+
+[[scenario.case]]
+id = "report"
+name = "A report names each step, the code behind it and what to do about it"
 
 [[scenario]]
 id = "queue"
@@ -361,6 +541,36 @@ id = "pages"
 name = "The Teams page works on a Mac and an iPhone"
 
 [[scenario]]
+id = "attachments"
+name = "Screenshots and recordings on a ticket show what it is about"
+
+[[scenario.case]]
+id = "mac"
+name = "On a Mac, a person attaches files by choosing, dropping or pasting them"
+
+[[scenario.case]]
+id = "phone"
+name = "On an iPhone, a person attaches files from Photos or Files"
+
+[[scenario.case]]
+id = "shown"
+name = "A picture opens large, a recording plays, and each has a note, apart from the evidence"
+
+[[scenario.case]]
+id = "agents"
+name = "An agent attaches files, and gets the pictures of what others attached"
+
+[[scenario.case]]
+id = "team"
+name = "Attachments reach the ticket's team, and only them, when they can"
+about = "They wait on the device without a network, and once removed they are gone everywhere."
+
+[[scenario.case]]
+id = "unsent"
+name = "An attachment that isn't sent is named before anything deletes it"
+about = "Changing the server, signing out and showing another team, on a Mac and an iPhone."
+
+[[scenario]]
 id = "tests"
 name = "Its own tests are quick and to be trusted"
 
@@ -368,6 +578,18 @@ name = "Its own tests are quick and to be trusted"
 id = "side-by-side"
 name = "All tests run side by side, each once and in nobody's way"
 about = "tools/test.py. A group that is missing or didn't finish counts as failed."
+
+[[scenario.case]]
+id = "unit"
+name = "Every part's unit tests link and pass, also those of the iPhone app"
+
+[[scenario.case]]
+id = "only-left"
+name = "Garden's own tests build and start only what the ones that are left need"
+
+[[scenario.case]]
+id = "pictures"
+name = "A run's screenshots are put in the pull request by one command"
 
 [[scenario]]
 id = "apps"
@@ -539,6 +761,10 @@ id = "phone"
 name = "Every page of the iPhone app shows within a tenth of a second"
 
 [[scenario.case]]
+id = "press"
+name = "What shows can be pressed at once"
+
+[[scenario.case]]
 id = "network"
 name = "Both are as quick with a slow server, and with no network"
 
@@ -550,11 +776,142 @@ name = "A page opens before its pictures, and each appears when it arrives"
 id = "place"
 name = "News shows within 10 seconds, and nobody loses their place or what they were writing"
 
+[[scenario]]
+id = "benchmarks"
+name = "Use cases that measure something"
+about = "How long a page takes, or how much memory: Garden keeps every number, and you say which are fine."
+
+[[scenario.case]]
+id = "mark"
+name = "A use case becomes a benchmark in garden.toml or in the app, with what it measures"
+
+[[scenario.case]]
+id = "optional"
+name = "A benchmark keeps no ticket from being done unless it is required, and the ticket shows it"
+
+[[scenario.case]]
+id = "required"
+name = "A ticket that requires a benchmark waits for a number in its range"
+
+[[scenario.case]]
+id = "runs"
+name = "A full run leaves benchmarks out, and they can run by themselves"
+
+[[scenario.case]]
+id = "kept"
+name = "Every number is kept with its commit, machine and time"
+
+[[scenario.case]]
+id = "range"
+name = "The range is set beside a chart or typed, and either limit may be left out"
+
+[[scenario.case]]
+id = "time"
+name = "Charts show each machine over time, with what is in range, without needing colour"
+
+[[scenario]]
+id = "releases"
+name = "Merged tickets become a release"
+about = "They are tested together at one commit, and the page says whether the release is ready. Garden publishes nothing."
+
+[[scenario.case]]
+id = "page"
+name = "Releases are listed on a Mac and an iPhone, the newest first"
+
+[[scenario.case]]
+id = "make"
+name = "A person or an agent makes a release of the merged tickets that are in none"
+
+[[scenario.case]]
+id = "unmerged"
+name = "A ticket that isn't merged keeps a release from being ready, and is named"
+
+[[scenario.case]]
+id = "commit"
+name = "A release is tested only at a commit of the main branch that has every ticket"
+
+[[scenario.case]]
+id = "suite"
+name = "Its regression tests and benchmarks run in one turn, and the page follows them"
+
+[[scenario.case]]
+id = "counts"
+name = "Only results at its commit count"
+
+[[scenario.case]]
+id = "report"
+name = "What failed is listed, and each benchmark with its range and the number before"
+
+[[scenario.case]]
+id = "ready"
+name = "It is ready once all is merged, passed and in range"
+
+[[scenario.case]]
+id = "out"
+name = "Once out, it says when and where, and no longer changes"
+
+[[scenario.case]]
+id = "ticket"
+name = "A ticket says which release it is in"
+
+[[scenario]]
+id = "origin"
+name = "Where results come from"
+about = "A person's own machine or a cloud agent, and who ran them."
+
+[[scenario.case]]
+id = "looks"
+name = "Dots look different for each, and for passed, failed and no results"
+
+[[scenario.case]]
+id = "runs"
+name = "While tests run, a dot shows on which kind of machine"
+
+[[scenario.case]]
+id = "page"
+name = "A ticket's page names the agent, machine, time and commit of each gate"
+
+[[scenario]]
+id = "iphone"
+name = "The iPhone app lines up, and nothing in it jumps"
+about = "Where things are on the screen, measured in the app itself in a simulator."
+
+[[scenario.case]]
+id = "rows"
+name = "Tickets in Track have a title of two lines at most, and their dots stand in columns"
+about = "The ID is below the title, with the dots at the right of it. The last one opens the pull request."
+
+[[scenario.case]]
+id = "fold"
+name = "An app's name stays where it is when its tickets fold"
+
+[[scenario.case]]
+id = "parts"
+name = "The parts of a use case are one line of links that slides sideways"
+about = "The part that shows is marked and in sight."
+
+[[scenario.case]]
+id = "slides"
+name = "A sort or a filter leaves its line where it was slid to"
+
+# What these use cases measure. Garden keeps the numbers; the range that is fine is set in the app.
+
+[[benchmark]]
+case = "speed/mac"
+measure = "time to show a page"
+unit = "ms"
+
+[[benchmark]]
+case = "speed/phone"
+measure = "time to show a page"
+unit = "ms"
+
 # How fast and small the Mac app must be, next to apps Apple ships: `sh .garden/bench.sh garden`, on a
 # Mac with macOS 26 or newer that nobody is using, because windows open in front of everything.
 # `checks` (https://github.com/joe307bad/blood/tree/main/tools/checks) runs these; Garden leaves them be.
 
 # From `open` to a window on screen, against apps Apple ships.
+
 [[benchmark]]
 name = "launch to window"
 metric = "printed"

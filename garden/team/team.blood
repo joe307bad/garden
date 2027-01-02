@@ -47,6 +47,10 @@ pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove(view_file(db)) ?? ()
     std.sys.Fs.remove("$db.plans.json") ?? ()
     forget_drafts(db)
+    forget_agreed(db)
+    // Pictures and texts of tickets that somebody was about to publish, from a Garden that still wrote a site of files: each
+    // draft is a folder, named by its code.
+    for e in std.sys.Fs.list("$db.site-drafts") ?? [] { if e.name.starts_with("making-") || e.name.len() == 12 && garden.core.is_plain(e.name, "") { std.sys.Fs.remove_tree("$db.site-drafts/${e.name}") ?? () } }
     let folder = files_folder(db)
     for e in std.sys.Fs.list(folder) ?? [] {
         let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
@@ -65,18 +69,66 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     // Before the board: a text that is saved in between is then in both, and never in neither.
     let written_ = drafts(db)
     let known = b.known_tests()?
-    let m = garden.app.Model.new(b.board()?, garden.core.present(known))
+    let g = b.board()?
+    let runs = b.recordings()?
+    filled(mut b, db, move g, known, move runs, move written_)?
+}
+
+/// The same for the page of ticket number `n` alone, which needs the tests and the runs of its own application, mostly: see
+/// `tests_for`. On an iPhone, reading those of all took longer than drawing the page.
+fn model_for(mut b: garden.records.Book, db: str, n: u64) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let written_ = drafts(db)
+    let g = b.board()?
+    if n >= g.tickets.len() { return model(mut b, db)? }
+    let apps: Vec<str> = []
+    also(mut apps, g, g.tickets[n].app)
+    // A ticket may name another application's use cases, and shows how they stand.
+    for k in g.tickets[n].cases { let app = k[..k.find("/") ?? k.len()].clone(); also(mut apps, g, app) }
+    // And where tests run now: the dot says so, until their results are there.
+    for t in b.turns()? { also(mut apps, g, t.app) }
+    let known = tests_for(g, b.kept_tests(apps)?)
+    let runs = b.recordings_of(apps)?
+    filled(mut b, db, move g, known, move runs, move written_)?
+}
+
+/// An application as it was written, and as it is called now: tests are kept under its present id.
+fn also(mut apps: Vec<str>, g: garden.core.Board, id: str) {
+    if !garden.core.among(apps, id) { apps.push(id.clone()) }
+    if g.app(id) is .Some(a) { if !garden.core.among(apps, g.apps[a].id) { apps.push(g.apps[a].id.clone()) } }
+}
+
+/// The tests that were asked for, and of the others the one that ran last, as the dot leads to the newest result of all.
+fn tests_for(g: garden.core.Board, kept: Vec<garden.records.Kept>) -> Vec<garden.core.Test> {
+    // Newest first, and those of one time as they are kept. Many may lead nowhere, so each is looked at once.
+    let others: Vec<(str, u64)> = []
+    for i in 0..kept.len() { if !kept[i].asked && kept[i].at != "" { others.push((kept[i].at.clone(), i)) } }
+    others.sort_by(|x: (str, u64), y: (str, u64)| -> Ordering { if x.0 != y.0 { if x.0 > y.0 { .Less } else { .Greater } } else if x.1 < y.1 { .Less } else if x.1 > y.1 { .Greater } else { .Equal } })
+    let newest: Option<u64> = .None
+    for o in others {
+        if kept[o.1].test() is .Some(t) { if !t.missing && garden.app.leads_somewhere(g, t) { newest = .Some(o.1); break } }
+    }
+    let out: Vec<garden.core.Test> = []
+    for i in 0..kept.len() { if kept[i].asked || newest == .Some(i) { if kept[i].test() is .Some(t) { out.push(t) } } }
+    out
+}
+
+fn filled(mut b: garden.records.Book, db: str, move g: garden.core.Board, known: Vec<garden.core.Test>, move runs: Vec<garden.core.Recording>, move written_: Vec<garden.app.Draft>) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let m = garden.app.Model.new(move g, garden.core.present(known))
     for t in known { if t.missing { m.away.push(t.clone()) } }
-    m.runs = b.recordings()?
+    m.runs = runs
+    m.numbers = m.board.follows(b.numbers()?)
+    m.releases = b.releases()?
     m.now = std.time.format_rfc3339(std.sys.Clock.wall())
     m.turns = b.turns()?
     m.machines = b.machines()?
     m.files = files_folder(db)
     m.tracked = try { std.json.decode<garden.app.Tracked>(std.sys.Fs.read_text(view_file(db))?)? } catch { _ => garden.app.Tracked {} }
     m.drafts = written_
+    m.sending = on_their_way(db, m.board)
     m.show_saving()
     if b.team()? is .Some(j) { m.team = garden.app.Team { hub: j.team.host(), waiting: b.waiting()?, synced: j.synced.clone(), trouble: j.trouble.clone(), team: j.team.holder().team ?? (if j.team.holder().sub is .Some(_) { "Your own team" } else { "" }), who: if b.login()? is .Some(_) { j.team.holder().preferred_username ?? "" } else { "" } } }
     m.orgs = b.orgs()?
+    m.posts = posts_here(db)
     m.place = b.place()?
     if m.orgs.team_name(m.place) != "" { m.team.team = m.orgs.team_name(m.place); m.team.org = m.orgs.org_name(m.place) }
     if b.signing_in()? is .Some(l) { m.team.page = l.page.clone() }
@@ -84,7 +136,8 @@ pub fn model(mut b: garden.records.Book, db: str) -> garden.app.Model needs { st
     if unknown != "" { m.team.stranger = unknown; m.team.fingerprint = sync.core.fingerprint(pem) }
     m.team.moving = b.moving()?
     m.team.leaving = b.leaving()?
-    m.team.unsent = unsent(mut b)?
+    m.team.unsent = unsent(mut b, db, m.board)?
+    m.team.alone = alone(mut b, db, m.board)?
     m.team.devices = b.devices()?
     if b.team()? is .Some(j) { m.team.me = j.team.holder().sub ?? ""; m.team.address = j.team.url.clone() }
     let mine = b.device()?
@@ -103,6 +156,16 @@ pub fn read(path: str) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } f
     let b = garden.records.Book.open(path)?
     defer b.close()
     model(mut b, path)?
+}
+
+/// For the page of ticket number `n`, and no other.
+pub fn read_ticket(path: str, n: u64) -> garden.app.Model needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    try {
+        let b = garden.records.Book.open_to_read(path)?
+        defer b.close()
+        return model_for(mut b, path, n)?
+    } catch { _ => () }
+    read(path)?
 }
 
 /// The same with every ticket's gates worked out, for an app that reads beside its window and shows what it
@@ -186,7 +249,6 @@ pub fn save(path: str, kind: u32, what: str) -> Done needs { std.sys.Net, std.sy
 /// `go` is the page of the app to show next, if not the same.
 pub struct Done { pub changed: bool, pub reached: bool, pub why: str = "", pub page: str = "", pub go: str = "", pub sent: u64 = 0, pub received: u64 = 0 }
 
-fn same_place(mut b: garden.records.Book, url: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { if b.team()? is .Some(j) { j.team.url == url } else { false } }
 
 /// Signs another device of this person out.
 fn put_out(mut b: garden.records.Book, id: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
@@ -219,13 +281,83 @@ fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sy
 // an iPhone has half a megabyte of it. `.None` goes on to ask the server.
 
 fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+    let news = if kind == garden.app.TICK && what.starts_with("settings/posts") { try { if waits_for_posts(path) { finish_posts(path, about.name)? } else if kept_posts(path) is .Some(_) { look_at_posts(path, 4000)? } else { false } } catch { _ => waits_for_posts(path) || posts_here(path).trouble != "" } } else { false }
     if begins(mut b, path, kind, what)? is .Some(x) { return x }
     if ends_sign_in(mut b, path, kind, about)? is .Some(x) { return x }
-    ask_server(mut b, path, kind, what)?
+    let done = ask_server(mut b, path, kind, what)?
+    if news { done.changed = true }
+    done
+}
+
+/// Makes a release, or changes one: what the Releases page's buttons ask for. Who did it is who is signed in here.
+fn change_release(mut b: garden.records.Book, g: garden.core.Board, verb: str, at: str, ticket: str, typed: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let all = b.releases()?
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
+    let by = if who == "" { "somebody on this device" } else { who }
+    let r: garden.core.Release = if verb == "release-new" {
+        if garden.core.release_at(all, garden.core.release_name(at, typed)) is .Some(_) { fail garden.core.Invalid { at: typed.clone(), why: "is there already" } }
+        g.save_release(all, garden.core.ReleaseChange { app: at.clone(), version: typed.clone() }, now, by)?
+    } else {
+        let old = all[garden.core.release_at(all, at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }].clone()
+        let c = garden.core.ReleaseChange { app: old.of.clone(), version: old.version.clone() }
+        if verb == "release-remove" {
+            if old.out != "" { fail garden.core.Invalid { at: old.version.clone(), why: "is out, and stays" } }
+            b.forget_release(old)?
+            return Done { changed: true, reached: true, go: "releases" }
+        }
+        if verb == "release-out" {
+            let p = old.stands(g, b.known_tests()?, b.recordings()?, b.numbers()?, all)
+            old.goes_out(p, if typed == "" { [] } else { [typed.clone()] }, now, by)?
+        } else {
+            if verb == "release-about" { c.about = .Some(typed.clone()) } else {
+                let ids: Vec<str> = []
+                for t in old.tickets { if t != ticket { ids.push(t.clone()) } }
+                if verb == "release-with" { ids.push(ticket.clone()) }
+                c.tickets = .Some(ids)
+            }
+            g.save_release(all, c, now, by)?
+        }
+    }
+    b.keep_release(r)?
+    Done { changed: true, reached: true, go: "releases/${r.of}/${r.version}" }
+}
+
+/// Marks a use case as a benchmark, changes its range, or what a ticket can't do without. `what` is from `garden.app.Model.marks`.
+fn change_marks(mut b: garden.records.Book, path: str, what: str) -> Done needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    // As an agent that changes something does, so that neither writes over the other.
+    let held = std.sys.Fs.lock_path_within("$path.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
+    defer held.release()
+    let p = what.split("\n")
+    if p.len() < 4 { fail garden.core.Invalid { at: "it", why: "has changed since: look at the page again" } }
+    let (verb, at, other, typed) = (p[0].clone(), p[1].clone(), p[2].clone(), p[3].trim().clone())
+    let g = b.board()?
+    if verb == "require" || verb == "spare" {
+        let t = g.tickets[g.ticket(at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }]
+        let must: Vec<str> = []
+        for k in t.required { if k != other { must.push(k.clone()) } }
+        if verb == "require" { must.push(other.clone()) }
+        b.keep(g, g.save_ticket(garden.core.TicketChange { id: at.clone(), required: .Some(must) }, .None)?)?
+        return Done { changed: true, reached: true, go: "track/$at" }
+    }
+    if verb.starts_with("release-") { return change_release(mut b, g, verb, at, other, typed)? }
+    let c = g.case_at(at) ?? fail garden.core.Invalid { at: at.clone(), why: "isn't there any more" }
+    let now = c.benchmark ?? garden.core.Benchmark { measure: "", by_hand: true }
+    match verb {
+        "measure" => now.measure = typed
+        "unit" => now.unit = typed
+        "least" => now.least = garden.core.limit_of(typed)?
+        "most" => now.most = garden.core.limit_of(typed)?
+        "stop" => {}
+        _ => fail garden.core.Invalid { at: verb, why: "isn't something that can be done with a benchmark" }
+    }
+    b.keep(g, g.mark(at, if verb == "stop" { .None } else { .Some(now) })?)?
+    Done { changed: true, reached: true, go: "$at#benchmark" }
 }
 
 fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     match kind {
+        garden.app.MARK => .Some(change_marks(mut b, path, what)?)
         garden.app.LINK | garden.app.DECLINE | garden.app.JOIN => answer_link(mut b, path, kind, what)?
         garden.app.SIGNIN => to_sign_in(mut b, path, what)?
         garden.app.MOVE | garden.app.TRUST => to_other(mut b, path, kind)?
@@ -235,13 +367,15 @@ fn begins(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option
         garden.app.SAVE | garden.app.SAVE_PLAN => { save_typed(mut b, path, kind, what)?; .None }
         garden.app.TAKE_OTHER => { let (id, plan) = garden.app.edited(what); take_other(mut b, path, id, plan)?; .None }
         garden.app.MERGE => to_merge(mut b, what)?
+        garden.app.GIVEN => attach(mut b, path, what)?
+        garden.app.SAVE_NOTE | garden.app.DETACH => to_attachment(mut b, path, kind, what)?
         _ => .None
     }
 }
 
 fn answer_link(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.JOIN { if b.offer()? is .Some(t) { if b.join(t)? { wipe(path) } }; return .None }
-    if kind == garden.app.LINK { b.offered(garden.core.Team.parse(what)?)? } else { b.decline()?; b.no_pins()?; b.move_to("")?; b.begin_login(.None)? }
+    if kind == garden.app.LINK { b.offered(garden.core.Team.parse(what)?)? } else { b.decline()?; b.no_pins()?; b.move_to("")?; b.begin_login(.None)?; forget_agreed(path) }
     .Some(Done { changed: true, reached: true })
 }
 
@@ -259,16 +393,33 @@ fn to_other(mut b: garden.records.Book, path: str, kind: u32) -> Option<Done> ne
     let url: str = ""
     if kind == garden.app.MOVE { url = b.moving()? } else { let (stranger, _) = b.unpinned()?; url = stranger }
     if url == "" { return .Some(Done { changed: true, reached: true }) }
-    if kind == garden.app.MOVE { b.move_to("")? } else { b.trust(url)? }
+    if kind == garden.app.MOVE { agree(mut b, path)?; b.move_to("")? } else { b.trust(url)? }
     .Some(Done { changed: true, reached: true, page: sign_in(mut b, path, url, true)? })
+}
+
+/// Whether this device has something that the server doesn't: a text that isn't saved, a file that isn't sent, or the removal of one.
+pub fn alone_here(mut b: garden.records.Book, db: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let g = b.board()?
+    garden.app.unsaved(drafts(db), g) != "" || !unsent_attachments([], db, g).is_empty() || other_files(db, g) > 0 || removals_wait(db)
 }
 
 fn to_leave(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if kind == garden.app.OUT { put_out(mut b, what)?; let _ = meet(mut b, 4000, 0)?; return .Some(Done { changed: true, reached: true }) }
-    let _ = meet(mut b, 4000, 0)?
-    // What isn't saved is on this device alone. A person agrees to lose it first, unless leaving would fail.
-    if kind == garden.app.SIGNOUT && garden.app.unsaved(drafts(path), b.board()?) != "" { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
-    b.leave()?
+    let news = meet(mut b, 4000, 0)?
+    if kind == garden.app.SIGNOUT && news.trouble == "" { let _ = send_waiting(mut b, path, 15); tidy_attachments(mut b, path, 5) }
+    {
+        let held = adding(path)?
+        defer held.release()
+        // What isn't saved or sent is on this device alone. A person agrees to lose it first, unless leaving would fail.
+        if kind == garden.app.SIGNOUT && alone_here(mut b, path)? { b.all_sent()?; b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) }
+        // Attached since the page was read, so nobody agreed to lose it: the page asks again, and names it.
+        if kind == garden.app.LEAVE {
+            let seen = what.split("\n")
+            for id in alone(mut b, path, b.board()?)? { if !garden.core.among(seen, id) { b.ask_to_leave()?; return .Some(Done { changed: true, reached: true }) } }
+        }
+        b.leave()?
+        remove_drafts(path)
+    }
     wipe(path)
     .Some(Done { changed: true, reached: true })
 }
@@ -283,11 +434,49 @@ fn to_merge(mut b: garden.records.Book, what: str) -> Option<Done> needs { std.s
     .Some(Done { changed: true, reached: true })
 }
 
+/// Puts files on a ticket: `what` is its id and their paths, a line each. Those that don't work are named, and the others
+/// are on it. The files themselves go to the server later, on another thread: see `go_on`.
+fn attach(mut b: garden.records.Book, path: str, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let lines = what.split("\n")
+    // A film takes a while to read, so that comes before the turn in which nothing may change.
+    let (bad, files): (Vec<str>, Vec<garden.core.File>) = ([], [])
+    for i in 1..lines.len() {
+        if lines[i] != "" { try { files.push(keep_attachment(path, lines[i])?) } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why") } } }
+    }
+    let held = adding(path)?
+    defer held.release()
+    let g = b.board()?
+    let after = g.clone()
+    let who = if b.team()? is .Some(j) { j.team.holder().preferred_username ?? "" } else { "" }
+    // They stay in the order in which they were chosen, however quick this is.
+    let first = std.sys.Clock.wall()
+    for i in 0..files.len() {
+        let f = files[i].clone()
+        let when = std.time.add(first, std.time.Duration { ns: i.to_i64() * 1_000_000 }) catch { _ => first }
+        after = try { after.attach(lines[0], f, "", who, std.time.format_rfc3339(when))? } catch { garden.core.Invalid { at, why } => { bad.push("${std.path.file_name(at) ?? at} $why"); continue } }
+    }
+    b.keep(g, after)?
+    if bad.is_empty() { .None } else { .Some(Done { changed: true, reached: true, why: garden.core.joined(bad, "; ") }) }
+}
+/// `what` is an attachment's id, and for its note what was typed after a line's end.
+fn to_attachment(mut b: garden.records.Book, path: str, kind: u32, what: str) -> Option<Done> needs { std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
+    let cut = what.find("\n") ?? what.len()
+    let id = what[..cut].clone()
+    let held = adding(path)?
+    defer held.release()
+    let g = b.board()?
+    if kind == garden.app.SAVE_NOTE { b.keep(g, g.note(id, what[std.num.min(what.len(), cut + 1)..])?)?; return .None }
+    let file = g.attachments[g.attachment(id) ?? fail garden.core.Invalid { at: id, why: "is gone already" }].file.name.clone()
+    b.keep(g, g.detach(id)?)?
+    let_go(path, file)
+    .None
+}
+
 fn ends_sign_in(mut b: garden.records.Book, path: str, kind: u32, about: Named) -> Option<Done> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
     if b.signing_in()? is .None { return .None }
     // An answer that is given up on is lost: the login can be fetched only once.
-    let from = if b.team()? is .Some(j) { j.team.url.clone() } else { "" }
-    if finish(mut b, 8000, about)? { if from != "" && !same_place(mut b, from)? { wipe(path) }; let _ = meet(mut b, 8000, 0)?; let _ = look_at_teams(mut b, 8000)?; return .Some(Done { changed: true, reached: true }) }
+    let done = finish(mut b, path, 8000, about) catch { e => { if b.moving()? == "" { fail e }; return .Some(Done { changed: true, reached: true, why: e.why }) } }
+    if done { let _ = meet(mut b, 8000, 0)?; let _ = look_at_teams(mut b, 8000)?; return .Some(Done { changed: true, reached: true }) }
     if kind == garden.app.TICK { .Some(Done { changed: false, reached: true }) } else { .None }
 }
 
@@ -387,4 +576,55 @@ test "gates that were worked out ahead are those of what is in the database now,
             assert says(path, "")
         } catch { garden.records.Error { why } => { std.sys.Stdio.eprintln(why); assert false }, _ => assert false }
     }
+}
+
+test "a ticket's page is the same when only what it needs was read" {
+    provide { std.sys.Host } {
+        try {
+            let folder = "/tmp/garden-ticket-test-${std.sys.Clock.wall()}"
+            std.sys.Fs.create_dir(folder)?
+            defer { std.sys.Fs.remove_tree(folder) ?? () }
+            let path = "$folder/garden.db"
+            let b = garden.records.Book.open(path)?
+            defer b.close()
+            let empty = b.board()?
+            let g = empty.clone()
+            for a in ["bike", "car", "ship"] {
+                let cases: Vec<garden.core.Case> = [garden.core.Case { id: "far", name: "Far" }, garden.core.Case { id: "near", name: "Near" }]
+                g.apps.push(garden.core.App { id: a.clone(), name: a.upper(), scenarios: [garden.core.Scenario { id: "go", name: "Go", cases }], gates: [garden.core.Gate { id: "passed", name: "Scenario passed", needs: "passed" }] })
+                g.tickets.push(garden.core.Ticket { id: "$a-far", name: "Far", app: a.clone(), cases: ["$a/go/far"] })
+                // One without use cases counts whatever its run had, and one may name another application's.
+                g.tickets.push(garden.core.Ticket { id: "$a-all", name: "All", app: a.clone() })
+                g.tickets.push(garden.core.Ticket { id: "$a-else", name: "Else", app: a.clone(), cases: ["car/go/near"] })
+            }
+            // Written on a device that hadn't heard that the car was a wagon before.
+            g.apps[1].was = ["wagon"]
+            g.tickets.push(garden.core.Ticket { id: "old", name: "Old", app: "wagon", cases: ["wagon/go/near"] })
+            g.tickets.push(garden.core.Ticket { id: "old-else", name: "Old else", app: "ship", cases: ["wagon/go/far"] })
+            b.keep(empty, g)?
+            assert same_pages(path, 11)?
+            for a in ["bike", "car", "ship"] { for k in ["far", "near", "gone"] {
+                // All of a run have one time.
+                let o = garden.core.Outcome { passed: k != "near", why: "no \"app\":\"ship\"", commit: "aaaaaaa", at: if a == "car" { "2026-01-02T00:00:00Z" } else { "2026-01-03T00:00:00Z" }, recording: "r-$a" }
+                b.outcome(garden.core.Test { id: "$a-$k", app: a.clone(), name: "It goes $k", file: "a.robot", tags: ["case:$a/go/$k"], last: .Some(o) })?
+            }; b.record(garden.core.Recording { id: "r-$a", app: a.clone(), commit: "aaaaaaa", at: "2026-01-03T00:00:00Z", tests: [garden.core.Ran { test_id: "$a-far", name: "It goes far", passed: true, tags: ["case:$a/go/far"] }] })? }
+            assert same_pages(path, 11)?
+            // The newest result is of no use case that is there, or its file is gone: the dot leads to the one before.
+            for a in ["bike", "ship"] { b.outcome(garden.core.Test { id: "$a-x", app: a.clone(), name: "$a-x", file: "b.robot", tags: [if a == "bike" { "case:bike/go/gone" } else { "case:ship/go/far" }], missing: a == "ship", last: .Some(garden.core.Outcome { passed: true, at: "2026-02-01T00:00:00Z" }) })? }
+            assert same_pages(path, 11)?
+            // Tests run, for another application than the ticket's.
+            let turn = garden.core.Turn { id: "t", machine: "here", app: "ship", asked: "2026-02-02T00:00:00Z", started: "2026-02-02T00:00:00Z" }
+            b.put_turn(turn)?
+            assert same_pages(path, 11)?
+        } catch { _ => assert false }
+    }
+}
+fn same_pages(path: str, n: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    for i in 0..n {
+        let (all, few) = (read(path)?, read_ticket(path, i)?)
+        few.now = all.now.clone()
+        garden.app.on(mut all, plasma.Msg { kind: garden.app.TICKET, arg: i }); garden.app.on(mut few, plasma.Msg { kind: garden.app.TICKET, arg: i })
+        if "${garden.app.draw(all)}" != "${garden.app.draw(few)}" || all.path() != few.path() { return false }
+    }
+    true
 }

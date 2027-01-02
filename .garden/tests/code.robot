@@ -18,6 +18,12 @@ The dot of a gate about the pull request opens it, however the gate stands
     Should Contain    ${out}    failed=0
     Should Contain    ${out}    refused=0
 
+Every part's unit tests link and pass, also those of the iPhone app
+    [Documentation]    One needed UIKit, which a Mac can't link, and was refused without a word.
+    [Tags]    case:garden/tests/unit    AC-1
+    ${said}=    Check    unit.sh
+    Picture Of    Every part's unit tests link and pass    tests-unit    What was checked    ${said}
+
 No Swift, Objective-C or C is involved
     [Tags]    case:garden/apps/only-blood
     ${out}=    In The Checkout    find    garden    -name    *.swift    -o    -name    *.m    -o    -name    *.mm    -o    -name    *.c    -o    -name    *.h
@@ -45,3 +51,15 @@ How long a full run took before and takes now is written down
     Should Contain    ${said}    34 minutes
     Should Contain    ${said}    How long a full run takes
     Should Match Regexp    ${said}    side by side \\| \\d+ \\| \\d+ minutes
+
+Only what the tests that are left need is built and started
+    [Documentation]    With what start_run leaves for a ticket. Nothing is built or started here: it says what would be.
+    [Tags]    case:garden/tests/only-left    AC-6
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    left
+    Picture Of    Only what the tests that are left need is built and started    tests-left    What was checked    ${said}
+
+A run's screenshots become one comment, a part for each test
+    [Documentation]    The comment as it would be sent. A run with a failure, or without a picture, is refused.
+    [Tags]    case:garden/tests/pictures    AC-7
+    ${said}=    In The Checkout    python3    ${STEPS}/lanes.py    pictures
+    Picture Of    A run's screenshots become one comment    tests-pictures    What was checked    ${said}

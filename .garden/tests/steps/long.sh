@@ -26,6 +26,8 @@ else:
 P
 if [ "${2:-}" = less ]; then GARDEN_DB="$1" garden mcp < "$work/ask" > "$work/said"; else
   GARDEN_DB="$work/long.db" garden mcp < "$work/ask" > "$work/said"
+  # A second apart: Track sorts by whole seconds, so which came first within one depended on how fast this Mac was.
+  sqlite3 "$work/long.db" "UPDATE tickets SET ticket = json_set(ticket, '$.created', strftime('%Y-%m-%dT%H:%M:%SZ', '2026-01-01', '+' || substr(json_extract(ticket, '$.name'), 8) || ' seconds'))"
   rm -f "$1" "$1"-wal "$1"-shm; sqlite3 "$work/long.db" ".backup '$1'"
 fi
 ! grep -m1 '"isError":true' "$work/said" >&2

@@ -97,6 +97,8 @@ def main(out):
                 continue
             path = os.path.join(folder, n)
             page = os.path.relpath(path, out)
+            if page == os.path.join('posts', 'frame.html'):
+                continue  # filled for whoever is signed in, and never shared as a link
             with open(path, encoding='utf-8') as f:
                 meta = Head(f.read()).meta
             lacks = [m for m in ('og:title', 'og:description', 'og:image') if not meta.get(m)]

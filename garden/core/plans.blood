@@ -3,9 +3,10 @@
 /// side that changed is the one that counts, and nothing anybody wrote is lost.
 namespace garden.core
 
-/// What one checkout and Garden last agreed on for a ticket, and every version seen on this machine.
+/// What one checkout and Garden last agreed on for a ticket, in which file (not known from before Garden noted it), and every
+/// version seen on this machine.
 @derive(Eq, Show, std.Json)
-pub struct Agreed { pub place: str, pub ticket: str, pub hash: str }
+pub struct Agreed { pub place: str, pub ticket: str, pub hash: str, pub file: str = "" }
 @derive(Eq, Show, std.Json)
 pub struct Seen { pub ticket: str, pub hash: str }
 @derive(Eq, Show, std.Json)
@@ -21,16 +22,20 @@ pub fn plan_hash(text: str) -> str {
 pub fn PlanBook.last(b: PlanBook, place: str, ticket: str) -> Option<str> { for a in b.agreed { if a.place == place && a.ticket == ticket { return .Some(a.hash.clone()) } }; .None }
 pub fn PlanBook.met(b: PlanBook, ticket: str) -> bool { for s in b.seen { if s.ticket == ticket { return true } }; false }
 fn PlanBook.knows(b: PlanBook, ticket: str, hash: str) -> bool { for s in b.seen { if s.ticket == ticket && s.hash == hash { return true } }; false }
+/// Whether this was ever the ticket's plan. No text is no plan, also for a ticket that had none.
+pub fn PlanBook.had(b: PlanBook, ticket: str, text: str) -> bool { text.trim() != "" && b.knows(ticket, plan_hash(text)) }
 pub fn PlanBook.saw(mut b: PlanBook, ticket: str, text: str) {
     let hash = plan_hash(text)
     if !b.knows(ticket, hash) { b.seen.push(Seen { ticket: ticket.clone(), hash }) }
 }
-pub fn PlanBook.agree(mut b: PlanBook, place: str, ticket: str, text: str) {
+pub fn PlanBook.agree(mut b: PlanBook, place: str, ticket: str, text: str, file: str = "") {
     b.saw(ticket, text)
     let hash = plan_hash(text)
-    for i in 0..b.agreed.len() { if b.agreed[i].place == place && b.agreed[i].ticket == ticket { b.agreed[i].hash = hash; return } }
-    b.agreed.push(Agreed { place: place.clone(), ticket: ticket.clone(), hash })
+    for i in 0..b.agreed.len() { if b.agreed[i].place == place && b.agreed[i].ticket == ticket { b.agreed[i].hash = hash; if file != "" { b.agreed[i].file = file.clone() }; return } }
+    b.agreed.push(Agreed { place: place.clone(), ticket: ticket.clone(), hash, file: file.clone() })
 }
+/// Whether the ticket's plan was last in this file here. Not known from before Garden noted it, and then it says no.
+pub fn PlanBook.was_in(b: PlanBook, place: str, ticket: str, file: str) -> bool { for a in b.agreed { if a.place == place && a.ticket == ticket { return a.file == file } }; false }
 
 /// What to do about one plan.
 @derive(Eq, Show)
@@ -69,6 +74,13 @@ pub fn Board.planned(g: Board, file: str) -> Option<u64> {
     if code == "" { .None } else { g.ticket(code) }
 }
 
+/// Whether a plan's file says by its name that it is this ticket's and no other's. One with only its words, as `go.md`, may be
+/// the plan of a new ticket that is called alike.
+pub fn Ticket.surely(t: Ticket, file: str) -> bool {
+    let code = parted(t.id).0
+    code == "" || parted(file).0 == code || file == "$code.md"
+}
+
 /// The board with another plan for one ticket.
 pub fn Board.replan(g: Board, i: u64, text: str) -> Board requires i < g.tickets.len() { let out = g.clone(); out.tickets[i].plan.text = text.clone(); out }
 
@@ -91,9 +103,27 @@ test "the side of a plan that changed counts, and when both did neither is lost"
     assert b.decide("/q", "t", "one", "two", true) == .Leave && b.met("t") && !b.met("u")
 }
 
+test "a file is a ticket's own once they agreed in it" {
+    let b = PlanBook {}
+    assert !b.was_in("/p", "abcd6-go", "go.md")
+    b.agree("/p", "abcd6-go", "one")
+    assert !b.was_in("/p", "abcd6-go", "go.md")
+    b.agree("/p", "abcd6-go", "one", "go.md")
+    assert b.was_in("/p", "abcd6-go", "go.md") && !b.was_in("/q", "abcd6-go", "go.md")
+    b.agree("/p", "abcd6-go", "one", "abcd6-go.md")
+    assert !b.was_in("/p", "abcd6-go", "go.md") && b.was_in("/p", "abcd6-go", "abcd6-go.md")
+    b.saw("abcd6-go", "")
+    assert b.had("abcd6-go", "one\n") && !b.had("abcd6-go", "") && !b.had("abcd6-go", "two") && !b.had("else", "one")
+    // What was noted before there were files is read, and so is what comes after.
+    let old = std.json.decode<PlanBook>("{\"agreed\":[{\"place\":\"/p\",\"ticket\":\"t\",\"hash\":\"h\"}],\"seen\":[]}")?
+    assert !old.was_in("/p", "t", "t.md") && old.last("/p", "t") == .Some("h") && std.json.decode<PlanBook>(std.json.encode(b))? == b
+}
+
 test "a plan's file is found by the ticket's id, its words or its code" {
     let g = Board { apps: [App { id: "shop", name: "Shop" }], tickets: [Ticket { id: "abcd6-go", name: "Go", app: "shop" }] }
     assert g.planned("abcd6-go.md") == .Some(0) && g.planned("go.md") == .Some(0) && g.planned("abcd6-was.md") == .Some(0)
     assert g.planned("abcd6-go.txt") is .None && g.planned("abcd6-go.garden.md") is .None && g.planned("README.md") is .None
+    let t = g.tickets[0]
+    assert t.surely("abcd6-go.md") && t.surely("abcd6-was.md") && t.surely("abcd6.md") && !t.surely("go.md")
     assert g.replan(0, "how").tickets[0].plan.text == "how"
 }

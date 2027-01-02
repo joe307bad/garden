@@ -1,0 +1,13 @@
+/// `garden.eyes`: reads the text in pictures and videos, with Apple's Vision, on this very device. Nothing is sent anywhere.
+Package {
+    name: "garden.eyes"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [Dep { name: "garden.core" }, Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
+    ffi: Ffi {
+        symbols: ["objc_*", "dlopen", "getpid", "alloc", "init", "count", "objectAtIndex:", "arrayWithObject:", "stringWithUTF8String:", "UTF8String", "fileURLWithPath:", "dictionary", "string", "duration",
+            "initWithURL:options:", "initWithCGImage:options:", "performRequests:error:", "results", "topCandidates:", "boundingBox", "setRecognitionLevel:", "setUsesLanguageCorrection:",
+            "URLAssetWithURL:options:", "assetImageGeneratorWithAsset:", "setAppliesPreferredTrackTransform:", "setRequestedTimeToleranceBefore:", "setRequestedTimeToleranceAfter:", "copyCGImageAtTime:actualTime:error:", "CFRelease", "CFEqual", "CGImageGetDataProvider", "CGDataProviderCopyData", "release"]
+        macos: Link { frameworks: ["Foundation", "CoreGraphics"] }
+    }
+}

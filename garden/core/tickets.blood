@@ -48,7 +48,7 @@ fn numbered(l: str) -> str {
 
 /// Something handed in for a gate: a number, a picture or an address, and the commit it is about.
 @derive(Eq, Show, std.Json)
-pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File> = .None, pub address: str = "", pub commit: str = "", pub at: str = "", pub machine: str = "" }
+pub struct Evidence { pub gate: str, pub value: f64 = 0.0, pub file: Option<File> = .None, pub address: str = "", pub commit: str = "", pub at: str = "", pub machine: str = "", pub agent: str = "", pub kind: str = "" }
 
 /// How a ticket stood at a gate when it was last checked, and why.
 @derive(Eq, Show, std.Json)
@@ -68,6 +68,8 @@ pub struct Ticket {
     pub created: str = "", pub green: str = "", pub merged: str = ""
     pub listed: Vec<Test> = [], pub listed_at: str = ""
     pub main: str = "", pub behind: bool = false
+    /// Those of its use cases that are benchmarks it can't do without.
+    pub required: Vec<str> = []
 }
 
 /// A ticket's id is a random code and the words it was given, such as `k3f9a-cloud-mcp`. All of it
@@ -120,6 +122,7 @@ fn check_tickets(g: Board) fails { Invalid } {
             if g.find(p)?.app != a { fail bad(at, "`${t.cases[i]}` belongs to another application") }
             for j in 0..i { if t.cases[i] == t.cases[j] { fail bad(at, "has `${t.cases[i]}` twice") } }
         }
+        for r in t.required { if !among(t.cases, r) { fail bad(at, "requires `$r`, which isn't one of its use cases") } }
         check_gates(t.gates, at)?
         for x in t.gates { for y in g.apps[a].all_gates() { if x.id == y.id { fail bad(at, "has a gate `${x.id}`, which ${g.apps[a].name} has already") } } }
     }
@@ -138,12 +141,91 @@ pub struct TicketChange {
     pub ac: Option<str> = .None
     /// How it will be done, as markdown.
     pub plan: Option<str> = .None
+    pub required: Option<Vec<str>> = .None
 }
 
 pub fn criteria(all: Vec<str>) -> Vec<Criterion> {
     let out: Vec<Criterion> = []
     for i in 0..all.len() { out.push(Criterion { id: "AC-${i + 1}", text: all[i].trim().clone() }) }
     out
+}
+
+/// Refuses a change that may be meant for a new ticket: one that finds a ticket by its words alone, and has another name or
+/// application for it. Without these the words are enough, and so is the code, which nobody chooses.
+pub fn Board.meant(g: Board, x: TicketChange) fails { Invalid } {
+    let same: Vec<str> = []
+    let other = false
+    for t in g.tickets {
+        // A whole id is this ticket and no other.
+        if t.id == x.id { return }
+        let (code, words) = parted(t.id)
+        if code == "" || words != x.id { continue }
+        same.push("${t.id} (“${t.name}”, of ${match g.app(t.app) { .Some(i) => g.apps[i].name.clone(), .None => t.app.clone() }})")
+        // An application is found by the ids it had before, too.
+        if x.app is .Some(v) { if v != t.app && (g.app(v) is .None || g.app(v) != g.app(t.app)) { other = true } }
+        if x.name is .Some(v) { if v != t.name { other = true } }
+    }
+    if same.len() > 1 { fail bad(x.id, "these are the words of ${joined(same, " and ")}. Nothing was changed: give the whole id of the one you mean") }
+    if other { fail bad(x.id, "these are the words of ${joined(same, "")}. Nothing was changed. To change that ticket, give its whole id; for a new one, choose other words") }
+}
+
+/// What a change to ticket `was` replaced, whole, so that it can be put back; "" if it only added something.
+pub fn Ticket.replaced(now: Ticket, was: Ticket) -> str {
+    let out: str = ""
+    let (a, b) = (was.plan.clone(), now.plan.clone())
+    for (what, old, new) in [("name", was.name.clone(), now.name.clone()), ("app", was.app.clone(), now.app.clone()), ("goal", a.goal.clone(), b.goal.clone()), ("users_see", a.users_see.clone(), b.users_see.clone()), ("pr", was.pr.clone(), now.pr.clone()), ("branch", was.branch.clone(), now.branch.clone())] {
+        if old != "" && old != new { out.push("\n$what: $old") }
+    }
+    // As it was written: it can have more in it than the list.
+    if a.ac_text() != b.ac_text() && a.ac_text().trim() != "" { out.push("\ncriteria:\n${a.ac_text()}") }
+    if a.mockups != b.mockups && !a.mockups.is_empty() {
+        out.push("\nmockups:")
+        for m in a.mockups { out.push("\n- ${if m.address != "" { m.address.clone() } else { m.name.clone() }}") }
+    }
+    if was.cases != now.cases && !was.cases.is_empty() { out.push("\ncases: ${joined(was.cases, ", ")}") }
+    if was.required != now.required && !was.required.is_empty() { out.push("\nrequired: ${joined(was.required, ", ")}") }
+    if was.gates != now.gates && !was.gates.is_empty() {
+        let names: Vec<str> = []
+        for g in was.gates { names.push("${g.name} (${g.id})") }
+        out.push("\ngates: ${joined(names, ", ")}")
+    }
+    if a.text != b.text && a.text.trim() != "" { out.push("\nplan:\n${a.text}") }
+    out
+}
+
+/// What `meant` says to a change, or "".
+fn asked(g: Board, x: TicketChange) -> str { try { g.meant(x)?; "" } catch { Invalid { at, why } => "$at: $why" } }
+
+test "words that a ticket has don't change it under another name or application, and its whole id does" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }, App { id: "till", name: "Till" }] }.save_ticket(TicketChange { id: "viewer", name: .Some("Look"), app: .Some("shop"), goal: .Some("See it"), criteria: .Some(["It shows"]), plan: .Some("# How") }, .None, "", "vfve5")?
+    let other = asked(g, TicketChange { id: "viewer", name: .Some("Look"), app: .Some("till") })
+    assert other.contains("vfve5-viewer (“Look”, of Shop)") && other.contains("Nothing was changed")
+    assert asked(g, TicketChange { id: "viewer", name: .Some("Play") }).contains("give its whole id")
+    // The same ticket again, its words with nothing that speaks against it, its code, its whole id, and new words.
+    assert asked(g, TicketChange { id: "viewer", name: .Some("Look"), app: .Some("shop") }) == "" && asked(g, TicketChange { id: "viewer", goal: .Some("Hear it") }) == ""
+    assert asked(g, TicketChange { id: "vfve5", name: .Some("Play") }) == "" && asked(g, TicketChange { id: "vfve5-viewer", app: .Some("till") }) == "" && asked(g, TicketChange { id: "player", name: .Some("Play") }) == ""
+    // Two devices can each have made one before they met.
+    let two = g.clone()
+    two.tickets.push(Ticket { id: "abcd2-viewer", name: "Look", app: "shop" })
+    let both = try { two.meant(TicketChange { id: "viewer", goal: .Some("x") })?; "" } catch { Invalid { why, .. } => why.clone() }
+    assert both.contains("vfve5-viewer") && both.contains("abcd2-viewer")
+    // What was there before is said, and what is new isn't.
+    let after = g.save_ticket(TicketChange { id: "viewer", goal: .Some("Hear it"), criteria: .Some(["It plays"]), plan: .Some("# Else"), branch: .Some("b") }, .None)?
+    let said = after.tickets[0].replaced(g.tickets[0])
+    assert said == "\ngoal: See it\ncriteria:\n- It shows\nplan:\n# How"
+    assert g.tickets[0].replaced(g.tickets[0]) == ""
+    // Criteria with words around them, which the same list takes away, and pictures.
+    let long = g.clone()
+    long.tickets[0].plan.ac = "# Look\n\nAs Ann said:\n- It shows"
+    long.tickets[0].plan.mockups = [File { address: "https://example.org/a.png" }, File { name: "b.png" }]
+    let bare = long.save_ticket(TicketChange { id: "viewer", criteria: .Some(["It shows"]) }, .Some([]))?
+    assert bare.tickets[0].replaced(long.tickets[0]) == "\ncriteria:\n# Look\n\nAs Ann said:\n- It shows\nmockups:\n- https://example.org/a.png\n- b.png"
+    // An application's old id is no other application.
+    let moved = g.clone()
+    moved.apps[0].id = "store"
+    moved.apps[0].was = ["shop"]
+    moved.tickets[0].app = "store"
+    assert asked(moved, TicketChange { id: "viewer", app: .Some("shop") }) == "" && asked(moved, TicketChange { id: "viewer", app: .Some("till") }) != ""
 }
 
 /// `mockups`, when given, replace the old ones; they are already in the store.
@@ -160,6 +242,23 @@ pub fn Board.save_ticket(g: Board, x: TicketChange, mockups: Option<Vec<File>>, 
     if x.plan is .Some(v) { out.tickets[i].plan.text = v.clone() }
     if mockups is .Some(v) { out.tickets[i].plan.mockups = v.clone() }
     if x.cases is .Some(v) { out.tickets[i].cases = v.clone() }
+    if x.required is .Some(v) {
+        // One that was required and is no benchmark any more is let go of: the ticket waits for it anyway.
+        let had = out.tickets[i].required.clone()
+        let must: Vec<str> = []
+        for r in v {
+            let c = out.case_at(r) ?? { must.push(r.clone()); continue }
+            let path = out.today(r) ?? r.clone()
+            if c.benchmark is .None { if among(had, path) { continue }; fail bad(r, "isn't a benchmark, so every ticket that has it waits for it anyway") }
+            if !among(must, path) { must.push(path) }
+        }
+        out.tickets[i].required = must
+    } else if x.cases is .Some(_) {
+        // One that it no longer has can't be required.
+        let left: Vec<str> = []
+        for r in out.tickets[i].required { if among(out.tickets[i].cases, r) { left.push(r.clone()) } }
+        out.tickets[i].required = left
+    }
     // Which of the commit's tests are for it has to be looked at again.
     if x.cases is .Some(_) || x.app is .Some(_) { out.tickets[i].listed = []; out.tickets[i].listed_at = "" }
     if x.pr is .Some(v) { out.tickets[i].pr = v.clone() }
@@ -178,7 +277,9 @@ pub fn Board.rename_ticket(g: Board, id: str, name: str, now: str, code: str = "
     if now != "" {
         if out.ticket(now) is .Some(n) { if n != i { fail bad(now, "is another ticket's id") } }
         let had = parted(out.tickets[i].id).0
+        let was = out.tickets[i].id.clone()
         out.tickets[i].id = coded(if had == "" { code.clone() } else { had }, now)
+        out.move_attachments(was, out.tickets[i].id.clone())
     }
     out.check()?
     out
@@ -206,7 +307,9 @@ pub fn Board.moved_text(g: Board, i: u64) -> str requires i < g.tickets.len() {
 }
 pub fn Board.remove_ticket(g: Board, id: str) -> Board fails { Invalid } {
     let out = g.clone()
-    let _ = try out.tickets.remove(g.ticket(id) ?? fail bad(id, "there is no such ticket"))
+    let i = g.ticket(id) ?? fail bad(id, "there is no such ticket")
+    let _ = try out.tickets.remove(i)
+    out.move_attachments(g.tickets[i].id, "")
     out
 }
 
@@ -229,25 +332,30 @@ pub fn Board.hand_in(g: Board, id: str, e: Evidence) -> Board fails { Invalid } 
 /// Tickets follow use cases that got another id, and forget those that are gone.
 fn Board.follow(mut g: Board, before: Board) {
     for i in 0..g.tickets.len() {
-        let now: Vec<str> = []
-        for x in g.tickets[i].cases {
-            try {
-                let p = Path.parse(x)?
-                // The path as it was is looked up as it was, then named as it is.
-                let old = before.find(p)?
-                let a = before.apps[old.app]
-                let s = a.scenarios[old.scenario ?? 0]
-                let k = s.cases[old.case ?? 0]
-                for ai in 0..g.apps.len() {
-                    let na = g.apps[ai]
-                    if na.id != a.id && !among(na.was, a.id) { continue }
-                    for ns in na.scenarios {
-                        if ns.id != s.id && !among(ns.was, s.id) { continue }
-                        for nk in ns.cases { if nk.id == k.id || among(nk.was, k.id) { now.push("${na.id}/${ns.id}/${nk.id}") } }
-                    }
-                }
-            } catch { Invalid { .. } => () }
-        }
-        g.tickets[i].cases = now
+        g.tickets[i].cases = followed(g, before, g.tickets[i].cases)
+        g.tickets[i].required = followed(g, before, g.tickets[i].required)
     }
+}
+/// Paths of use cases as they were `before`, by the names they go by now, without those that are gone.
+fn followed(g: Board, before: Board, paths: Vec<str>) -> Vec<str> {
+    let now: Vec<str> = []
+    for x in paths {
+        try {
+            let p = Path.parse(x)?
+            // The path as it was is looked up as it was, then named as it is.
+            let old = before.find(p)?
+            let a = before.apps[old.app]
+            let s = a.scenarios[old.scenario ?? 0]
+            let k = s.cases[old.case ?? 0]
+            for ai in 0..g.apps.len() {
+                let na = g.apps[ai]
+                if na.id != a.id && !among(na.was, a.id) { continue }
+                for ns in na.scenarios {
+                    if ns.id != s.id && !among(ns.was, s.id) { continue }
+                    for nk in ns.cases { if nk.id == k.id || among(nk.was, k.id) { now.push("${na.id}/${ns.id}/${nk.id}") } }
+                }
+            }
+        } catch { Invalid { .. } => () }
+    }
+    now
 }

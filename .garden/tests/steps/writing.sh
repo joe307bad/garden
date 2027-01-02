@@ -3,7 +3,7 @@
 set -eu
 sh "$(dirname "$0")/demo.sh" "$1"
 python3 - "$1" <<'P'
-import json, os, subprocess, sys
+import json, os, sqlite3, subprocess, sys
 plan = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'plan.md'), 'w')
 text = '''# Selling at the till
 
@@ -36,10 +36,12 @@ till open --drawer 1
 Done.
 '''
 plan.write(text); plan.close()
+# A ticket gets another name only by its whole id.
+db = sqlite3.connect(sys.argv[1]); whole, = db.execute("SELECT id FROM tickets WHERE id LIKE '%-go'").fetchone(); db.close()
 ask = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '2025-11-25', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}},
        {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
        {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'save_ticket', 'arguments': {
-           'id': 'go', 'name': 'It sells at the till, even when many people are waiting in line', 'plan': text, 'pr': 'https://example.org/shop/pull/12'}}}]
+           'id': whole, 'name': 'It sells at the till, even when many people are waiting in line', 'plan': text, 'pr': 'https://example.org/shop/pull/12'}}}]
 env = dict(os.environ, GARDEN_DB=sys.argv[1], GARDEN_MACHINE='workbench', GARDEN_PLACES='/nonexistent.toml')
 out = subprocess.run(['garden', 'mcp'], input='\n'.join(json.dumps(a) for a in ask) + '\n', capture_output=True, text=True, env=env, cwd=os.path.dirname(os.path.abspath(sys.argv[1])))
 if '"isError":true' in out.stdout or '"id":1' not in out.stdout: sys.exit(out.stdout[-800:] + out.stderr[-800:])

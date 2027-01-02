@@ -21,7 +21,16 @@
 /// ```
 ///
 /// `[[need]]` is what a machine needs first: see `Need`.
-/// `[[benchmark]]` and `[[guardrail]]` belong to `checks`, which runs them; Garden leaves them be.
+/// `[[benchmark]]` with a `case` marks that use case as a benchmark, of which Garden keeps the numbers:
+///
+/// ```toml
+/// [[benchmark]]
+/// case = "production/mac"
+/// measure = "Time until the window shows"
+/// unit = "ms"
+/// ```
+///
+/// Any other `[[benchmark]]`, and `[[guardrail]]`, belong to `checks`, which runs them; Garden leaves them be.
 namespace garden.core
 
 /// Where an application's scenarios come from: a file in a GitHub repository, as it was at one
@@ -73,6 +82,15 @@ pub fn Project.parse(text: str) -> Project fails { Invalid } {
         }
         p.scenarios.push(sc)
     }
+    for b in doc.get_array("benchmark") ?? [] {
+        let path = b.get_str("case") ?? continue
+        let at = "benchmark $path"
+        toml_keys(b, ["case", "measure", "unit"], at)?
+        let mark = Benchmark { measure: toml_need(b, "measure", at)?, unit: b.get_str("unit") ?? "" }
+        let found = false
+        for s in 0..p.scenarios.len() { for k in 0..p.scenarios[s].cases.len() { if "${p.scenarios[s].id}/${p.scenarios[s].cases[k].id}" == path { found = true; p.scenarios[s].cases[k].benchmark = .Some(mark.clone()) } } }
+        if !found { fail Invalid { at, why: "there is no such use case: give it as scenario/case" } }
+    }
     p
 }
 
@@ -87,7 +105,7 @@ pub fn Board.synced(g: Board, p: Project, from: Source, now: str) -> Board fails
     for s in 0..next.len() {
         for k in 0..next[s].cases.len() {
             next[s].cases[k].created = now.clone()
-            for o in was { if o.id == next[s].id { for c in o.cases { if c.id == next[s].cases[k].id && c.created != "" { next[s].cases[k].created = c.created.clone() } } } }
+            for o in was { if o.id == next[s].id { for c in o.cases { if c.id == next[s].cases[k].id { if c.created != "" { next[s].cases[k].created = c.created.clone() }; let (b, aside) = kept_range(c, next[s].cases[k].benchmark); next[s].cases[k].benchmark = b; next[s].cases[k].aside = aside } } } }
         }
     }
     out.apps[i].name = p.name.clone()
@@ -97,6 +115,16 @@ pub fn Board.synced(g: Board, p: Project, from: Source, now: str) -> Board fails
     out.apps[i].source = .Some(from.clone())
     out.check()?
     out
+}
+
+/// What a use case measures is what the file says, and its range what people set. One that was marked in the app stays so.
+/// A file that doesn't name it may be another branch's: its range is put aside, for when it is named again.
+fn kept_range(old: Case, now: Option<Benchmark>) -> (Option<Benchmark>, Option<Benchmark>) {
+    let w = old.benchmark ?? (old.aside ?? return (now.clone(), .None))
+    match now {
+        .Some(n) => (.Some(Benchmark { measure: n.measure.clone(), unit: n.unit.clone(), least: if n.unit == w.unit { w.least } else { .None }, most: if n.unit == w.unit { w.most } else { .None } }), .None)
+        .None => if old.benchmark is .Some(_) && w.by_hand { (.Some(w.clone()), .None) } else { (.None, .Some(w.clone())) }
+    }
 }
 
 /// Refuses to change the scenarios of an application whose scenarios come from its repository.

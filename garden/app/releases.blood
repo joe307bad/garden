@@ -1,0 +1,253 @@
+/// The Releases page: merged tickets together, how their tests went at one commit, and whether they are ready to go out.
+/// Garden only records it here: publishing stays outside.
+///
+///     releases                        all of them, the newest first
+///     releases/+/APP                  one line to type: a new release's version
+///     releases/APP/VERSION            one of them
+///     releases/APP/VERSION/about      what is new, for people
+///     releases/APP/VERSION/out        says that it is out, with an address
+namespace garden.app
+
+pub const RELEASES: u64 = 3
+const RELEASES_ROOT: str = "releases"
+
+fn to_release(sub: str) -> plasma.Msg { plasma.Msg { kind: PLACE, arg: mark_of("$RELEASES_ROOT$sub") } }
+fn release_sub(r: garden.core.Release) -> str { "/${r.of}/${r.version}" }
+
+/// Every page here but the first, as `Model.at_release` has it.
+fn release_pages(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in m.board.apps { out.push("/+/${a.id}") }
+    for r in m.releases { let at = release_sub(r); out.push(at.clone()); if r.out == "" { out.push("$at/about"); out.push("$at/out") } }
+    out
+}
+/// The release whose page, or a page below it, is showing.
+fn release_here(m: Model) -> Option<u64> {
+    if m.view != RELEASES { return .None }
+    for i in 0..m.releases.len() { let at = release_sub(m.releases[i]); if m.at_release == at || m.at_release == "$at/about" || m.at_release == "$at/out" { return .Some(i) } }
+    .None
+}
+/// Whether the page that is showing has a line to type.
+pub fn Model.release_form(m: Model) -> bool { m.view == RELEASES && (m.at_release.starts_with("/+/") || release_here(m) is .Some(_) && (m.at_release.ends_with("/about") || m.at_release.ends_with("/out"))) }
+
+/// Every button's work on the page that is showing: see `Model.marks`.
+fn release_works(m: Model) -> Vec<str> {
+    if m.view != RELEASES { return [] }
+    if m.at_release.starts_with("/+/") { return ["release-new\n${m.at_release[3..]}\n"] }
+    let i = release_here(m) ?? return []
+    let r = m.releases[i]
+    let out: Vec<str> = []
+    for v in ["release-about", "release-out", "release-remove"] { out.push("$v\n${r.released}\n") }
+    for t in r.tickets { out.push("release-without\n${r.released}\n$t") }
+    for t in m.board.to_release(r.of, m.releases) { out.push("release-with\n${r.released}\n$t") }
+    out
+}
+fn release_title(m: Model) -> str {
+    if m.at_release.starts_with("/+/") { return "New Release" }
+    if release_here(m) is .Some(i) { return "${app_name(m, m.releases[i].of)} ${m.releases[i].version}" }
+    "Releases"
+}
+fn stands_here(m: Model, r: garden.core.Release) -> garden.core.Report {
+    let all = m.tests.clone()
+    for t in m.away { all.push(t.clone()) }
+    r.stands(m.board, all, m.runs, m.numbers, m.releases)
+}
+fn day(t: str) -> str { t[..std.num.min(10, t.len())].clone() }
+
+/// How a release stands in a word, and its mark.
+fn release_state(r: garden.core.Release, p: garden.core.Report) -> (str, State) { if r.out != "" { ("Out since ${day(r.out)}", State.Passing) } else if p.ready() { ("Ready", State.Passing) } else if p.failed.len() > 0 { ("Not ready", State.Failing) } else { ("Not ready", State.Untested) } }
+
+fn releases_page(m: Model, mut s: plasma.Screen) {
+    if m.at_release.starts_with("/+/") { let app = m.at_release[3..].clone(); new_release(m, app, mut s); return }
+    if release_here(m) is .Some(i) { a_release(m, m.releases[i], mut s); return }
+    let all = garden.core.newest_releases(m.releases)
+    let any = false
+    for a in m.board.apps {
+        let items: Vec<plasma.View> = []
+        for r in all {
+            if r.of != a.id { continue }
+            let p = stands_here(m, r)
+            let (word, state) = release_state(r, p)
+            let (symbol, color) = mark(state)
+            items.push(.Link { title: r.version.clone(), note: "$word · ${count(r.tickets.len(), "ticket", "tickets")} · ${if r.commit == "" { "not tested yet" } else { "${p.passed} of ${count(p.total, "test", "tests")} passed" }} · made ${day(r.created)}", symbol, color, spoken: .Says { text: word }, message: to_release(release_sub(r)) })
+        }
+        let n = m.board.to_release(a.id, m.releases).len()
+        if n == 0 && items.is_empty() { continue }
+        any = true
+        if n > 0 {
+            items.push(plasma.note("${count(n, "merged ticket is", "merged tickets are")} in no release yet."))
+            items.push(.Press { button: plasma.Button.new("New Release", to_release("/+/${a.id}")) })
+        }
+        s.body.push(.Group { title: app_name(m, a.id), items })
+    }
+    if !any {
+        s.body.push(plasma.text("No releases yet", .Title2))
+        s.body.push(plasma.note("A release puts merged tickets together and tests them together. It can be made once a ticket is merged."))
+    }
+}
+
+fn new_release(m: Model, app: str, mut s: plasma.Screen) {
+    let offered = m.board.to_release(app, m.releases)
+    if offered.is_empty() { s.body.push(plasma.text("Nothing to release", .Title2)); s.body.push(plasma.note("Every merged ticket of ${app_name(m, app)} is in a release already.")); return }
+    s.body.push(sheet(m, app_name(m, app), "Version", "", "1.2.0", "It gets the tickets below; you can take some out next. Garden publishes nothing.", "Make Release", "release-new\n$app\n"))
+    let items: Vec<plasma.View> = []
+    for id in offered { items.push(member_link(m, id, "Merged")) }
+    s.body.push(.Group { title: "${count(offered.len(), "Ticket", "Tickets")} in No Release Yet", items })
+}
+fn member_link(m: Model, id: str, note: str, state: State = State.Passing) -> plasma.View {
+    let (symbol, color) = mark(state)
+    let i = m.board.ticket(id) ?? return .Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: note.clone() } }, plasma.text("$id, which isn't in Garden any more", .Body)] }
+    .Link { title: if m.board.tickets[i].name == "" { id.clone() } else { m.board.tickets[i].name.clone() }, note: "$id · $note", symbol, color, spoken: .Says { text: note.clone() }, message: plasma.Msg { kind: TICKET, arg: i } }
+}
+
+fn a_release(m: Model, r: garden.core.Release, mut s: plasma.Screen) {
+    let p = stands_here(m, r)
+    let name = r.released
+    s.subtitle = app_name(m, r.of)
+    if m.at_release.ends_with("/about") && r.out == "" { s.body.push(sheet(m, "What Is New", "What is new", r.about, "Paying is quicker", "For the people who get it.", "Save", "release-about\n$name\n")); return }
+    if m.at_release.ends_with("/out") && r.out == "" {
+        if !p.ready() { s.body.push(plasma.text("Not ready yet", .Title2)); s.body.push(plasma.note("Its page says what is missing.")); return }
+        s.body.push(sheet(m, "It Is Out", "Where people get it", "", "https://example.com/download", "Say so once you have published it: Garden publishes nothing itself. From then on this release no longer changes. The address may be left out.", "Record That It Is Out", "release-out\n$name\n"))
+        return
+    }
+
+    let top: Vec<plasma.View> = []
+    if r.out != "" {
+        top.push(verdict(true, "Out since ${day(r.out)}", "Recorded by ${r.out_by}. It no longer changes."))
+        for l in r.links { top.push(.Rich { words: [plasma.Words { text: l.clone(), link: l.clone() }], style: .Body, color: .Label }) }
+    } else if p.ready() { top.push(verdict(true, "Ready", "Every ticket is in it, every test passed, and what it requires is in range.")) } else {
+        top.push(verdict(false, "Not ready", "${count(p.lacks.len(), "thing is", "things are")} missing:"))
+        for l in p.lacks { top.push(.Row { space: .Snug, items: [.Image { symbol: .Circle, color: .Secondary, spoken: .Says { text: "Missing" } }, plasma.text(titled(l), .Body)] }) }
+    }
+    if r.about != "" { top.push(plasma.text(r.about, .Body)) }
+    top.push(plasma.note("Made ${moment(r.created)} by ${r.by}"))
+    refused(m, mut top)
+    if r.out == "" {
+        let can: Vec<plasma.View> = [.Press { button: plasma.Button.new(if r.about == "" { "Say What Is New" } else { "Change What Is New" }, to_release("${release_sub(r)}/about")) }]
+        if p.ready() { can.push(.Press { button: plasma.Button.new("It Is Out", to_release("${release_sub(r)}/out")) }) }
+        can.push(.Press { button: plasma.Button.destructive("Remove Release…", mark_msg("release-remove\n$name\n"), plasma.Confirmation.new("Remove this release?", "Its tickets and their results stay, and can go into another release.", "Remove")) })
+        top.push(.Row { space: .Regular, items: can })
+    }
+    if r.out != "" { top.push(promote_link("release:$name")) }
+    s.body.push(.Column { space: .Snug, items: top })
+
+    for t in m.turns { if t.app == r.of && t.release == r.version && r.out == "" { release_turn(t, mut s.body) } }
+
+    let tests: Vec<plasma.View> = []
+    if r.commit == "" {
+        tests.push(plasma.text("Not tested yet", .Headline))
+        tests.push(plasma.note("An agent tests it: ask one to call start_run with release ${r.version}. Every regression test and benchmark then runs at one commit of the main branch, in its turn on that machine."))
+    } else {
+        tests.push(plasma.text("${p.passed} of ${count(p.total, "test", "tests")} passed", .Headline))
+        tests.push(plasma.note("At ${short(r.commit)}${if r.message == "" { "" } else { ", ${headline(r.message)}" }}. Only results at this commit count."))
+        for x in p.failed { tests.push(lacking(x, if x.why == "" { "Failed" } else { "Failed: ${x.why}" }, State.Failing)) }
+        // Hundreds of these would hide those that failed.
+        for i in 0..std.num.min(p.left.len(), LEFT_SHOWN) { tests.push(lacking(p.left[i], "Hasn't run at this commit", State.Untested)) }
+        if p.left.len() > LEFT_SHOWN { tests.push(plasma.note("And ${p.left.len() - LEFT_SHOWN} more that haven't run.")) }
+    }
+    s.body.push(.Group { title: "Regression Tests", items: tests })
+
+    if p.gauges.len() > 0 {
+        let items: Vec<plasma.View> = []
+        for x in p.gauges {
+            let now = if x.value is .Some(v) { "${x.benchmark.reads_in(v, x.unit)}, ${x.benchmark.verdict(v, x.unit)}" } else { "not measured at this commit" }
+            let (symbol, color) = mark(if x.value is .None { State.Untested } else if x.fine() { State.Passing } else { State.Failing })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.value is .None { "no result" } else { x.benchmark.verdict(x.value ?? 0.0, x.unit) } } }, .Column { space: .Tight, items: [
+                plasma.text("${titled(x.benchmark.measure)}: $now", .Body)
+                plasma.note("${if x.required { "Required" } else { "Optional" }} · ${x.benchmark.range()} · ${if x.before is .Some(b) { "before it ${x.benchmark.reads_in(b, x.before_unit)} ${x.before_at}" } else { "nothing before it" }}${if x.machine == "" { "" } else { " · on ${x.machine}" }}")
+            ] }] })
+        }
+        s.body.push(.Group { title: "Benchmarks", items })
+    }
+
+    let inside: Vec<plasma.View> = []
+    for id in r.tickets {
+        let (said, state) = ticket_in(m, r, id)
+        inside.push(member_link(m, id, said, state))
+        if r.out == "" && r.tickets.len() > 1 { inside.push(.Press { button: plasma.Button.new("Take Out", mark_msg("release-without\n$name\n$id")) }) }
+    }
+    s.body.push(.Group { title: count(r.tickets.len(), "Ticket", "Tickets"), items: inside })
+    if r.out != "" { return }
+    let more: Vec<plasma.View> = []
+    for id in m.board.to_release(r.of, m.releases) { more.push(member_link(m, id, "Merged")); more.push(.Press { button: plasma.Button.new("Add", mark_msg("release-with\n$name\n$id")) }) }
+    if more.len() > 0 { s.body.push(.Group { title: "Merged, in No Release Yet", items: more }) }
+}
+const LEFT_SHOWN: u64 = 20
+
+fn lacking(x: garden.core.Lacking, why: str, state: State) -> plasma.View {
+    let (symbol, color) = mark(state)
+    .Row { space: .Snug, items: [.Image { symbol, color, spoken: says(state) }, .Column { space: .Tight, items: [plasma.text(titled(x.name), .Body), plasma.note(if x.file == "" { why.clone() } else { "$why · ${x.file}" })] }] }
+}
+/// Whether a ticket is merged, and in the commit that is tested.
+fn ticket_in(m: Model, r: garden.core.Release, id: str) -> (str, State) {
+    let i = m.board.ticket(id) ?? return ("Gone", State.Untested)
+    if m.board.tickets[i].merged == "" { return ("Not merged", State.Failing) }
+    if r.commit == "" { return ("Merged", State.Passing) }
+    for h in r.holdings { if h.ticket == id { return if h.held { ("In ${short(r.commit)}", State.Passing) } else { ("Not in ${short(r.commit)}: ${h.why}", State.Failing) } } }
+    ("Merged, but not looked for in ${short(r.commit)} yet", State.Untested)
+}
+/// How far a release's tests are while they run.
+fn release_turn(t: garden.core.Turn, mut to: Vec<plasma.View>) {
+    let (over, bad): (u64, u64) = (0, 0)
+    for x in t.live.tests { if x.state == "passed" || x.state == "failed" || x.state == "skipped" { over += 1 }; if x.state == "failed" { bad += 1 } }
+    let of = t.live.tests.len()
+    let items: Vec<plasma.View> = []
+    if of == 0 { items.push(plasma.text("It has its turn, or waits for it", .Body)) } else {
+        let says = "$over of $of${if bad == 0 { "" } else { ", $bad failed" }}"
+        items.push(.Meter { label: "Tests that ended", value: over.to_f64(), most: of.to_f64(), reads: says, color: if bad == 0 { .Accent } else { .Bad } })
+        if t.live.test() is .Some(n) { if t.live.tests[n].state == "running" { items.push(plasma.text("Now: ${t.live.tests[n].name}", .Body)) } }
+    }
+    items.push(plasma.note("By ${t.agent} on ${t.machine}, at ${short(t.commit)}"))
+    items.push(.Link { title: "Queues", note: "Every machine and whose turn it is", symbol: .Desktop, color: .Accent, spoken: .Decorative, message: plasma.Msg { kind: VIEW, arg: QUEUES } })
+    to.push(.Group { title: "Testing Now", items })
+}
+/// Which release a ticket is in, on its page.
+fn ticket_release(m: Model, t: garden.core.Ticket, mut to: Vec<plasma.View>) {
+    let r = garden.core.release_of(m.releases, t.id) ?? { return }
+    let (word, state) = release_state(r, stands_here(m, r))
+    let (symbol, color) = mark(state)
+    to.push(.Group { title: "Release", items: [.Link { title: "${app_name(m, r.of)} ${r.version}", note: word.clone(), symbol, color, spoken: .Says { text: word.clone() }, message: to_release(release_sub(r)) }] })
+}
+
+fn with_releases() -> Model {
+    let m = with_numbers()
+    for (id, merged) in [("a", "2027-01-01T10:00:00Z"), ("b", "2027-01-01T11:00:00Z"), ("c", "2027-01-01T12:00:00Z")] { m.board.tickets.push(garden.core.Ticket { id: id.clone(), name: "Ticket $id", app: "shop", merged: merged.clone() }) }
+    let pay = garden.core.Test { id: "1", app: "shop", name: "People pay", file: "buy.robot", tags: ["case:shop/buy/pay"] }
+    m.releases = [
+        garden.core.Release { released: "shop/1.0.0", of: "shop", version: "1.0.0", tickets: ["a"], created: "2027-01-01T10:30:00Z", by: "Joe", commit: "abcdef0", out: "2027-01-01T11:00:00Z", out_by: "Joe", links: ["https://example.com/shop"], report: .Some(garden.core.Report { total: 1, passed: 1 }) }
+        garden.core.Release { released: "shop/1.1.0", of: "shop", version: "1.1.0", tickets: ["b"], created: "2027-01-01T11:30:00Z", by: "Joe", commit: "abcdef1", holdings: [garden.core.Holding { ticket: "b", held: true }], listed: [pay.clone()] }
+    ]
+    m
+}
+fn go_release(mut m: Model, sub: str) -> str { on(mut m, to_release(sub)); "${draw(m)}" }
+
+test "releases are listed newest first, and every page passes Plasma's audit and leads to itself" {
+    let m = with_releases()
+    on(mut m, plasma.Msg { kind: VIEW, arg: RELEASES })
+    let said = told(m)
+    assert m.path() == "releases" && draw(m).tab == RELEASES && (said.find("1.1.0") ?? 9999999) < (said.find("1.0.0") ?? 0)
+    assert said.contains("1 merged ticket is in no release yet")
+    for sub in release_pages(m) {
+        on(mut m, to_release(sub))
+        assert m.at_release == sub && m.path() == "releases$sub" && m.here() == to_release(sub)
+        assert plasma.audit(draw(m)).is_empty()
+        let n = with_releases()
+        n.go(m.path())
+        assert n.at_release == sub
+    }
+    m.go("releases/shop/9.9.9")
+    assert m.view == RELEASES && m.at_release == ""
+}
+
+test "a release's page says what is missing, and one that is out offers no change" {
+    let m = with_releases()
+    let said = go_release(mut m, "/shop/1.1.0")
+    assert said.contains("Not ready") && said.contains("1 test hasn't run at abcdef1") && said.contains("In abcdef1") && !said.contains("It Is Out")
+    assert m.marks(mark_msg("release-with\nshop/1.1.0\nc"), "") == .Some("release-with\nshop/1.1.0\nc\n")
+    m.turns = [garden.core.Turn { id: "t", app: "shop", machine: "mac", agent: "ann", commit: "abcdef1", release: "1.1.0", asked: "2027-01-01T12:00:00Z", live: garden.core.Live { running: true, tests: [garden.core.LiveTest { name: "one", state: "passed" }, garden.core.LiveTest { name: "two", state: "running" }] } }]
+    assert told(m).contains("1 of 2") && told(m).contains("Now: two")
+    let out = go_release(mut m, "/shop/1.0.0")
+    assert out.contains("Out since 2027-01-01") && out.contains("https://example.com/shop") && !out.contains("Take Out") && !out.contains("Say What Is New")
+    m.go("track/b")
+    assert told(m).contains("1.1.0")
+}

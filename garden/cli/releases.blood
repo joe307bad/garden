@@ -1,0 +1,181 @@
+// Releases for agents: merged tickets together, tested at one commit of the main branch. Nothing here publishes anything.
+namespace garden.cli
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct SaveRelease { app: str, version: str, about: Option<str> = .None, tickets: Option<Vec<str>> = .None, agent: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ShowReleases { app: str = "", version: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ReleaseOut { app: str, version: str, links: Vec<str> = [], agent: str = "" }
+
+fn release_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let which = "\"app\":{\"type\":\"string\"},\"version\":{\"type\":\"string\",\"description\":\"such as 1.2.0\"}"
+    [
+        tool("save_release", "Make or change a release", "Puts merged tickets together as a release, or changes one that isn't out. Left out, `tickets` are those that are merged and in no release yet. It only records: nothing is published, tagged or built. To test it, call `start_run` with `release`.",
+            "$which,\"about\":{\"type\":\"string\",\"description\":\"what is new, for people\"},\"tickets\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"all its tickets, by id; this replaces the old list\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"}", "\"app\",\"version\"")?
+        tool("releases", "Look at releases", "Every release, the newest first, and whether it is ready. With `app` and `version`, all of one: its tickets, what keeps it from being ready, the tests that failed, and each benchmark with its range and the number before it.", which, "")?
+        tool("remove_release", "Remove a release", "Removes a release that isn't out, such as one with a wrong version. Its tickets and their results stay, and can go into another release.", which, "\"app\",\"version\"")?
+        tool("release_out", "Say that a release is out", "Records that a release was published, with links to where people get it. Only one that is ready can be out, and then it no longer changes. Call it after a person published it: this publishes nothing.",
+            "$which,\"links\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"https addresses\"},\"agent\":{\"type\":\"string\",\"description\":\"who you are, as people should see it\"}", "\"app\",\"version\"")?
+    ]
+}
+
+fn release_named(all: Vec<garden.core.Release>, app: str, version: str) -> garden.core.Release fails { garden.core.Invalid } {
+    all[garden.core.release_at(all, garden.core.release_name(app, version)) ?? fail garden.core.Invalid { at: "$app $version", why: "there is no such release: make it with save_release" }].clone()
+}
+fn stands_now(mut book: garden.records.Book, g: garden.core.Board, r: garden.core.Release, all: Vec<garden.core.Release>) -> garden.core.Report needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } { r.stands(g, book.known_tests()?, book.recordings()?, book.numbers()?, all) }
+
+fn release_line(r: garden.core.Release, p: garden.core.Report) -> str {
+    let n = r.tickets.len()
+    "${r.of} ${r.version}: ${if r.out != "" { "out since ${r.out[..std.num.min(10, r.out.len())]}" } else if p.ready() { "ready" } else { "not ready" }}, $n ${if n == 1 { "ticket" } else { "tickets" }}, ${p.passed} of ${p.total} tests passed${if r.commit == "" { "" } else { " at ${short(r.commit)}" }}"
+}
+fn release_text(g: garden.core.Board, r: garden.core.Release, p: garden.core.Report) -> str {
+    let out = "${release_line(r, p)}\n${if r.about == "" { "" } else { "${r.about}\n" }}"
+    if r.out == "" { if p.ready() { out.push("Everything is there. A person publishes it; then record that with release_out.\n") } else { out.push("not ready, because:\n"); for l in p.lacks { out.push("  $l\n") } } }
+    for l in r.links { out.push("$l\n") }
+    out.push("tickets:\n")
+    for t in r.tickets { out.push("  $t${if g.ticket(t) is .Some(i) { ": ${g.tickets[i].name}" } else { "" }}\n") }
+    for x in p.failed { out.push("failed: “${x.name}” in ${x.file}${if x.why == "" { "" } else { ": ${x.why}" }}\n") }
+    for x in p.gauges {
+        let now = if x.value is .Some(v) { "${x.benchmark.reads_in(v, x.unit)}, ${x.benchmark.verdict(v, x.unit)}" } else { "not measured" }
+        out.push("benchmark ${x.case}, ${if x.required { "required" } else { "optional" }}: ${x.benchmark.measure}, $now (${x.benchmark.range()})${if x.before is .Some(b) { "; before, ${x.before_at}: ${x.benchmark.reads_in(b, x.before_unit)}" } else { "" }}\n")
+    }
+    out
+}
+
+fn save_release(argv: Vec<str>, x: SaveRelease) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    try {
+        let (g, all) = (book.board()?, book.releases()?)
+        let r = g.save_release(all, garden.core.ReleaseChange { app: x.app.clone(), version: x.version.clone(), about: x.about.clone(), tickets: x.tickets.clone() }, now(), if x.agent == "" { "an agent" } else { x.agent })?
+        book.keep_release(r)?
+        "Saved. Nothing is published.\n${release_text(g, r, stands_now(mut book, g, r, book.releases()?)?)}"
+    } catch { garden.records.Error { why } => fail garden.core.Invalid { at: "garden", why }, _ => ? }
+}
+fn remove_release(argv: Vec<str>, x: ShowReleases) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    try {
+        let r = release_named(book.releases()?, x.app, x.version)?
+        if r.out != "" { fail garden.core.Invalid { at: x.version.clone(), why: "is out, and stays" } }
+        book.forget_release(r)?
+        "Removed release ${r.version} of ${r.of}. Its tickets are in no release now."
+    } catch { garden.records.Error { why } => fail garden.core.Invalid { at: "garden", why }, _ => ? }
+}
+fn show_releases(argv: Vec<str>, x: ShowReleases) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let book = open(argv)?
+    defer book.close()
+    try {
+        let (g, all) = (book.board()?, garden.core.newest_releases(book.releases()?))
+        if x.version != "" { let r = release_named(all, x.app, x.version)?; return release_text(g, r, stands_now(mut book, g, r, all)?) }
+        let out: str = ""
+        for r in all { if x.app == "" || x.app == r.of { out.push("${release_line(r, stands_now(mut book, g, r, all)?)}\n") } }
+        for a in g.apps {
+            if x.app != "" && x.app != a.id { continue }
+            let n = g.to_release(a.id, all).len()
+            if n > 0 { out.push("${a.id}: $n merged ${if n == 1 { "ticket is" } else { "tickets are" }} in no release yet\n") }
+        }
+        if out == "" { "No releases yet, and no merged tickets for one.".clone() } else { out }
+    } catch { garden.records.Error { why } => fail garden.core.Invalid { at: "garden", why }, _ => ? }
+}
+fn release_out(argv: Vec<str>, x: ReleaseOut) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    try {
+        let (g, all) = (book.board()?, book.releases()?)
+        let r = release_named(all, x.app, x.version)?
+        let done = r.goes_out(stands_now(mut book, g, r, all)?, x.links, now(), if x.agent == "" { "an agent" } else { x.agent })?
+        book.keep_release(done)?
+        "${done.of} ${done.version} is out, and no longer changes."
+    } catch { garden.records.Error { why } => fail garden.core.Invalid { at: "garden", why }, _ => ? }
+}
+
+/// The main branch's newest commit, as its project's own repository has it if that answers: `origin` may be somebody's fork.
+fn main_of(a: garden.core.App, project: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let of = remote_of(project, repo_of(a))
+    if of == "" { of = "origin" }
+    let _ = git(["fetch", "-q", of.clone()], project)
+    for b in ["refs/remotes/$of/HEAD", "refs/remotes/$of/main", "refs/remotes/$of/master", "refs/heads/main", "refs/heads/master"] {
+        let r = git(["rev-parse", "--verify", "-q", "$b^{commit}"], project)
+        if r.code == 0 { return last_line(r.output) }
+    }
+    ""
+}
+
+/// Whether a ticket is in `commit`: what its pull request was merged with or, without one, its branch's newest commit. What
+/// GitHub said before is in `merges`, and so is what it says now. If it can't be asked, the newest commit that Garden knows of counts.
+fn holding(t: garden.core.Ticket, commit: str, project: str, mut merges: Vec<garden.core.Holding>) -> garden.core.Holding needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let h = garden.core.Holding { ticket: t.id.clone() }
+    let silent: str = ""
+    if t.pr != "" {
+        // `why` is the pull request's address here, as a ticket may get another.
+        for m in merges { if m.ticket == t.id && m.why == t.pr { h.commit = m.commit.clone() } }
+        if h.commit == "" {
+            try {
+                let c = garden.team.pull_commits(t.pr, token())?
+                if c.merged == "" { h.why = "its pull request isn't merged"; return h }
+                h.commit = c.merged.clone()
+                merges.push(garden.core.Holding { ticket: t.id.clone(), commit: c.merged.clone(), why: t.pr.clone() })
+            } catch { e => silent = "GitHub didn't say how its pull request was merged (${e.why})" }
+        }
+        if h.commit == "" { if t.head == "" || !is_in(t.head, commit, project) { h.why = silent; return h }; h.commit = t.head.clone() }
+    } else if t.branch != "" {
+        for b in ["refs/remotes/origin/${t.branch}", "refs/heads/${t.branch}"] { if h.commit == "" { let r = git(["rev-parse", "--verify", "-q", "$b^{commit}"], project); if r.code == 0 { h.commit = last_line(r.output) } } }
+        if h.commit == "" { h.commit = t.head.clone() }
+        if h.commit == "" { h.why = "nobody can tell: its branch ${t.branch} is gone, and it has no pull request"; return h }
+    } else { h.why = "nobody can tell: it has neither a pull request nor a branch"; return h }
+    h.held = is_in(h.commit, commit, project)
+    if !h.held { h.why = "it was merged as ${short(h.commit)}, which isn't in there" }
+    h
+}
+
+/// The release that is about to be tested, with the commit to test: the main branch's newest, or one of its others. Looks
+/// whether each ticket is in there, which may ask GitHub about every one: so nothing is held meanwhile that others wait for.
+fn release_looked(argv: Vec<str>, app: str, version: str, commit: str) -> garden.core.Release needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { garden.core.Invalid } {
+    let (g, r) = {
+        let book = open(argv)?
+        defer book.close()
+        try { let g = book.board()?; let a = g.apps[g.app(app) ?? fail garden.core.Invalid { at: app.clone(), why: "there is no such application" }].id.clone(); let r = release_named(book.releases()?, a, version)?; (g, r) } catch { garden.records.Error { why } => fail garden.core.Invalid { at: "release", why }, _ => ? }
+    }
+    if r.out != "" { fail garden.core.Invalid { at: version.clone(), why: "is out already, and no longer changes" } }
+    let a = g.apps[g.app(app) ?? 0].clone()
+    let project = places(a)?.project
+    let main = main_of(a, project)
+    if main == "" { fail garden.core.Invalid { at: project, why: "has no main branch that can be found" } }
+    let at = if commit == "" { main.clone() } else { commit_of(commit, "", project)? }
+    if !is_in(at, main, project) { fail garden.core.Invalid { at: short(at), why: "isn't in the main branch, and a release is tested at a commit that is. No turn was taken" } }
+    if r.commit != at { r.listed = [] }
+    r.commit = at.clone()
+    r.message = last_line(git(["log", "-1", "--format=%s", "--end-of-options", at.clone()], project).output)
+    r.looked = now()
+    r.holdings = []
+    for id in r.tickets {
+        let t = g.tickets[g.ticket(id) ?? { r.holdings.push(garden.core.Holding { ticket: id.clone(), why: "it isn't in Garden any more" }); continue }]
+        r.holdings.push(holding(t, at, project, mut r.merges))
+    }
+    r
+}
+
+/// The release with what was seen of it, or why there is no turn: a ticket isn't in the commit. Nothing but what GitHub said is
+/// kept yet, so a release that is ready at one commit stays so if another is refused or waits for its turn.
+fn release_to_test(mut book: garden.records.Book, seen: garden.core.Release) -> garden.core.Release needs { std.sys.Clock, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
+    let r = release_named(book.releases()?, seen.of, seen.version)?
+    if r.out != "" { fail garden.core.Invalid { at: r.version.clone(), why: "is out already, and no longer changes" } }
+    if r.tickets != seen.tickets { fail garden.core.Invalid { at: "release ${r.version}", why: "got other tickets just now: call start_run again. No turn was taken" } }
+    if r.merges != seen.merges { r.merges = seen.merges.clone(); book.keep_tested(r.tested())? }
+    let now = r.found(seen.tested())
+    let out: Vec<str> = []
+    for h in now.holdings { if !h.held { out.push("${h.ticket}: ${h.why}") } }
+    if !out.is_empty() { fail garden.core.Invalid { at: "release ${r.version}", why: "can't be tested at ${short(now.commit)}, as not every ticket is in it. ${garden.core.joined(out, "; ")}. Choose another commit, or take them out with save_release. No turn was taken" } }
+    now
+}

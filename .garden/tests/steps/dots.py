@@ -76,6 +76,24 @@ class dots:
         self._tell(FIND % (MAC, SAYS % ('NSButton', gate)) + '(void)[(id)[theFound objectAtIndex:%d] performClick:(id)0]; ' % int(line) + WAKE)
 
     @keyword
+    def click_mac_tool(self, label):
+        """A button of the toolbar. Its view is the system's own, so the toolbar is asked for it, not the window's content.
+        It is sent what a click sends: AppKit can't play a click on a toolbar from a debugger."""
+        names = self._tell(NEW % 'w' + 'id all = (id)[(id)[(id)[' + MAC + ' window] toolbar] items]; '
+                           'for (unsigned long i = 0; i < (unsigned long)[all count]; i++) (void)[w addObject:(id)[(id)[all objectAtIndex:i] label]]; ', JOINED).split('|')
+        if label not in names:
+            raise AssertionError('the toolbar has no %s, only %s' % (label, names))
+        self._tell('id one = (id)[(id)[(id)[(id)[' + MAC + ' window] toolbar] items] objectAtIndex:%d]; id v = (id)[one view]; if (!v) v = one; '
+                   '(void)[(id)[v target] performSelector:(SEL)[v action] withObject:v]; ' % names.index(label) + WAKE)
+
+    @keyword
+    def show_on_mac(self, text):
+        """Scrolls the page until the line with this text is at the top, or as near to it as the page goes."""
+        says = '(bool)[v isKindOfClass:(Class)objc_getClass("NSTextField")] && (bool)[(id)[v stringValue] hasPrefix:@"%s"]' % text
+        self._tell(FIND % (MAC, says) + 'id it = (id)[theFound firstObject]; id of = (id)[(id)[it enclosingScrollView] documentView]; '
+                   'struct Two at = (struct Two)[it convertPoint:(struct Two){0, 0} toView:of]; (void)[of scrollPoint:(struct Two){0, at.y - 30}]; ' + WAKE, '(id)[it stringValue]')
+
+    @keyword
     def iphone_buttons(self, ticket):
         """What VoiceOver says for each button of a ticket's line: the line itself, and dots of their own."""
         return self._tell(FIND % (PHONE, SAYS % ('UIButton', ticket)) + LABELS, JOINED).split('|')

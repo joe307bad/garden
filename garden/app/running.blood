@@ -1,0 +1,157 @@
+/// What goes on in a turn: who tests, where and at which commit, and which tickets that helps.
+namespace garden.app
+
+/// Who tests, where, and what of.
+fn run_facts(m: Model, t: garden.core.Turn) -> Vec<plasma.View> {
+    let out: Vec<plasma.View> = [fact("Agent", if t.agent == "" { "Not said" } else { t.agent.clone() }), fact("Machine", t.machine)]
+    for x in m.machines { if x.name == t.machine && x.kind != "" { out.push(fact("Kind", titled(kind_text(x.kind)))) } }
+    if t.branch != "" { out.push(fact("Branch", t.branch)) }
+    if t.commit != "" { out.push(fact("Commit", short(t.commit))) }
+    out
+}
+
+/// The gates of a ticket that a running test counts towards, by name.
+fn gates_for(m: Model, k: garden.core.Ticket, app: str, x: garden.core.LiveTest) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in gates_of(m, k) { if k.counts(app, x, g) { out.push(g.name.clone()) } }
+    out
+}
+
+/// The tickets that the tests of a turn can still bring further, by number, each with the gates that it lacks of those its
+/// tests count towards. Only the tests of the use case `path` count, if it is given; then also a ticket that lacks nothing, with
+/// every gate they count towards.
+fn helped(m: Model, t: garden.core.Turn, path: Option<str>) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for i in 0..m.board.tickets.len() {
+        let k = m.board.tickets[i]
+        if k.app != t.app || k.merged != "" { continue }
+        let (gates, spoilt): (Vec<str>, Vec<str>) = ([], [])
+        for x in t.live.tests {
+            if path is .Some(p) { if !garden.core.among(x.cases(), p) || !garden.core.among(k.cases, p) { continue } }
+            for g in gates_for(m, k, t.app, x) { if !garden.core.among(gates, g) { gates.push(g.clone()) }; if x.state == "failed" || x.state == "skipped" { spoilt.push(g.clone()) } }
+        }
+        if gates.is_empty() { continue }
+        let stands = standing_of(m, i)
+        let missing: Vec<str> = []
+        for g in gates { for y in stands { if y.name == g && !y.passed && !garden.core.among(spoilt, g) { missing.push(g.clone()) } } }
+        if path is .None && missing.is_empty() { continue }
+        out.push((i, garden.core.joined(if path is .None { missing } else { gates }, ", ")))
+    }
+    out
+}
+
+/// A ticket that a run counts for, with the gates, and what is still missing there.
+fn helped_link(m: Model, t: garden.core.Turn, i: u64, gates: str) -> plasma.View {
+    let k = m.board.tickets[i]
+    let missing: u64 = 0
+    for x in standing_of(m, i) { if !x.passed { missing += 1 } }
+    // Results count only at the ticket's own commit.
+    let other = if k.head != "" && t.commit != "" && !same_commit(k.head, t.commit) { ". Its newest commit is ${short(k.head)}, so these results don't count yet" } else { "" }
+    let (symbol, color) = mark(if missing == 0 { State.Passing } else { State.Untested })
+    .Link { title: titled(k.name), note: "$gates · ${if missing == 0 { "all its gates are green" } else { "${count(missing, "gate", "gates")} not green yet" }}$other", symbol, color, spoken: .Says { text: if missing == 0 { "all green" } else { "not all green" } }, message: plasma.Msg { kind: TICKET, arg: i } }
+}
+fn same_commit(a: str, b: str) -> bool { a.starts_with(b) || b.starts_with(a) }
+
+/// The run that goes on in a turn. On the page of a use case, its `path`, the tickets and gates that one counts towards;
+/// elsewhere, and when the run is for no ticket, all those it can bring further.
+fn run_views(m: Model, t: garden.core.Turn, path: Option<str>, mut body: Vec<plasma.View>) {
+    if path is .Some(p) {
+        let items: Vec<plasma.View> = []
+        for (i, gates) in helped(m, t, .Some(p.clone())) { items.push(helped_link(m, t, i, gates)) }
+        if items.is_empty() { items.push(plasma.note("No open ticket has this use case, so this run turns no gate green with it.")) }
+        body.push(.Group { title: "Counts Towards", items })
+    }
+    let items = run_facts(m, t)
+    let (done, of): (u64, u64) = (0, t.live.tests.len())
+    for x in t.live.tests { if x.state != "" && x.state != "running" { done += 1 } }
+    items.push(fact("Tests", "$done of $of done"))
+    let asked: Option<u64> = .None
+    if t.ticket != "" { asked = m.board.ticket(t.ticket) }
+    match asked {
+        .Some(i) => items.push(ticket_link(m, i))
+        .None => items.push(plasma.note(if t.ticket == "" { "This run is for no ticket." } else { "This run is for ${t.ticket}, which isn't here." }))
+    }
+    // What else runs now, as several do at once.
+    let others: Vec<plasma.View> = []
+    for x in t.live.tests {
+        if !t.at_test(x, m.now) { continue }
+        if path is .Some(p) { if garden.core.among(x.cases(), p) { continue } }
+        for tag in x.tags { if tagged(m, t.app, tag) is .Some(at) { others.push(.Link { title: titled(x.name), note: "Running now", symbol: .Play, color: .Accent, spoken: .Decorative, message: part_of(m, number(m, at), RESULTS) }); break } }
+    }
+    for x in others { items.push(x.clone()) }
+    body.push(.Group { title: "This Run", items })
+    if t.ticket == "" {
+        let can: Vec<plasma.View> = []
+        for (i, gates) in helped(m, t, .None) { can.push(helped_link(m, t, i, gates)) }
+        if can.is_empty() { can.push(plasma.note("No open ticket needs these tests.")) }
+        body.push(.Group { title: "Tickets This Run Can Turn Green", items: can })
+    }
+}
+
+/// How far a ticket's own tests are in a turn, on the ticket's page; or that an agent holds the turn for it.
+fn run_here(m: Model, k: garden.core.Ticket, t: garden.core.Turn, mut body: Vec<plasma.View>) {
+    let for_it = t.is_for(k) && t.held(m.now)
+    let s = t.share(k, m.now)
+    if !for_it && (s.total() == 0 || !runs(m, t)) { return }
+    let (symbol, color, said) = live_state(if runs(m, t) { "running" } else { "" })
+    let items: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: said } }, plasma.text(if s.total() == 0 { "None of its tests has begun" } else { s.text() }, .Headline)] }]
+    for x in run_facts(m, t) { items.push(x.clone()) }
+    for x in t.live.tests {
+        if !t.at_test(x, m.now) { continue }
+        for c in x.cases() { if garden.core.among(k.cases, c) { if tagged(m, t.app, "case:$c") is .Some(at) { items.push(.Link { title: titled(x.name), note: "Running now", symbol: .Play, color: .Accent, spoken: .Decorative, message: part_of(m, number(m, at), RESULTS) }); break } } }
+    }
+    body.push(.Group { title: "Tested Now", items })
+}
+
+test "a running use case names the tickets and gates it counts for, and a run for no ticket says so" {
+    let (g, tests) = sample()
+    let m = Model.new(g, tests)
+    m.now = "2026-12-27T13:00:30Z"
+    let case: str = m.board.tickets[0].cases[0].clone()
+    m.board.tickets[0].head = "fffffff"
+    m.turns = [garden.core.Turn { id: "a", machine: "mac", app: "engine", agent: "Claude", branch: "main", commit: "1234567890", asked: "2026-12-27T13:00:00Z", started: "2026-12-27T13:00:01Z"
+        live: garden.core.Live { running: true, at: "2026-12-27T13:00:20Z", tests: [garden.core.LiveTest { name: "it runs", tags: ["AC-1", "case:$case"], state: "running" }, garden.core.LiveTest { name: "second", tags: ["case:$case"] }] } }]
+    // The line on Track turns, though nobody said anything.
+    assert "${draw(m).body}".contains("in progress by Claude")
+    on(mut m, (draw(m).live ?? return assert false).message ?? return assert false)
+    assert m.path() == "$case#results" && plasma.audit(draw(m)) == []
+    let body = "${draw(m).body}"
+    for x in ["Counts Towards", "Scenario passed", "This run is for no ticket", "Tickets This Run Can Turn Green", "Claude", "main", "1234567", "0 of 2 done", "don't count yet"] { assert body.contains(x) }
+    // Before its test begins and after it, the use case still counts for the ticket.
+    for state in ["", "passed"] {
+        let w = m.clone()
+        w.turns[0].live.tests[0].state = state.clone()
+        assert "${draw(w).body}".contains("Scenario passed") && !"${draw(w).body}".contains("No open ticket has this use case")
+    }
+    // Once one of them failed, this run can't turn that gate green any more.
+    let w = m.clone()
+    w.turns[0].live.tests[1].state = "failed"
+    assert helped(w, w.turns[0], .None).is_empty() && helped(w, w.turns[0], .Some(case.clone())).len() == 1
+    // What is recorded counts once its own run is over, though another run of the turn goes on.
+    let o = garden.core.Outcome { passed: true, at: "2026-12-27T13:00:25Z" }
+    w.turns[0].live.runs = [garden.core.LiveRun { id: "r1", running: false, at: "2026-12-27T13:00:10Z" }, garden.core.LiveRun { id: "r2", running: true, at: "2026-12-27T13:00:20Z" }]
+    w.turns[0].live.tests[1].run = "r1"
+    assert handed_in(w, w.turns[0], w.turns[0].live.tests[1], o)
+    w.turns[0].live.tests[1].run = "r2"
+    assert !handed_in(w, w.turns[0], w.turns[0].live.tests[1], o)
+    // A held turn whose machine is gone stops turning by itself, and the page is drawn again then.
+    w.turns[0].live = garden.core.Live {}
+    w.turns[0].beat = "2026-12-27T13:00:00Z"
+    w.now = "2026-12-27T13:01:18Z"
+    assert w.fell_silent(60)
+    // It leads to the ticket, which says how far its tests are.
+    let to: Option<plasma.Msg> = .None
+    for v in draw(m).body { if v is .Sections { body, .. } { for x in body { if x is .Group { title, items } { if title == "Counts Towards" { if items[0] is .Link { message, .. } { to = .Some(message) } } } } } }
+    on(mut m, to ?? return assert false)
+    assert m.path() == "track/go" && "${draw(m).body}".contains("0 passed, 1 running, 1 to come") && plasma.audit(draw(m)) == []
+    // Over: nothing of it is left.
+    m.turns[0].live.running = false
+    assert !"${draw(m).body}".contains("Tested Now")
+    m.go("track")
+    assert !"${draw(m).body}".contains("in progress")
+    // A turn for the ticket shows between tests.
+    m.turns[0].ticket = "go"
+    assert "${draw(m).body}".contains("in progress by Claude")
+    m.go("track/go")
+    assert "${draw(m).body}".contains("Tested Now")
+}

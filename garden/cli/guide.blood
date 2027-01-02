@@ -1,0 +1,88 @@
+/// How an agent takes a ticket through its gates quickly, and which checkout has the commit it tests.
+namespace garden.cli
+
+/// Every agent reads this when it connects, before it calls anything.
+pub const HOW: str = "Garden holds tickets, their acceptance criteria, and what Robot tests proved at which commit. A ticket is done when check_gates says it is through every gate, not before.\n\nFor each ticket: show_ticket, and do what its line `next:` says; again after each step. start_work says which gate you are at.\n\nWhat saves the most time:\n- Before writing tests, try each acceptance criterion by hand once, on every kind of device it names. What is missing shows in a minute then, and in a whole run later.\n- Write one test and run it before you write the next. Outside a turn that needs no Garden; results count only from a turn.\n- Commit and push first, then start_run with the ticket. It finds the commit and the folder that has it, and names the tests that are left. Leave `commit` out rather than typing one.\n- Run the command it gives, or the project's own runner if its tests' README names one, with the same folder for results. Don't run everything for one ticket.\n- Hand in the run's whole folder with add_evidence, then end_run, then edit. A fix is a new commit, and all of the ticket's tests pass again there: collect fixes before the next run.\n- Never stop a run halfway: what it started, such as simulators, stays behind.\n- A slow page or test: measure where the time goes before changing anything. Compare two builds in turns on one device, with nothing else running.\n- Several tickets at once: stack the pull requests, each on the branch of the one before, and get each through its gates before the next begins. A change to a lower one asks for new runs in all above it.\n- Get a ticket through its gates before it is merged. People merge, unless they asked you to.\n- A failure that isn't this ticket's gets a ticket of its own. Say what failed and was run again, even if it passed then."
+
+/// The whole name of a commit, checked in the project's repository. An agent may give the first part, a
+/// branch, or a name it made up, and results filed under that would count for nothing. Outside a
+/// repository nothing can be checked, so what was given stands.
+fn commit_of(given: str, branch: str, project: str) -> str needs { std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    if git(["rev-parse", "--git-dir"], project).code != 0 { return given.clone() }
+    if given != "" {
+        let r = git(["rev-parse", "--verify", "-q", "--end-of-options", "$given^{commit}"], project)
+        if r.code != 0 { fail garden.core.Invalid { at: "commit", why: "there is no commit $given in $project. Leave `commit` out to test the branch's newest one, or fetch it first. No turn was taken" } }
+        return last_line(r.output)
+    }
+    if branch != "" { for b in ["refs/heads/$branch", "refs/remotes/origin/$branch"] {
+        let r = git(["rev-parse", "--verify", "-q", "$b^{commit}"], project)
+        if r.code == 0 { return last_line(r.output) }
+    } }
+    last_line(git(["rev-parse", "HEAD"], project).output)
+}
+
+/// The branch to test for a ticket when none is named: the ticket's own, unless what is checked out here
+/// has all of it already, as the main branch does once it is merged.
+fn branch_of(t: garden.core.Ticket, project: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    if t.branch == "" { return "" }
+    for b in ["refs/heads/${t.branch}", "refs/remotes/origin/${t.branch}"] {
+        let r = git(["rev-parse", "--verify", "-q", "$b^{commit}"], project)
+        if r.code == 0 { return if is_in(last_line(r.output), "HEAD", project) { "" } else { t.branch.clone() } }
+    }
+    ""
+}
+
+/// The folder to test a commit in: this checkout if it is there, or else another one of the same
+/// repository that is. And what an agent must know of it before it runs anything.
+struct Desk { project: str, tests: str, warning: str }
+
+fn desk(p: Places, commit: str) -> Desk needs { std.sys.Process, std.sys.Clock } {
+    let out = Desk { project: p.project.clone(), tests: p.tests.clone(), warning: "" }
+    let here = git(["rev-parse", "HEAD"], p.project)
+    if here.code != 0 { return out }
+    if last_line(here.output) != commit {
+        let top = forward(last_line(git(["rev-parse", "--show-toplevel"], p.project).output))
+        let other: str = ""
+        let folder: str = ""
+        for l in git(["worktree", "list", "--porcelain"], p.project).output.split("\n") {
+            if l.starts_with("worktree ") { folder = forward(l[9..].trim()) }
+            if l.trim() == "HEAD $commit" && other == "" { other = folder.clone() }
+        }
+        if other == "" || !p.tests.starts_with(p.project) || !p.project.starts_with(top) {
+            out.warning = "STOP: ${p.project} is at ${short(last_line(here.output))}, not at ${short(commit)}, and no other checkout is either. What runs there would be recorded for a version it isn't. Check ${short(commit)} out first (`git worktree add --detach FOLDER $commit`), and call start_run again."
+            return out
+        }
+        out.project = "$other${p.project[top.len()..]}"
+        out.tests = "$other${p.tests[top.len()..]}"
+    }
+    let changed: u64 = 0
+    for l in git(["status", "--porcelain", "--untracked-files=no"], out.project).output.split("\n") { if l.trim() != "" { changed += 1 } }
+    if changed > 0 { out.warning = "CAREFUL: $changed file${if changed == 1 { " has" } else { "s have" }} changes in ${out.project} that aren't committed. Results are recorded for ${short(commit)}, which doesn't have them: commit first." }
+    out
+}
+
+/// The names of tests as Robot's options, a line each, for its --argumentfile.
+fn options_of(tests: Vec<garden.core.Test>) -> str {
+    let out: str = ""
+    for x in tests {
+        // `[` first, for the others are written with it.
+        let name = x.name.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+        out.push("--test $name\n")
+    }
+    out
+}
+
+/// The results in a folder: its own output.xml, or one of each folder in it, as a run in several parts leaves them.
+fn outputs_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let own = "$folder/output.xml"
+    if std.sys.Fs.exists(own) catch { _ => false } { return [own] }
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder) catch { _ => return out } { let f = "$folder/${e.name}/output.xml"; if std.sys.Fs.exists(f) catch { _ => false } { out.push(f) } }
+    out.sort()
+    out
+}
+
+test "names of tests are given to Robot as they are" {
+    let x = garden.core.Test { id: "x", app: "shop", name: "Is it [really] 2 * 2?", file: "a.robot" }
+    assert options_of([x]) == "--test Is it [[]really] 2 [*] 2[?]\n"
+}

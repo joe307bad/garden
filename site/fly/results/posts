@@ -1,0 +1,4 @@
+#!/bin/sh
+# `garden posts` for this site's posts, as the user they belong to: a file that root made couldn't be changed by the server.
+# usage: posts people | posts stop NAME | posts resume NAME | posts down ID
+exec su -s /bin/sh -c 'exec garden posts "$@" --data /data/posts' -- posts posts "$@"

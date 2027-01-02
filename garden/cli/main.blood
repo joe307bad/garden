@@ -13,9 +13,12 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
        garden logout                      signs out, and takes the team's data off this machine
        garden teams                       your organizations and teams, and which one this machine shows
        garden teams use TEAM              shows another team here; TEAM is its name or its id. Text that
-                                          the app hasn't saved is only lost with --delete-unsaved
+                                          the app hasn't saved, and files that a team takes from you no
+                                          more, are only lost with --delete-unsaved
        garden sync [--watch]              sends and fetches now, or until stopped
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
+       garden posts ...                   results and releases on a site for everybody with an account there, and
+                                          the server of such a site; alone, it says more
        garden listener FILE               writes the Robot listener that records runs
        garden progress TURN FILE          for that listener: how far the run in FILE has come
        garden update                      installs the newest release, if there is one
@@ -50,17 +53,16 @@ fn login(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
             garden.core.Invalid { at, why } => return complain("$at $why")
             garden.records.Error { why } => return complain("$why${if why.contains("will be deleted") { " If that is what you want: garden login ${argv[1]} --delete-old" } else if why.contains("fingerprint") { " Then: garden login ${argv[1]} --trust FINGERPRINT" } else { "" }}")
         }
+        if has(argv, "--delete-old") { garden.team.agree(mut book, book_path(argv))? }
         std.sys.Stdio.write_out("sign in on this page, and allow Garden:\n  $page\n") ?? ()
-        let from = if book.team()? is .Some(j) { j.team.url.clone() } else { "" }
         // Keycloak wants five seconds between questions.
         loop {
             std.sys.Clock.sleep(std.time.millis(5000))
             // One slow or broken answer doesn't end it while the page can still be used.
-            let done = garden.team.finish(mut book, 10000) catch { garden.records.Error { why } => { if book.signing_in()? is .None { fail garden.records.Error { why } }; false } }
+            let done = garden.team.finish(mut book, book_path(argv), 10000) catch { garden.records.Error { why } => { if book.signing_in()? is .None { fail garden.records.Error { why } }; false } }
             if done { break }
         }
         let h = book.team()? ?? return complain("it didn't sign in")
-        if from != "" && h.team.url != from { garden.team.wipe(book_path(argv)) }
         let news = garden.team.meet(mut book, 10000, 0)?
         std.sys.Stdio.write_out("${signed_in(h.team, book.place()?, book.orgs()?)}: sent ${news.sent}, received ${news.received}\n") ?? ()
         if news.trouble != "" { return complain(news.trouble) }
@@ -86,11 +88,27 @@ fn logout(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, 
     let left = try {
         let book = open(argv)?
         defer book.close()
-        if garden.app.unsaved(garden.team.drafts(book_path(argv)), book.board()?) == "" { "" } else { let _ = garden.team.meet(mut book, 4000, 0)?; garden.team.lost(mut book, book_path(argv))? }
+        if !garden.team.alone_here(mut book, book_path(argv))? { "" } else {
+            let _ = garden.team.meet(mut book, 4000, 0)?
+            let _ = garden.team.send_waiting(mut book, book_path(argv), 60)
+            garden.team.tidy_attachments(mut book, book_path(argv), 10)
+            if garden.team.alone_here(mut book, book_path(argv))? { garden.team.lost(mut book, book_path(argv))? } else { "" }
+        }
     } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
-    if left != "" { return complain("${left.trim()} Save it in the app first, or leave it behind: garden logout --anyway") }
-    let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
-    if done.changed { std.sys.Stdio.write_out("signed out\n") ?? (); 0 } else { complain("${done.why}. To leave it behind: garden logout --anyway") }
+    if left != "" { return complain("${left.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
+    // Something may be added in between. Then it only asks, as the app does, and may have been sent by now: once more, if so.
+    for _ in 0..3 {
+        let done = garden.team.act(book_path(argv), garden.app.SIGNOUT, "")
+        if !done.changed { return complain("${done.why}. To leave it behind: garden logout --anyway") }
+        let (out, asks) = try {
+            let book = open(argv)?
+            defer book.close()
+            if book.team()? is .None { (true, "") } else { let _ = garden.team.act(book_path(argv), garden.app.DECLINE, ""); (false, garden.team.lost(mut book, book_path(argv))?) }
+        } catch { garden.core.Invalid { at, why } => return complain("$at $why"), garden.records.Error { why } => return complain(why) }
+        if out { std.sys.Stdio.write_out("signed out\n") ?? (); return 0 }
+        if asks != "" { return complain("${asks.trim()} Save it in the app or wait until it is sent, or leave it behind: garden logout --anyway") }
+    }
+    complain("something is being added here all the time; try again")
 }
 
 /// Lists the person's organizations and teams, or, with `use TEAM`, shows another of them on this machine.
@@ -104,7 +122,8 @@ fn teams(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
         if all.user == "" { return complain("this server knows no organizations") }
         if argv.len() >= 3 && argv[1] == "use" {
             let to = all.choose(argv[2])?
-            garden.team.show_team(mut book, book_path(argv), to, has(argv, "--delete-unsaved")) catch { e => return complain("${e.why}${if e.why.contains("lost for good") { ", or leave it behind: garden teams use '${argv[2]}' --delete-unsaved" } else { "" }}") }
+            let seen = garden.team.alone(mut book, book_path(argv), book.board()?)?
+            garden.team.show_team(mut book, book_path(argv), to, has(argv, "--delete-unsaved"), seen) catch { e => return complain("${e.why}${if e.why.contains("lost for good") { ", or leave it behind: garden teams use '${argv[2]}' --delete-unsaved" } else { "" }}") }
             let news = garden.team.meet(mut book, 10000, 0)?
             if news.trouble != "" { return complain("this machine shows ${all.team_name(to)}, but ${news.trouble}") }
         } else if argv.len() > 1 && !argv[1].starts_with("--") { return complain("usage: garden teams [use TEAM [--delete-unsaved]]") }
@@ -152,7 +171,7 @@ fn share(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, s
             let book = garden.records.Book.open(book_path(argv))?
             defer book.close()
             let n = garden.team.meet(mut book, 10000, if watch { 5000 } else { 0 })?
-            if n.joined && n.trouble == "" { files = garden.team.send_waiting(mut book, book_path(argv)) }
+            if n.joined && n.trouble == "" { files = garden.team.send_waiting(mut book, book_path(argv)); garden.team.tidy_attachments(mut book, book_path(argv)) }
             n
         } catch { e => garden.team.News { joined: true, trouble: e.why } }
         if !news.joined { return complain("this machine isn't signed in: garden login ADDRESS") }
@@ -183,12 +202,12 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, 
                 let all = garden.core.standings(g.apps[i], t, garden.core.own_tests(t, known, runs))
                 let n: u64 = 0
                 for s in all { if s.passed { n += 1 } }
-                std.sys.Stdio.write_out("${t.name} (${t.id}): $n of ${all.len()} gates${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, now())}\n") ?? ()
+                std.sys.Stdio.write_out("${t.name} (${t.id}): $n of ${all.len()} gates${all_at_work(g.apps[i], t, garden.core.own_tests(t, known, runs), machines, book.turns()?, now())}\n") ?? ()
             }
             _ => {
                 if argv.len() < 2 { return complain("which one? `garden ticket ID`") }
                 let i = g.ticket(argv[1]) ?? return complain("there is no ticket ${argv[1]}")
-                std.sys.Stdio.write_out(describe_ticket(g, known, runs, i, machines, now())) ?? ()
+                std.sys.Stdio.write_out(describe_ticket(g, known, runs, i, machines, book.turns()?, now())) ?? ()
                 let a = g.apps[g.app(g.tickets[i].app) ?? 0]
                 return if garden.core.all_passed(garden.core.standings(a, g.tickets[i], garden.core.own_tests(g.tickets[i], known, runs))) { 0 } else { 1 }
             }
@@ -198,7 +217,7 @@ fn look(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, 
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } { provide { garden.team.Trust(garden.team.trusted("")) } {
+    provide { std.sys.Host, garden.eyes.Apple } { provide { garden.team.Trust(garden.team.trusted("")), garden.eyes.Eyes } {
         let argv = std.os.args()
         // Opened by the Mac app, as its updater: nobody passes it any words.
         if argv.is_empty() && own_app() is .Some(_) { return update() }
@@ -214,6 +233,7 @@ pub fn main() -> u8 {
             "sync" => return share(argv)
             "join" => return join(argv)
             "plans" => return plans(argv)
+            "posts" => return posts(argv)
             "login" => return login(argv)
             "logout" => return logout(argv)
             "teams" => return teams(argv)
@@ -234,6 +254,8 @@ const NO_TURN: u8 = 3
 
 /// Keeps how far a run has come with its turn, and tells the team. A turn that has ended stays so.
 fn progress(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    // What a runner may say here, for one that could be older or newer than this Garden.
+    if argv.len() == 2 && argv[1] == "--knows" { std.sys.Stdio.write_out("runs\n") ?? (); return 0 }
     if argv.len() < 3 { return complain("usage: garden progress TURN FILE") }
     let live = try { std.json.decode<garden.core.Live>(std.sys.Fs.read_text(argv[2])?)? } catch { _ => return complain("${argv[2]} can't be read") }
     try {
@@ -276,10 +298,8 @@ fn kept_file(argv: Vec<str>, mut book: garden.records.Book, f: garden.core.File,
 
 /// Under the lock, so a turn that is just ending doesn't come back.
 fn keep_progress(argv: Vec<str>, mut book: garden.records.Book, turn: str, live: garden.core.Live) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid, garden.records.Error } {
-    let live = live.clone()
-    live.at = now()
     let held = lock(argv)?
     defer held.release()
-    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = live.clone(); book.put_turn(u)?; return true } }
+    for t in book.turns()? { if t.id == turn { let u = t.clone(); u.live = t.live.with(live, now()); book.put_turn(u)?; return true } }
     false
 }

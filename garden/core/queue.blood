@@ -11,8 +11,12 @@ pub struct Turn {
     /// When its agent last asked for it or handed something in. Empty in a turn of a Garden from
     /// before this was kept: then nobody can tell whether it is used.
     pub heard: str = ""
-    /// The Robot run that goes on in this turn, or the last one that did.
+    /// When the Garden MCP that holds it was last known to run, told every `BEAT` seconds. Empty from an older Garden.
+    pub beat: str = ""
+    /// The Robot runs that go on in this turn, or the last that did.
     pub live: Live = Live {}
+    /// The version of the release that is tested in it: see garden/core/releases.blood.
+    pub release: str = ""
 }
 
 /// One test of a run: its steps as its file has them, and which one it is at, or stopped at.
@@ -22,25 +26,37 @@ pub struct LiveTest { pub name: str, pub tags: Vec<str> = [], pub steps: Vec<str
     /// What was recorded of it so far. A file's `about` is its path in Robot's output, so it is
     /// kept and sent once.
     pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+    /// Which of the turn's runs it is in: a `LiveRun.id`, and the name of its file.
+    pub run: str = "", pub file: str = ""
 }
 /// Every file of a run.
 pub fn Live.files(l: Live) -> Vec<File> { let out: Vec<File> = []; for t in l.tests { for s in t.shots { out.push(s.file.clone()) }; if t.video is .Some(v) { out.push(v.clone()) } }; out }
 
-/// A Robot run as it goes on, told by Garden's listener with every step, and every quarter of a
-/// minute in between. `at` is when it was last heard from.
+/// What runs in a turn as it goes on, told by Garden's listener with every step, and every quarter of a
+/// minute in between. `at` is when it was last heard from. `tests` are those of all its runs: see `Live.with`.
 @derive(Eq, Show, std.Json)
-pub struct Live { pub running: bool = false, pub at: str = "", pub tests: Vec<LiveTest> = [] }
+pub struct Live { pub running: bool = false, pub at: str = "", pub tests: Vec<LiveTest> = [], pub runs: Vec<LiveRun> = [] }
 
-/// The test a run is at: the one that is running, or else the last that ended.
+/// One of several runs in a turn, such as the groups that a project's runner starts side by side. `pid` is its process,
+/// on the turn's machine: when that is gone, so is the run.
+@derive(Eq, Show, std.Json)
+pub struct LiveRun { pub id: str, pub pid: u64 = 0, pub running: bool = false, pub at: str = "" }
+
+/// The test a run is at: the one that is running, or else the last that ended, of the runs that go on if any does.
 pub fn Live.test(l: Live) -> Option<u64> {
     let last: Option<u64> = .None
-    for i in 0..l.tests.len() { if l.tests[i].state == "running" { return .Some(i) }; if l.tests[i].state != "" { last = .Some(i) } }
+    for i in 0..l.tests.len() { if l.over(l.tests[i]) { continue }; if l.tests[i].state == "running" { return .Some(i) }; if l.tests[i].state != "" { last = .Some(i) } }
     last
 }
+
+/// Whether a test is of a run that has ended while another goes on.
+fn Live.over(l: Live, x: LiveTest) -> bool { if l.running { for r in l.runs { if r.id == x.run { return !r.running } } }; false }
 
 /// A machine as the team last heard of it, and how it stood with what applications need.
 @derive(Eq, Show, std.Json)
 pub struct Machine { pub name: str, pub system: str = "", pub at: str = "", pub ready: Vec<Readiness> = []
+    /// A person's own or a cloud agent's: see `machine_kind`.
+    pub kind: str = ""
     /// What the agents on it say they are working on.
     pub working: Vec<Working> = []
 }

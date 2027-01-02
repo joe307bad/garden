@@ -18,6 +18,11 @@ A bad call is explained, and changes nothing
     [Tags]    case:garden/agents/refuse
     Check    check.sh    refuse
 
+A new ticket never takes the place of another one that is called alike
+    [Tags]    case:garden/agents/alike    AC-1    AC-2    AC-3    AC-4
+    ${said}=    Check    check.sh    alike
+    Picture Of    A new ticket never takes the place of another one that is called alike    agents-alike    What the agent is told    ${said}
+
 Several agents work at once without losing anything
     [Tags]    case:garden/agents/together
     Check    check.sh    together
@@ -60,6 +65,18 @@ What an application needs is installed, and what can't be is said before a run s
 An agent in the wrong folder, or on an older branch, wipes no results
     [Tags]    case:garden/agents/wrong
     Check    check.sh    wrong
+
+An agent in another project's folder changes none of an application's tests, and is told where to work
+    [Documentation]    The application was synced from a repository, and names no project. What GitHub says of a pull request counts from any folder.
+    [Tags]    case:garden/agents/elsewhere    AC-1    AC-2    AC-3    AC-4    AC-5
+    ${said}=    Check    check.sh    elsewhere
+    Picture Of    An agent in another project's folder changes none of an application's tests, and is told where to work    gates-elsewhere    What the agent was told, and what everybody sees    ${said}
+
+Robot files in any language are read whole, and their results are recorded
+    [Documentation]    Names, tags, steps and a file's own name in Arabic, French and Japanese. The agent's session goes on.
+    [Tags]    case:garden/evidence/languages    AC-1    AC-2
+    ${said}=    Check    check.sh    languages
+    Picture Of    Robot files in any language are read whole, and their results are recorded    evidence-languages    What everybody sees    ${said}
 
 A Robot run is recorded at its commit, with its pictures, and a failure says why
     [Tags]    case:garden/evidence/record
@@ -106,6 +123,26 @@ A ticket says when main has moved since its tests passed, until main is merged a
 A benchmark is a gate with a number and a limit
     [Tags]    case:garden/gates/number
     Check    check.sh    number
+
+An agent is told how a ticket is done, and what to do next
+    [Tags]    case:garden/guided/next    AC-1    AC-2
+    ${said}=    Check    check.sh    next
+    Picture Of    An agent is told how a ticket is done, and what to do next    guided-next    What the agent is told    ${said}
+
+A turn for a ticket runs only the tests that are left, where its commit is
+    [Tags]    case:garden/guided/left    AC-3
+    ${said}=    Check    check.sh    left
+    Picture Of    A turn for a ticket runs only the tests that are left    guided-left    What the agent is told    ${said}
+
+No result is filed under a commit that isn't there, or that isn't what ran
+    [Tags]    case:garden/guided/commit    AC-4
+    ${said}=    Check    check.sh    commit
+    Picture Of    No result is filed under a commit that isn't there    guided-commit    What the agent is told    ${said}
+
+A run in several parts is handed in as one
+    [Tags]    case:garden/guided/folder    AC-5
+    ${said}=    Check    check.sh    folder
+    Picture Of    A run in several parts is handed in as one    guided-folder    What the agent is told    ${said}
 
 One version of an application runs at a time, and a turn ends with its agent
     [Tags]    case:garden/queue/turns

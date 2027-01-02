@@ -10,11 +10,11 @@ Suite Teardown    Put Devices Away
 *** Test Cases ***
 Every page of the Mac app shows within a tenth of a second
     [Tags]    case:garden/speed/mac
-    Every Page Is Quick    mac    quiet    rounds=20
+    Every Page Is Quick    mac    quiet    rounds=20    benchmark=garden/speed/mac
 
 Every page of the iPhone app shows within a tenth of a second
     [Tags]    case:garden/speed/phone
-    Every Page Is Quick    phone    quiet    rounds=20
+    Every Page Is Quick    phone    quiet    rounds=20    benchmark=garden/speed/phone
 
 On a Mac, Back to the end of 200 tickets shows within a tenth of a second
     [Tags]    case:garden/apps/scroll-mac    AC-7
@@ -64,7 +64,7 @@ A page on an iPhone opens before its pictures, and each appears when it arrives
     Pictures Appear As They Arrive    phone
 
 A row, a dot and a fold on a Mac can be pressed as soon as they show
-    [Tags]    case:garden/speed/mac
+    [Tags]    case:garden/speed/press
     Rows And Dots Lead Somewhere
 
 News shows on a Mac within 10 seconds, and nobody loses their place

@@ -1,0 +1,357 @@
+/// Benchmarks: use cases whose tests measure something. Each has a unit and a range that its numbers should stay in, either
+/// end of which may be open. Every number is kept with its commit, machine and time, much longer than the recordings it came with.
+namespace garden.core
+
+/// What a use case measures, and the range that is fine: from `least` to `most`, both included. `by_hand`: marked in the
+/// app and not in its garden.toml.
+@derive(Eq, Show, std.Json)
+pub struct Benchmark { pub measure: str = "", pub unit: str = "", pub least: Option<f64> = .None, pub most: Option<f64> = .None, pub by_hand: bool = false }
+
+/// What a test measured of one use case, `of` as app/scenario/case.
+@derive(Eq, Show, std.Json)
+pub struct Number { pub of: str, pub value: f64, pub unit: str = "" }
+
+// These rows lie beside the recordings, and each begins with a key no recording has. So a Garden from before there were
+// benchmarks passes over them, and can't drop what it doesn't know when it writes an application or a ticket again.
+
+/// One number that was handed in. `measured` is the use case.
+@derive(Eq, Show, std.Json)
+pub struct Measured {
+    pub measured: str, pub value: f64, pub unit: str = "", pub at: str = "", pub commit: str = "", pub message: str = "", pub branch: str = ""
+    pub machine: str = "", pub agent: str = "", pub kind: str = "", pub robot: str = "", pub passed: bool = true, pub n: u64 = 0, pub recording: str = ""
+}
+pub fn Measured.id(m: Measured) -> str { "number-${m.recording}-${m.n}" }
+/// Whether the use case `marked` is a benchmark, and its range.
+@derive(Eq, Show, std.Json)
+pub struct Marked { pub marked: str, pub benchmark: Option<Benchmark> = .None, pub at: str = "", pub aside: Option<Benchmark> = .None }
+pub fn Marked.id(m: Marked) -> str { "benchmark-${m.marked}" }
+/// The benchmarks that the ticket `required` can't do without.
+@derive(Eq, Show, std.Json)
+pub struct Required { pub required: str, pub cases: Vec<str> = [], pub at: str = "" }
+pub fn Required.id(r: Required) -> str { "required-${r.required}" }
+
+/// A number as people read it: with no more digits than say something.
+pub fn plain(x: f64) -> str {
+    let size = if x < 0.0 { 0.0 - x } else { x }
+    let out = fixed(x, if size >= 100.0 { 0 } else if size >= 10.0 { 1 } else if size >= 1.0 { 2 } else { 3 })
+    if !out.contains(".") { return out }
+    while out.ends_with("0") { out = out[..out.len() - 1].clone() }
+    if out.ends_with(".") { out = out[..out.len() - 1].clone() }
+    if out == "-0" { "0" } else { out }
+}
+/// A limit, with every digit that somebody gave it.
+pub fn exact(x: f64) -> str {
+    let out = fixed(x, 6)
+    while out.ends_with("0") { out = out[..out.len() - 1].clone() }
+    if out.ends_with(".") { out[..out.len() - 1].clone() } else { out }
+}
+pub fn with_unit(text: str, unit: str) -> str { if unit == "" { text.clone() } else { "$text $unit" } }
+
+pub fn Benchmark.holds(b: Benchmark, x: f64) -> bool { !(x < (b.least ?? x)) && !(x > (b.most ?? x)) && x == x }
+pub fn Benchmark.reads(b: Benchmark, x: f64) -> str { with_unit(plain(x), b.unit) }
+/// A number with the unit it was handed in with, which needn't be the benchmark's.
+pub fn Benchmark.reads_in(b: Benchmark, x: f64, unit: str) -> str { with_unit(plain(x), if unit == "" { b.unit } else { unit }) }
+/// Whether a number is in the benchmark's unit. One without a unit is taken to be.
+pub fn Benchmark.same_unit(b: Benchmark, unit: str) -> bool { unit == "" || b.unit == "" || unit == b.unit }
+/// Whether a number is fine: in range, and in the unit that the range is in.
+pub fn Benchmark.fits(b: Benchmark, x: f64, unit: str) -> bool { b.same_unit(unit) && b.holds(x) }
+pub fn Benchmark.verdict(b: Benchmark, x: f64, unit: str) -> str { if !b.same_unit(unit) { "not in ${b.unit}" } else if b.least is .None && b.most is .None { "no range yet" } else if b.holds(x) { "in range" } else { "out of range" } }
+/// The range in words.
+pub fn Benchmark.range(b: Benchmark) -> str {
+    match (b.least, b.most) {
+        (.Some(l), .Some(m)) => with_unit("${exact(l)} to ${exact(m)}", b.unit)
+        (.Some(l), .None) => "at least ${with_unit(exact(l), b.unit)}"
+        (.None, .Some(m)) => "at most ${with_unit(exact(m), b.unit)}"
+        (.None, .None) => "no range yet"
+    }
+}
+/// A limit as somebody typed it; nothing typed leaves it out. A comma counts as the decimal point.
+pub fn limit_of(text: str) -> Option<f64> fails { Invalid } {
+    let t = text.trim().replace(",", ".")
+    if t == "" { return .None }
+    let x = std.num.parse_f64(t) ?? fail bad("range", "“${text.trim()}” isn't a number")
+    if !(x > -1.0e12 && x < 1.0e12) { fail bad("range", "“${text.trim()}” is out of reach") }
+    .Some(x)
+}
+pub fn Benchmark.check(b: Benchmark, at: str) fails { Invalid } {
+    if b.measure.trim() == "" { fail bad(at, "a benchmark says what it measures") }
+    if b.least is .Some(l) { if b.most is .Some(m) { if l > m { fail bad(at, "the range's lower limit, ${exact(l)}, is above its upper one, ${exact(m)}") } } }
+}
+
+/// What an agent changes of a benchmark: what it leaves out stays. `open` names limits to take away, `least` or `most`.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct BenchmarkChange { pub measure: Option<str> = .None, pub unit: Option<str> = .None, pub least: Option<f64> = .None, pub most: Option<f64> = .None, pub open: Vec<str> = [] }
+pub fn Benchmark.changed(b: Benchmark, x: BenchmarkChange, at: str) -> Benchmark fails { Invalid } {
+    let out = b.clone()
+    if x.measure is .Some(v) { out.measure = v.clone() }
+    if x.unit is .Some(v) { out.unit = v.clone() }
+    for o in x.open { if o == "least" { out.least = .None } else if o == "most" { out.most = .None } else { fail bad(at, "`open` names the limits to take away: least or most") } }
+    if x.least is .Some(v) { out.least = .Some(v) }
+    if x.most is .Some(v) { out.most = .Some(v) }
+    out
+}
+
+/// A path with the ids that its use case goes by today.
+pub fn Board.today(g: Board, path: str) -> Option<str> {
+    let at = try { g.find(Path.parse(path)?)? } catch { _ => return .None }
+    if at.case is .None { .None } else { .Some(g.path_of(at)) }
+}
+/// The same within an application, and the path as it is if it names none of its use cases.
+pub fn App.today(a: App, path: str) -> str {
+    for s in a.scenarios { for k in s.cases { if "${a.id}/${s.id}/${k.id}" == path { return path.clone() } } }
+    for s in a.scenarios { for k in s.cases { if is_about("case:$path", a, s, k) { return "${a.id}/${s.id}/${k.id}" } } }
+    path.clone()
+}
+/// Numbers follow the use cases that got other ids.
+pub fn Board.follows(g: Board, all: Vec<Measured>) -> Vec<Measured> {
+    let out = all.clone()
+    for i in 0..out.len() { if g.today(out[i].measured) is .Some(path) { out[i].measured = path } }
+    out
+}
+
+/// A use case by its path, as app/scenario/case, with today's ids or older ones.
+pub fn Board.case_at(g: Board, path: str) -> Option<Case> {
+    let at = try { g.find(Path.parse(path)?)? } catch { _ => return .None }
+    let (s, k) = (at.scenario ?? return .None, at.case ?? return .None)
+    .Some(g.apps[at.app].scenarios[s].cases[k].clone())
+}
+pub fn App.benchmark(a: App, asked: str) -> Option<Benchmark> {
+    let path = a.today(asked)
+    for s in a.scenarios { for k in s.cases { if "${a.id}/${s.id}/${k.id}" == path { return k.benchmark.clone() } } }
+    .None
+}
+pub fn App.benchmarks(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in a.scenarios { for k in s.cases { if k.benchmark is .Some(_) { out.push("${a.id}/${s.id}/${k.id}") } } }
+    out
+}
+
+/// Marks a use case as a benchmark, changes what it measures or its range, or with nothing makes it an ordinary one again.
+pub fn Board.mark(g: Board, path: str, b: Option<Benchmark>) -> Board fails { Invalid } {
+    let out = g.clone()
+    let at = g.find(Path.parse(path)?)?
+    let (s, k) = (at.scenario ?? fail bad(path, "isn't a use case: give app/scenario/case"), at.case ?? fail bad(path, "isn't a use case: give app/scenario/case"))
+    let was = g.apps[at.app].scenarios[s].cases[k].benchmark.clone()
+    if was is .Some(w) {
+        if !w.by_hand {
+            let n = b ?? fail bad(path, "it is a benchmark in the application's garden.toml: change it there")
+            if n.measure != w.measure || n.unit != w.unit { fail bad(path, "what it measures comes from the application's garden.toml: change it there. Its range can be changed here") }
+        }
+    }
+    if b is .Some(n) { n.check(path)? }
+    out.apps[at.app].scenarios[s].cases[k].benchmark = b.clone()
+    out.apps[at.app].scenarios[s].cases[k].aside = .None
+    out
+}
+
+/// The board with what its rows beside the recordings say: they count, as an older Garden may have written the rest.
+pub fn Board.measured_by(g: Board, marks: Vec<Marked>, needs: Vec<Required>) -> Board {
+    let out = g.clone()
+    for m in marks {
+        let at = try { out.find(Path.parse(m.marked)?)? } catch { _ => continue }
+        let (s, k) = (at.scenario ?? continue, at.case ?? continue)
+        out.apps[at.app].scenarios[s].cases[k].benchmark = m.benchmark.clone()
+        out.apps[at.app].scenarios[s].cases[k].aside = m.aside.clone()
+    }
+    for r in needs { for i in 0..out.tickets.len() { if out.tickets[i].id == r.required { out.tickets[i].required = r.cases.clone() } } }
+    // An older Garden may have renamed a use case or taken it from a ticket, and knows nothing of this list.
+    for i in 0..out.tickets.len() {
+        let still: Vec<str> = []
+        for r in out.tickets[i].required { let path = out.today(r) ?? continue; if among(out.tickets[i].cases, path) && !among(still, path) { still.push(path) } }
+        out.tickets[i].required = still
+    }
+    out
+}
+
+/// The use cases of a ticket that are benchmarks, and whether it can't do without each.
+pub fn Ticket.benchmarks(t: Ticket, a: App) -> Vec<(str, Benchmark, bool)> {
+    let out: Vec<(str, Benchmark, bool)> = []
+    for k in t.cases { if a.benchmark(k) is .Some(b) { out.push((k.clone(), b.clone(), among(t.required, k))) } }
+    out
+}
+/// Those of its use cases that its gates wait for: all but the benchmarks that it can do without.
+pub fn Ticket.waited_for(t: Ticket, a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in t.cases { if a.benchmark(k) is .None || among(t.required, k) { out.push(k.clone()) } }
+    out
+}
+/// Whether a test is only for benchmarks, so that a full run leaves it out.
+pub fn App.only_measures(a: App, t: Test) -> bool {
+    let all = t.cases()
+    for k in all { if a.benchmark(k) is .None { return false } }
+    !all.is_empty()
+}
+
+/// What is wrong with a benchmark's numbers from these tests, each at the commit that counts; nothing if they are in range.
+pub fn Benchmark.lacks(b: Benchmark, a: App, path: str, tests: Vec<Test>) -> str {
+    let n: u64 = 0
+    for x in tests { if x.last is .Some(o) { for y in o.numbers {
+        if a.today(y.of) != path { continue }
+        n += 1
+        if !b.same_unit(y.unit) { return "$path measured ${b.reads_in(y.value, y.unit)}, and its unit is ${b.unit}" }
+        if !b.holds(y.value) { return "$path measured ${b.reads(y.value)}, which must be ${b.range()}" }
+    } } }
+    if n == 0 { "$path handed in no number" } else { "" }
+}
+
+/// The numbers in what a test said: a line `benchmark: 87.5 ms`, or `benchmark garden/speed/mac: 87.5 ms` in a test for several
+/// use cases. Those of a use case that isn't the test's own are left out.
+/// Each goes by today's id of its use case.
+pub fn numbers_in(said: Vec<str>, tagged: Vec<str>, a: App = App { id: "" }) -> Vec<Number> {
+    let cases: Vec<str> = []
+    for k in tagged { let now = a.today(k); if !among(cases, now) { cases.push(now) } }
+    let out: Vec<Number> = []
+    for text in said {
+        for line in text.split("\n") {
+            let l = line.trim()
+            if !l.lower().starts_with("benchmark") { continue }
+            let rest = l[9..].clone()
+            let cut = rest.find(":") ?? continue
+            let of = rest[..cut].trim().clone()
+            if cut > 0 && rest.byte(0) != 32 && rest.byte(0) != 58 { continue }
+            if of == "" { if cases.len() != 1 { continue }; of = cases[0].clone() }
+            of = a.today(of)
+            if !among(cases, of) { continue }
+            let value = rest[cut + 1..].trim().clone()
+            let end = value.find(" ") ?? value.len()
+            let x = std.num.parse_f64(value[..end]) ?? continue
+            if !(x > -1.0e15 && x < 1.0e15) { continue }
+            out.push(Number { of, value: x, unit: value[end..].trim().clone() })
+        }
+    }
+    out
+}
+
+/// The numbers of one benchmark from the first to the last, in a line for each machine: results of two machines say
+/// nothing about each other.
+pub fn by_machine(all: Vec<Measured>) -> Vec<(str, Vec<Measured>)> {
+    let out: Vec<(str, Vec<Measured>)> = []
+    let names: Vec<str> = []
+    for m in all { if !among(names, m.machine) { names.push(m.machine.clone()) } }
+    names.sort()
+    for n in names {
+        let mine: Vec<Measured> = []
+        for m in all { if m.machine == n { mine.push(m.clone()) } }
+        mine.sort_by(|a: Measured, b: Measured| -> Ordering { if a.at == b.at { a.n.cmp(b.n) } else { a.at.cmp(b.at) } })
+        out.push((n.clone(), mine))
+    }
+    out
+}
+
+test "a number is read as people write it, and only for the test's own use case" {
+    let one: Vec<str> = ["a/b/c"]
+    assert numbers_in(["benchmark: 87.5 ms", "nothing", "Benchmark: 3"], one) == [Number { of: "a/b/c", value: 87.5, unit: "ms" }, Number { of: "a/b/c", value: 3.0 }]
+    assert numbers_in(["benchmark a/b/c: 1.5 MB", "benchmark a/b/z: 2 MB", "benchmarks: 4", "benchmark: fast"], one) == [Number { of: "a/b/c", value: 1.5, unit: "MB" }]
+    assert numbers_in(["benchmark: 1"], ["a/b/c", "a/b/d"]).is_empty()
+    assert plain(87.5) == "87.5" && plain(1234.4) == "1234" && plain(0.25) == "0.25" && plain(2.0) == "2" && exact(0.125) == "0.125" && exact(100.0) == "100"
+}
+
+test "a range holds its limits, and either can be left out" {
+    let b = Benchmark { measure: "Time", unit: "ms", least: limit_of("10")?, most: limit_of(" 99,5 ")? }
+    assert b.holds(10.0) && b.holds(99.5) && !b.holds(9.9) && !b.holds(99.6) && b.range() == "10 to 99.5 ms"
+    b.least = limit_of("")?
+    assert b.holds(-5.0) && b.range() == "at most 99.5 ms"
+    b.most = .None
+    assert b.holds(1.0e9) && b.range() == "no range yet"
+    assert (try limit_of("fast")) is .Err(_) && (try Benchmark { measure: "x", least: .Some(2.0), most: .Some(1.0) }.check("x")) is .Err(_)
+}
+
+test "a ticket waits for a benchmark only if it requires it, and then its number must be in range" {
+    let (a, t) = (App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "pay", name: "Pay" }, Case { id: "quick", name: "Quick" }] }] }, Ticket { id: "t", name: "T", app: "shop", cases: ["shop/buy/pay", "shop/buy/quick"], plan: Plan { criteria: criteria(["It pays"]) } })
+    let g = Board { apps: [a], tickets: [t] }.mark("shop/buy/quick", .Some(Benchmark { measure: "Time to pay", unit: "ms", most: .Some(100.0), by_hand: true }))?
+    let tests: Vec<Test> = [Test { id: "x", app: "shop", name: "Pays", file: "a.robot", tags: ["case:shop/buy/pay"], last: .Some(Outcome { passed: true, commit: "abc1234", at: "1" }) }, Test { id: "y", app: "shop", name: "Is quick", file: "a.robot", tags: ["case:shop/buy/quick"] }]
+    // Without a result.
+    assert standings(g.apps[0], g.tickets[0], tests)[2].passed && g.tickets[0].benchmarks(g.apps[0]) == [("shop/buy/quick", g.apps[0].benchmark("shop/buy/quick") ?? return assert false, false)]
+    assert g.apps[0].only_measures(tests[1]) && !g.apps[0].only_measures(tests[0])
+    assert left_to_run(g.tickets[0], tests, [], [], "abc1234", g.apps[0]).len() == 1
+    let needs = g.save_ticket(TicketChange { id: "t", required: .Some(["shop/buy/quick"]) }, .None)?
+    let (b, u) = (needs.apps[0].clone(), needs.tickets[0].clone())
+    assert standings(b, u, tests)[2].why == "“Is quick” never ran" && left_to_run(u, tests, [], [], "abc1234", b).len() == 2
+    tests[1].last = .Some(Outcome { passed: true, commit: "abc1234", at: "2" })
+    assert standings(b, u, tests)[2].why == "shop/buy/quick handed in no number"
+    tests[1].last = .Some(Outcome { passed: true, commit: "abc1234", at: "2", numbers: [Number { of: "shop/buy/quick", value: 120.0 }] })
+    assert standings(b, u, tests)[2].why == "shop/buy/quick measured 120 ms, which must be at most 100 ms" && standings(g.apps[0], g.tickets[0], tests)[2].passed
+    tests[1].last = .Some(Outcome { passed: true, commit: "abc1234", at: "2", numbers: [Number { of: "shop/buy/quick", value: 100.0 }] })
+    assert standings(b, u, tests)[2].passed
+    // Only a benchmark can be required, and one that the ticket has.
+    assert (try g.save_ticket(TicketChange { id: "t", required: .Some(["shop/buy/pay"]) }, .None)) is .Err(_)
+    assert needs.save_ticket(TicketChange { id: "t", cases: .Some(["shop/buy/pay"]) }, .None)?.tickets[0].required.is_empty()
+    // It keeps its range under another name, and the ticket goes on requiring it.
+    let moved_ = needs.rename(Path.parse("shop/buy/quick")?, "", "fast")?
+    assert moved_.tickets[0].required == ["shop/buy/fast"] && (moved_.apps[0].benchmark("shop/buy/fast") ?? return assert false).most == .Some(100.0)
+    // What an older Garden wrote again without them is put right by the rows beside it.
+    let old = Board { apps: [App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "pay", name: "Pay" }, Case { id: "quick", name: "Quick" }] }] }], tickets: [Ticket { id: "t", name: "T", app: "shop", cases: ["shop/buy/quick"] }] }
+    let whole = old.measured_by([Marked { marked: "shop/buy/quick", benchmark: g.apps[0].benchmark("shop/buy/quick") }], [Required { required: "t", cases: ["shop/buy/quick"] }])
+    assert whole.apps[0].benchmark("shop/buy/quick") == g.apps[0].benchmark("shop/buy/quick") && whole.tickets[0].required == ["shop/buy/quick"]
+}
+
+test "a garden.toml marks benchmarks, and keeps the range that people set" {
+    let text = "[app]\nid = \"shop\"\nname = \"Shop\"\n[[scenario]]\nid = \"buy\"\nname = \"Buy\"\n[[scenario.case]]\nid = \"quick\"\nname = \"Quick\"\n[[benchmark]]\ncase = \"buy/quick\"\nmeasure = \"Time\"\nunit = \"ms\"\n[[benchmark]]\nname = \"launch\"\nrun = \"x\"\n"
+    let g = Board {}.synced(Project.parse(text)?, Source { repo: "me/shop" }, "1")?
+    let b = g.apps[0].benchmark("shop/buy/quick") ?? return assert false
+    assert b == Benchmark { measure: "Time", unit: "ms" }
+    b.most = .Some(5.0)
+    let set = g.mark("shop/buy/quick", .Some(b.clone()))?
+    assert (set.synced(Project.parse(text)?, Source { repo: "me/shop" }, "2")?.apps[0].benchmark("shop/buy/quick") ?? return assert false).most == .Some(5.0)
+    // What it measures is the file's, as is whether it is one.
+    b.measure = "Speed"
+    assert (try g.mark("shop/buy/quick", .Some(b))) is .Err(_) && (try g.mark("shop/buy/quick", .None)) is .Err(_)
+    assert (try Project.parse(text.replace("buy/quick", "buy/slow"))) is .Err(_)
+    let without = text[..text.find("[[benchmark]]") ?? 0].clone()
+    assert set.synced(Project.parse(without)?, Source { repo: "me/shop" }, "3")?.apps[0].benchmark("shop/buy/quick") is .None
+    let by_hand = Board {}.synced(Project.parse(without)?, Source { repo: "me/shop" }, "1")?.mark("shop/buy/quick", .Some(Benchmark { measure: "Mine", by_hand: true }))?
+    assert by_hand.synced(Project.parse(without)?, Source { repo: "me/shop" }, "2")?.apps[0].benchmark("shop/buy/quick") is .Some(_)
+}
+
+test "a benchmark is left to run until its number is in range, in its own unit, and its gate says so" {
+    let shop = App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "quick", name: "Quick" }] }] }
+    let t = Ticket { id: "t", name: "T", app: "shop", cases: ["shop/buy/quick"], plan: Plan { criteria: criteria(["It is quick"]) } }
+    let g = Board { apps: [shop], tickets: [t] }.mark("shop/buy/quick", .Some(Benchmark { measure: "Time", unit: "ms", most: .Some(100.0), by_hand: true }))?
+    let one = Test { id: "y", app: "shop", name: "Is quick", file: "a.robot", tags: ["case:shop/buy/quick", "AC-1"] }
+    // Nothing that it waits for: not even the tests of its criteria.
+    assert left_to_run(g.tickets[0], [one.clone()], [], [], "abc1234", g.apps[0]).is_empty()
+    g.tickets[0].required = ["shop/buy/quick"]
+    let (a, u) = (g.apps[0].clone(), g.tickets[0].clone())
+    for (value, unit, left, stand) in [(100.0f64, "ms", 0u64, Stand.Passed), (120.0, "ms", 1, Stand.Failed), (3.0, "s", 1, Stand.Failed), (80.0, "", 0, Stand.Passed)] {
+        let ran = one.clone()
+        ran.last = .Some(Outcome { passed: true, commit: "abc1234", at: "2", numbers: [Number { of: "shop/buy/quick", value, unit: unit.clone() }] })
+        assert left_to_run(u, [one.clone()], [ran.clone()], [], "abc1234", a).len() == left
+        assert backings(a, u, [ran.clone()], standings(a, u, [ran]), [])[2].stand == stand
+    }
+    // An older Garden wrote the test again without its numbers: the recording has them.
+    let bare = one.clone()
+    bare.last = .Some(Outcome { passed: true, commit: "abc1234", at: "2" })
+    let run = Recording { id: "r", app: "shop", commit: "abc1234", at: "2", tests: [Ran { test_id: "y", name: "Is quick", passed: true, numbers: [Number { of: "shop/buy/quick", value: 50.0, unit: "ms" }] }] }
+    assert own_tests(u, [bare], [run.clone()])[0].last == .Some(run.outcome(run.tests[0]))
+}
+
+test "a benchmark under another name keeps its numbers, its tests and its place on a ticket" {
+    let shop = App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "quick", name: "Quick" }, Case { id: "pay", name: "Pay" }] }] }
+    let t = Ticket { id: "t", name: "T", app: "shop", cases: ["shop/buy/quick", "shop/buy/pay"], required: ["shop/buy/quick"] }
+    let g = Board { apps: [shop], tickets: [t] }.mark("shop/buy/quick", .Some(Benchmark { measure: "Time", by_hand: true }))?.rename(Path.parse("shop/buy/quick")?, "", "fast")?
+    assert g.follows([Measured { measured: "shop/buy/quick", value: 1.0 }])[0].measured == "shop/buy/fast" && g.apps[0].only_measures(Test { id: "x", app: "shop", name: "x", file: "x", tags: ["case:shop/buy/quick"] })
+    assert numbers_in(["benchmark: 2 ms", "benchmark shop/buy/quick: 3 ms"], ["shop/buy/quick"], g.apps[0]) == [Number { of: "shop/buy/fast", value: 2.0, unit: "ms" }, Number { of: "shop/buy/fast", value: 3.0, unit: "ms" }]
+    // What is beside it in the database still says the old name, and names one that an older Garden took from the ticket.
+    let old = g.measured_by([], [Required { required: "t", cases: ["shop/buy/quick", "shop/buy/pay", "shop/buy/gone"] }])
+    assert old.tickets[0].required == ["shop/buy/fast", "shop/buy/pay"]
+    old.tickets[0].cases = ["shop/buy/pay"]
+    assert old.measured_by([], [Required { required: "t", cases: ["shop/buy/quick"] }]).tickets[0].required.is_empty()
+    // One that is no benchmark any more doesn't keep another from being required.
+    let two = g.mark("shop/buy/pay", .Some(Benchmark { measure: "Time", by_hand: true }))?.mark("shop/buy/fast", .None)?
+    assert two.save_ticket(TicketChange { id: "t", required: .Some(["shop/buy/fast", "shop/buy/pay"]) }, .None)?.tickets[0].required == ["shop/buy/pay"]
+}
+
+test "what an agent leaves out of a benchmark stays, and another branch's file doesn't lose its range" {
+    let b = Benchmark { measure: "Time", unit: "ms", least: .Some(1.0), most: .Some(5.0), by_hand: true }
+    assert b.changed(BenchmarkChange { measure: .Some("Speed") }, "x")? == Benchmark { measure: "Speed", unit: "ms", least: .Some(1.0), most: .Some(5.0), by_hand: true }
+    assert b.changed(BenchmarkChange { most: .Some(9.0), open: ["least"] }, "x")? == Benchmark { measure: "Time", unit: "ms", most: .Some(9.0), by_hand: true }
+    assert (try b.changed(BenchmarkChange { open: ["top"] }, "x")) is .Err(_)
+    let without = "[app]\nid = \"shop\"\nname = \"Shop\"\n[[scenario]]\nid = \"buy\"\nname = \"Buy\"\n[[scenario.case]]\nid = \"quick\"\nname = \"Quick\"\n"
+    let with_ = "$without[[benchmark]]\ncase = \"buy/quick\"\nmeasure = \"Time\"\nunit = \"ms\"\n"
+    let g = Board {}.synced(Project.parse(with_)?, Source { repo: "me/shop" }, "1")?.mark("shop/buy/quick", .Some(Benchmark { measure: "Time", unit: "ms", most: .Some(5.0) }))?
+    let other = g.synced(Project.parse(without)?, Source { repo: "me/shop" }, "2")?
+    assert other.apps[0].benchmark("shop/buy/quick") is .None
+    let again = other.synced(Project.parse(without)?, Source { repo: "me/shop" }, "3")?.synced(Project.parse(with_)?, Source { repo: "me/shop" }, "4")?
+    assert again.apps[0].benchmark("shop/buy/quick") == g.apps[0].benchmark("shop/buy/quick") && again.apps[0].scenarios[0].cases[0].aside is .None
+}

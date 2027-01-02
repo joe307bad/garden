@@ -1,0 +1,121 @@
+/// What is attached to a ticket: screenshots and recordings that show what it is about, under the ticket's texts and
+/// apart from its gates. Each opens on a page of its own, where it is large or plays, and where its note is written.
+namespace garden.app
+
+/// Asks for files to put on ticket `arg`.
+pub const ATTACH: u32 = 70
+/// Files are there: chosen, dropped on the window or pasted. They go on the ticket that is showing.
+pub const GIVEN: u32 = 71
+/// Opens attachment `arg` of the board's.
+pub const ATTACHED: u32 = 72
+/// Keeps what was typed as the note of attachment `arg`; and takes it off its ticket.
+pub const SAVE_NOTE: u32 = 73
+pub const DETACH: u32 = 74
+
+const NOTE: str = "Note"
+/// What may be chosen, in the words of Apple's systems.
+pub const FILE_KINDS: Vec<str> = ["public.image", "public.movie"]
+
+/// Says on the ticket's page why files aren't on it, until the next ones or another page.
+pub fn Model.not_attached(mut m: Model, why: str) { m.unfit = why.clone() }
+
+/// The ticket that files go on: the one that is showing, also from the page of one of its attachments.
+pub fn Model.takes_files(m: Model) -> Option<str> { if m.view == TRACK && !m.editing { if m.ticket is .Some(i) { return .Some(m.board.tickets[i].id.clone()) } }; .None }
+
+/// Which of the board's attachments shows, if one does.
+fn attached_now(m: Model) -> Option<u64> { if m.attached == "" { .None } else { m.board.attachment(m.attached) } }
+
+/// How far it is on its way to the server, in words, or nothing once it is there.
+fn on_its_way(m: Model, a: garden.core.Attachment) -> str {
+    for (name, done, of) in m.sending {
+        if name != a.file.name { continue }
+        if m.team.hub == "" { return "Only on this device" }
+        if m.team.trouble != "" { return "Waiting for the server: it goes there by itself" }
+        return if of == 0 { "Waiting to be sent" } else { "Sending, ${done * 100 / of}%" }
+    }
+    ""
+}
+fn come_from(a: garden.core.Attachment) -> str { "Added${if a.by == "" { "" } else { " by ${a.by}" }}${if a.at == "" { "" } else { " on ${moment(a.at)}" }}" }
+fn called(a: garden.core.Attachment) -> str { if a.note != "" { a.note.split("\n")[0].clone() } else if a.file.about != "" { a.file.about.clone() } else if a.file.is_video() { "Recording" } else { "Screenshot" } }
+
+/// Those of ticket `i`, for its page.
+fn attachments(m: Model, i: u64, mut to: Vec<plasma.View>) requires i < m.board.tickets.len() {
+    let items: Vec<plasma.View> = []
+    for a in m.board.attached(i) {
+        let n = m.board.attachment(a.id()) ?? continue
+        // A recording is fetched when it is opened: it can be a hundred times a picture's size.
+        if !a.file.is_video() { items.push(.Picture { file: kept(m, a.file), spoken: .Says { text: called(a) } }) }
+        let way = on_its_way(m, a)
+        items.push(.Link { title: called(a), note: "${if way == "" { "" } else { "$way  ·  " }}${come_from(a)}", symbol: if a.file.is_video() { .Play } else { .Document }, color: .Accent, spoken: .Says { text: if a.file.is_video() { "a recording" } else { "a picture" } }, message: plasma.Msg { kind: ATTACHED, arg: n } })
+    }
+    if items.is_empty() { items.push(plasma.note("A screenshot or a recording shows what this is about.")) }
+    if m.unfit != "" { items.push(.Text { text: m.unfit.clone(), style: .Callout, color: .Bad }) }
+    items.push(.Press { button: plasma.Button.new("Add a File", plasma.Msg { kind: ATTACH, arg: i }) })
+    to.push(.Group { title: "Attachments", items })
+}
+
+/// The page of attachment `n`.
+fn attachment_page(m: Model, n: u64, mut s: plasma.Screen) requires n < m.board.attachments.len() {
+    let a = m.board.attachments[n]
+    let what = if a.file.is_video() { "Recording" } else { "Screenshot" }
+    s.title = what.clone()
+    if a.file.is_video() { s.body.push(.Video { file: kept(m, a.file), spoken: .Says { text: called(a) } }) } else { s.body.push(.Picture { file: kept(m, a.file), spoken: .Says { text: called(a) } }) }
+    for (name, done, of) in m.sending { if name == a.file.name && of > 0 && m.team.trouble == "" { s.body.push(.Meter { label: "Sending", value: done.to_f64(), most: of.to_f64(), reads: "${done * 100 / of}%", color: .Accent }) } }
+    let way = on_its_way(m, a)
+    let about: Vec<plasma.View> = [plasma.note(come_from(a))]
+    if way != "" { about.push(plasma.note("$way.")) }
+    s.body.push(.Column { space: .Tight, items: about })
+    s.body.push(.Group { title: NOTE, items: [
+        .Field { label: "What it shows, such as the steps to see it", value: a.note.clone(), hint: "Press Pay twice", kind: .Words }
+        .Press { button: plasma.Button.new("Save Note", plasma.Msg { kind: SAVE_NOTE, arg: n }) }
+    ] })
+    s.body.push(.Press { button: plasma.Button.destructive("Remove $what…", plasma.Msg { kind: DETACH, arg: n }, plasma.Confirmation.new("Remove this ${what.lower()}?", "It goes from the ticket, from the server and from everybody's devices.", "Remove")) })
+}
+
+test "a ticket shows what is attached apart from its gates, and each opens on its own page" {
+    let m = sample_open()
+    assert shown_text(m).contains("Attachments") && shown_text(m).contains("Add a File")
+    let id = m.board.tickets[0].id.clone()
+    let before = "${standing_of(m, 0)}"
+    let f = garden.core.File { name: "aaaaaaaaaaaaaaaaaaaaaaaa.png", size: 5, about: "pay.png" }
+    let v = garden.core.File { name: "bbbbbbbbbbbbbbbbbbbbbbbb.mov", size: 9, about: "pay.mov" }
+    m.board = try { m.board.attach(id, f, "", "ann", "2026-12-31T10:00:00Z")?.attach(id, v, "Press Pay twice", "ben", "2026-12-31T11:00:00Z")? } catch { _ => { assert false; return } }
+    let page = shown_text(m)
+    assert page.contains("pay.png") && page.contains("Added by ann on 2026-12-31 10:00 UTC") && page.contains("Press Pay twice")
+    assert "${standing_of(m, 0)}" == before
+    // Only the picture is fetched for the ticket's page.
+    let need = m.files_shown()
+    let names: Vec<str> = []
+    for x in need { names.push(x.name.clone()) }
+    assert garden.core.among(names, f.name) && !garden.core.among(names, v.name)
+    let n = m.board.attachment("$id/bbbbbbbbbbbb") ?? 9
+    on(mut m, plasma.Msg { kind: ATTACHED, arg: n })
+    assert m.path() == "track/$id/bbbbbbbbbbbb" && m.files_shown()[0].name == v.name && m.takes_files() == .Some(id.clone())
+    assert shown_text(m).contains("Remove") && shown_text(m).contains("Press Pay twice")
+    // It is found again by its path, and once it is gone its ticket shows.
+    let other = sample_open()
+    other.board = m.board.clone()
+    other.go(m.path())
+    assert other.here() == m.here()
+    other.board = other.board.detach("$id/bbbbbbbbbbbb") catch { _ => { assert false; return } }
+    other.go(m.path())
+    assert other.path() == "track/$id"
+    on(mut m, plasma.Msg { kind: BACK })
+    assert m.path() == "track/$id"
+}
+
+test "an attachment says where it is until the server has it" {
+    let m = sample_open()
+    let f = garden.core.File { name: "aaaaaaaaaaaaaaaaaaaaaaaa.png", size: 5 }
+    m.board = m.board.attach(m.board.tickets[0].id, f, "", "", "") catch { _ => { assert false; return } }
+    assert !shown_text(m).contains("Waiting") && !shown_text(m).contains("Only on this device")
+    m.sending = [(f.name.clone(), 0, 0)]
+    m.team.hub = ""
+    assert shown_text(m).contains("Only on this device")
+    m.team.hub = "garden.example.com"
+    assert shown_text(m).contains("Waiting to be sent")
+    m.sending = [(f.name.clone(), 3, 12)]
+    assert shown_text(m).contains("Sending, 25%")
+    m.team.trouble = "no answer"
+    assert shown_text(m).contains("Waiting for the server: it goes there by itself")
+}

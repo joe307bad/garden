@@ -1,0 +1,289 @@
+/// Finds what may be private in a text: addresses of machines and people, folders with somebody's name in them, and keys.
+/// It would rather mark something harmless than leave something out, since a person decides about each mark.
+namespace garden.core
+
+/// What was found, as it stands in the text. `kind` is one of `KINDS`.
+@derive(Eq, Show)
+pub struct Hit { pub kind: str, pub text: str }
+
+/// What each kind is called.
+const KINDS: [(str, str); 8] = [("sound", "Sound"), ("ip", "IP address"), ("host", "Host name"), ("email", "E-mail address"), ("home", "Home folder"), ("secret", "Token or key"), ("unread", "Not looked through"), ("finding", "Finding")]
+pub fn kind_words(kind: str) -> str { for (k, w) in KINDS { if k == kind { return w.clone() } }; "Finding" }
+
+/// Endings of host names. Those that are also a file's ending, such as `.sh` and `.md`, or a word that programs put behind a dot, such as `.id` and `.is`, only count in an address with `://`.
+const ENDINGS: [str; 114] = ["com", "net", "org", "io", "dev", "app", "ai", "co", "me", "info", "biz", "cloud", "tech", "site", "online", "xyz", "eu", "us", "uk", "de", "nl", "fr", "ch", "at", "be", "es", "it", "pt", "se", "no", "dk", "fi", "ie", "ca", "au", "nz", "jp", "cn", "in", "br", "mx", "za", "gov", "edu", "mil", "int", "local", "lan", "internal", "intranet", "corp", "home", "localdomain", "arpa", "test", "example", "invalid", "onion", "cz", "ru", "kr", "gr", "tr", "ua", "hu", "ro", "sk", "si", "hr", "bg", "lt", "lv", "lu", "cy", "hk", "sg", "tw", "th", "vn", "ph", "ng", "ke", "eg", "ma", "il", "ae", "sa", "qa", "pk", "bd", "lk", "kz", "ge", "az", "cl", "pe", "ve", "uy", "ec", "tv", "fm", "gg", "im", "li", "su", "asia", "software", "network", "systems", "digital", "solutions", "company", "agency", "shop"]
+/// How keys and tokens of well-known services begin.
+const KEYS: [str; 22] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "sk-", "sk_live_", "sk_test_", "pk_live_", "rk_live_", "xoxb-", "xoxp-", "xoxa-", "xapp-", "AKIA", "ASIA", "AIza", "ya29.", "npm_", "FlyV1"]
+/// Words before a secret that somebody wrote down.
+const NAMES: [str; 18] = ["password", "passwd", "passphrase", "secret", "token", "api key", "api_key", "apikey", "api-key", "passcode", "pwd", "private key", "private_key", "privatekey", "access key", "access_key", "accesskey", "credential"]
+/// Names that a Mac and an iPhone give themselves after the person they belong to.
+const OWNED: [str; 7] = ["s-macbook", "s-iphone", "s-ipad", "s-imac", "s-mac-", "desktop-", "laptop-"]
+
+fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+fn is_letter(b: u8) -> bool { b >= 97 && b <= 122 || b >= 65 && b <= 90 }
+fn is_word(b: u8) -> bool { is_digit(b) || is_letter(b) }
+fn is_hex(b: u8) -> bool { is_digit(b) || b >= 97 && b <= 102 || b >= 65 && b <= 70 }
+fn spot(text: str, what: str) -> Option<u64> { .Some(text.find(what) catch { _ => return .None }) }
+fn last_spot(text: str, what: str) -> Option<u64> { .Some(text.rfind(what) catch { _ => return .None }) }
+fn cut(text: str, from: u64, to: u64) -> str { text[from..to].clone() }
+
+/// The pieces of a text between spaces, quotes and brackets, without the full stop that ends a sentence.
+fn bits(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        let b: u8 = if i < text.len() { text.byte(i) } else { 32 }
+        let ends = b <= 32 || b == 34 || b == 39 || b == 40 || b == 41 || b == 60 || b == 62 || b == 91 || b == 93 || b == 123 || b == 125 || b == 44 || b == 59 || b == 124 || b == 96 || b == 42 || b == 61
+        if !ends { continue }
+        let to = i
+        while to > from && (text.byte(to - 1) == 46 || text.byte(to - 1) == 58 || text.byte(to - 1) == 33 || text.byte(to - 1) == 63) { to -= 1 }
+        if to > from { out.push(cut(text, from, to)) }
+        from = i + 1
+    }
+    out
+}
+
+/// Every IPv4 address in a piece, also within an address or right behind a letter.
+fn ip4_in(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < t.len() {
+        if !is_digit(t.byte(i)) || i > 0 && (is_digit(t.byte(i - 1)) || t.byte(i - 1) == 46) { i += 1; continue }
+        let (at, groups, good): (u64, u64, bool) = (i, 0, true)
+        while at < t.len() && is_digit(t.byte(at)) {
+            let from = at
+            while at < t.len() && is_digit(t.byte(at)) { at += 1 }
+            if at - from > 3 || digits(t, from, at) > 255 { good = false }
+            groups += 1
+            if at + 1 < t.len() && t.byte(at) == 46 && is_digit(t.byte(at + 1)) { at += 1 } else { break }
+        }
+        if good && groups == 4 { out.push(cut(t, i, at)) }
+        i = at + 1
+    }
+    out
+}
+
+/// An IPv6 address at the start of a piece or in square brackets, which were taken off: eight groups, or `::` for some of them.
+fn is_ip6(t: str) -> bool {
+    let (groups, run, gaps): (u64, u64, u64) = (0, 0, 0)
+    let end = t.find("%") ?? t.find("/") ?? t.len()
+    if end < 3 { return false }
+    for i in 0..end {
+        let b = t.byte(i)
+        if b == 58 {
+            if i > 0 && t.byte(i - 1) == 58 { gaps += 1 }
+            if run > 0 { groups += 1 }
+            run = 0
+        } else if is_hex(b) { run += 1; if run > 4 { return false } } else { return false }
+    }
+    if run > 0 { groups += 1 }
+    // `a::b` is a name in a program.
+    let digit = false
+    for i in 0..end { if is_digit(t.byte(i)) { digit = true } }
+    gaps == 1 && (digit || groups > 2) && groups < 8 || gaps == 0 && groups == 8
+}
+
+/// The name of a machine at the start of `t`, up to a port or a path, if it is one.
+fn host_of(t: str, whole: bool) -> str {
+    let end: u64 = 0
+    while end < t.len() && (is_word(t.byte(end)) || t.byte(end) == 45 || t.byte(end) == 46 || t.byte(end) == 95) { end += 1 }
+    while end > 0 && t.byte(end - 1) == 46 { end -= 1 }
+    let h = cut(t, 0, end)
+    let dot = h.rfind(".") ?? return ""
+    let last = h[dot + 1..].lower()
+    if dot == 0 || last.len() < 2 || h.contains("..") { return "" }
+    for i in 0..last.len() { if !is_letter(last.byte(i)) { return "" } }
+    if whole { return h }
+    for e in ENDINGS { if e == last { return h } }
+    ""
+}
+
+/// Whether a piece is long and mixed as only keys are. A commit's 40 signs and a picture's name aren't.
+fn is_random(t: str) -> bool {
+    if t.len() < 32 || t.contains("/") || t.contains(".") { return false }
+    let (small, big, digit, hex): (bool, bool, bool, bool) = (false, false, false, true)
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if !(is_word(b) || b == 45 || b == 95 || b == 43) { return false }
+        if is_digit(b) { digit = true } else if b >= 97 && b <= 122 { small = true } else if b >= 65 && b <= 90 { big = true }
+        if !is_hex(b) { hex = false }
+    }
+    if hex { return t.len() != 40 }
+    small && big && digit
+}
+
+fn secret_in(t: str) -> str {
+    for k in KEYS { if spot(t, k) is .Some(at) { if t.len() - at >= k.len() + 12 && (at == 0 || !is_word(t.byte(at - 1))) { return cut(t, at, t.len()) } } }
+    // A signed token: three parts, the first of which is always the same kind of JSON.
+    if t.starts_with("eyJ") && t.len() > 30 && t.contains(".") { return t.clone() }
+    if is_random(t) { return t.clone() }
+    ""
+}
+
+/// What is written behind `password:` and the like, if it looks like more than a word of a sentence.
+fn named_secrets(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let small = line.lower()
+    for n in NAMES {
+        let from: u64 = 0
+        while spot(small[from..], n) is .Some(rel) {
+            let at = from + rel + n.len()
+            from = at
+            // More of the same name, such as `secret_access_key` and `tokenValue`.
+            while at < line.len() && (is_word(line.byte(at)) || line.byte(at) == 95 || line.byte(at) == 45) { at += 1 }
+            while at < line.len() && (line.byte(at) == 32 || line.byte(at) == 34 || line.byte(at) == 39) { at += 1 }
+            if at >= line.len() || line.byte(at) != 58 && line.byte(at) != 61 { continue }
+            at += 1
+            while at < line.len() && (line.byte(at) == 32 || line.byte(at) == 34 || line.byte(at) == 39 || line.byte(at) == 96) { at += 1 }
+            let end = at
+            while end < line.len() && line.byte(end) > 32 && line.byte(end) != 34 && line.byte(end) != 39 && line.byte(end) != 96 && line.byte(end) != 44 { end += 1 }
+            let value = cut(line, at, end)
+            let plain = true
+            for i in 0..value.len() { if !(value.byte(i) >= 97 && value.byte(i) <= 122) && !(i == 0 && is_letter(value.byte(i))) && !(i + 1 == value.len() && value.byte(i) == 46) { plain = false } }
+            if value.len() >= 12 || value.len() >= 5 && !plain { out.push(value) }
+        }
+    }
+    if spot(small, "bearer ") is .Some(at) { let rest = bits(line[at + 7..]); if !rest.is_empty() { if rest[0].len() >= 12 { out.push(rest[0].clone()) } } }
+    out
+}
+
+/// Every folder with somebody's name in it.
+fn homes_in(t: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for mark in ["/Users/", "/home/", "\\Users\\"] {
+        let from: u64 = 0
+        while spot(t[from..], mark) is .Some(rel) {
+            let at = from + rel
+            let end = at + mark.len()
+            from = end
+            // In the address of a web page, or in a folder of a project, it is only a page's name.
+            if mark == "/home/" && at > 0 && t.byte(0) != 47 && is_word(t.byte(at - 1)) { continue }
+            while end < t.len() && t.byte(end) != 47 && t.byte(end) != 92 && t.byte(end) != 58 { end += 1 }
+            let name = cut(t, at + mark.len(), end)
+            if name != "" && name != "Shared" { out.push(cut(t, at, end)) }
+        }
+    }
+    out
+}
+
+fn add(mut out: Vec<Hit>, kind: str, text: str) {
+    if text == "" { return }
+    for f in out { if f.text == text { return } }
+    out.push(Hit { kind: kind.clone(), text: text.clone() })
+}
+
+/// All that may be private in `text`. `names` are what the team's machines are called, and `known` are hosts that are public
+/// anyway, such as the site's own.
+pub fn private_in(text: str, names: Vec<str>, known: Vec<str>) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for line in text.split("\n") {
+        if spot(line, "-----BEGIN") is .Some(at) { add(mut out, "secret", cut(line, at, line.len()).trim().clone()) }
+        for v in named_secrets(line) { add(mut out, "secret", v) }
+        for t in bits(line) {
+            let key = secret_in(t)
+            if key != "" { add(mut out, "secret", key); continue }
+            for h in homes_in(t) { add(mut out, "home", h) }
+            for ip in ip4_in(t) { add(mut out, "ip", ip) }
+            if is_ip6(t) { add(mut out, "ip", t); continue }
+            let (rest, whole): (str, bool) = if spot(t, "://") is .Some(at) { (cut(t, at + 3, t.len()), true) } else { (t.clone(), false) }
+            // A name and a password before a machine, whatever that is called.
+            if whole { let end = rest.find("/") ?? rest.len(); if last_spot(rest[..end], "@") is .Some(at) { if spot(rest[..at], ":") is .Some(colon) {
+                if colon + 1 < at { add(mut out, "secret", cut(rest, colon + 1, at)) }
+                rest = cut(rest, at + 1, rest.len())
+            } } }
+            if spot(rest, "@") is .Some(at) {
+                let h = host_of(rest[at + 1..], true)
+                if at > 0 && h != "" {
+                    let from = at
+                    while from > 0 && (is_word(rest.byte(from - 1)) || rest.byte(from - 1) == 46 || rest.byte(from - 1) == 45 || rest.byte(from - 1) == 95 || rest.byte(from - 1) == 43) { from -= 1 }
+                    if from < at { add(mut out, "email", "${rest[from..at]}@$h"); continue }
+                }
+                rest = cut(rest, at + 1, rest.len())
+            }
+            let h = host_of(rest, whole)
+            if h != "" && !among(known, h.lower()) { add(mut out, "host", h); continue }
+            let small = t.lower()
+            for o in OWNED { if spot(small, o) is .Some(at) { if (at > 0 || o.starts_with("d") || o.starts_with("l")) && t.len() > o.len() + at { add(mut out, "host", t); break } } }
+        }
+        let small = line.lower()
+        for n in names {
+            if n.len() < 3 { continue }
+            let from: u64 = 0
+            while spot(small[from..], n.lower()) is .Some(rel) {
+                let at = from + rel
+                let end = at + n.lower().len()
+                from = end
+                if (at == 0 || !is_word(small.byte(at - 1))) && (end >= small.len() || !is_word(small.byte(end))) && end <= line.len() { add(mut out, "host", cut(line, at, end)) }
+            }
+        }
+    }
+    out
+}
+
+/// The same for what was read in a picture, where a machine may see a space or a letter that isn't there. What is found stands
+/// for the whole line: that is what gets covered.
+pub fn private_in_picture(line: str, names: Vec<str>, known: Vec<str>) -> Vec<Hit> {
+    let out = private_in(line, names, known)
+    let close = line.clone()
+    for (a, b) in [(" .", "."), (". ", "."), (" :", ":"), (" @", "@"), ("@ ", "@"), (" /", "/"), ("/ ", "/")] { close = close.replace(a, b) }
+    // Letters that are taken for digits, and only between digits and dots.
+    let read: str = ""
+    for i in 0..close.len() {
+        let b = close.byte(i)
+        let near = i > 0 && (is_digit(close.byte(i - 1)) || close.byte(i - 1) == 46) || i + 1 < close.len() && (is_digit(close.byte(i + 1)) || close.byte(i + 1) == 46)
+        if b >= 128 { read.push(if b >= 192 { "?" } else { "" }); continue }
+        read.push(if near && (b == 79 || b == 111) { "0" } else if near && (b == 108 || b == 73) { "1" } else { cut(close, i, i + 1) })
+    }
+    for other in [close, read] {
+        for f in private_in(other, names, known) {
+            let there = false
+            for g in out { if g.kind == f.kind { there = true } }
+            if !there { out.push(f.clone()) }
+        }
+    }
+    out
+}
+
+fn kinds_in(text: str) -> str { let out: Vec<str> = []; for f in private_in(text, [], []) { out.push("${f.kind} ${f.text}") }; joined(out, ", ") }
+
+test "addresses of machines and people are found wherever they stand" {
+    assert kinds_in("It ran on 203.0.113.7, twice.") == "ip 203.0.113.7"
+    assert kinds_in("http://198.51.100.23:8080/admin") == "ip 198.51.100.23"
+    assert kinds_in("at [2001:db8::8a2e:370:7334]:443") == "ip 2001:db8::8a2e:370:7334"
+    assert kinds_in("ssh://deploy@build-7.internal.example:22 and nas.local") == "email deploy@build-7.internal.example, host nas.local"
+    assert kinds_in("See https://wiki.example.sh/page") == "host wiki.example.sh"
+    assert kinds_in("Ask ada.l+test@mail.example, please.") == "email ada.l+test@mail.example"
+    assert kinds_in("Adas-MacBook-Pro was asleep") == "host Adas-MacBook-Pro"
+    assert private_in("It waited for Studio 2.", ["studio 2"], []) == [Hit { kind: "host", text: "Studio 2" }]
+    assert private_in("It waited for the studios.", ["studio"], []) == [] && private_in("https://garden.example.com/posts", [], ["garden.example.com"]) == []
+}
+
+test "folders with a name in them and keys are found" {
+    assert kinds_in("in /Users/ada/Source/shop and `/home/grace`") == "home /Users/ada, home /home/grace"
+    assert kinds_in("C:\\Users\\ada\\shop") == "home \\Users\\ada"
+    assert kinds_in("export KEY=ghp_abcdefghijklmnop0123456789") == "secret ghp_abcdefghijklmnop0123456789"
+    assert kinds_in("password: hunter2!") == "secret hunter2!" && kinds_in("Authorization: Bearer abcdefghijkl1234") == "secret abcdefghijkl1234"
+    assert kinds_in("-----BEGIN PRIVATE KEY-----") == "secret -----BEGIN PRIVATE KEY-----"
+    assert kinds_in("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").starts_with("secret")
+}
+
+test "what hides behind other words is found too" {
+    assert kinds_in("postgres://app:hunter2@localhost:5432/shop") == "secret hunter2"
+    assert kinds_in("redis://:s3cr3t@db1.example.com/0") == "secret s3cr3t, host db1.example.com"
+    assert kinds_in("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY") == "secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    assert kinds_in("{\"secretKey\": \"abc-123-def\"}") == "secret abc-123-def"
+    assert kinds_in("PATH=/usr/bin:/home/ada/bin") == "home /home/ada" && kinds_in("file:///home/ada/x") == "home /home/ada"
+    assert kinds_in("deploy@nas:/home/ada/shop").contains("home /home/ada") && kinds_in("/Users/Shared/x:/Users/ada/y") == "home /Users/ada"
+    assert !kinds_in("https://shop.example/home/start").contains("home ") && kinds_in("src/home/start.ts") == ""
+    assert private_in("The studios were busy, so it ran on studio.", ["studio"], []) == [Hit { kind: "host", text: "studio" }]
+    assert kinds_in("connected to db1.firma.cz") == "host db1.firma.cz" && kinds_in("self.id is m.is") == ""
+}
+
+test "ordinary words, versions, times, files and commits aren't private" {
+    for x in ["Version 1.2.3 took 12:30:45 on 2027-01-01.", "garden.toml, output.xml, setup.sh and README.md", "The token: one for each device", "at 19550e70123456789abcdef0123456789abcdef0", "a::b and std.net.http", "1.2.3.4.5 isn't one, nor is 300.1.1.1", "/Users/Shared/x", "Fine: 3 of 4 (75.5%)", "and/or e.g. this"] { assert kinds_in(x) == "" }
+}
+
+test "a picture is read by a machine, which makes mistakes" {
+    for x in ["Host: 203.0. 113.7", "Host: 2O3.0.113.7", "Host: 203.0.ll3.7"] { assert private_in_picture(x, [], [])[0].kind == "ip" }
+    assert private_in_picture("ada @ mail.example", [], [])[1] == Hit { kind: "email", text: "ada@mail.example" } && private_in_picture("A plain line.", [], []) == []
+}

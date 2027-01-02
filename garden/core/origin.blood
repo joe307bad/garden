@@ -1,0 +1,170 @@
+/// Where a ticket's results come from: who ran its tests, on whose machine, when and at which commit; and whether a gate
+/// that isn't passed has failed, or only has no results at this commit.
+namespace garden.core
+
+/// What kind of machine something ran on, as `Machine.kind` says it: a person's own, or one that a cloud agent was given.
+/// It is empty for results from before this was kept, and then nobody knows.
+pub const OWN: str = "own"
+pub const CLOUD: str = "cloud"
+
+/// What `GARDEN_MACHINE_KIND` says, or what a cloud agent's environment says of itself. `named` answers for a variable.
+pub fn machine_kind(named: str -> str) -> str {
+    let said = named("GARDEN_MACHINE_KIND").trim().lower()
+    if said == OWN || said == CLOUD { return said }
+    for (name, value) in CLOUDS { if named(name).lower() == value { return CLOUD.clone() } }
+    OWN.clone()
+}
+/// Claude Code on the web, GitHub's Codespaces, and GitHub's own machines.
+const CLOUDS: [(str, str); 3] = [("CLAUDE_CODE_REMOTE", "true"), ("CODESPACES", "true"), ("GITHUB_ACTIONS", "true")]
+
+/// How a gate stands, for its looks. `Nothing`: no test of it failed at this commit, but something it needs isn't there,
+/// such as results that are missing or from another commit.
+@derive(Eq, Copy, Show)
+pub enum Stand { Passed, Failed, Nothing }
+
+/// One agent's results on one machine at one commit. `at` is when the newest came in, and `count` how many tests.
+@derive(Eq, Show)
+pub struct Origin { pub agent: str = "", pub machine: str = "", pub kind: str = "", pub at: str = "", pub commit: str = "", pub count: u64 = 0, pub here: bool = false }
+
+/// How a gate stands and where its results come from, those at the ticket's commit first.
+@derive(Eq, Show)
+pub struct Backing { pub gate: str, pub stand: Stand, pub origins: Vec<Origin> = [] }
+
+/// The tests a gate is worked out from: none for one that isn't about tests, and none for a benchmark that the ticket can do without.
+fn tests_of(a: App, t: Ticket, g: Gate, tests: Vec<Test>) -> Vec<Test> {
+    let out: Vec<Test> = []
+    let ids: Vec<str> = []
+    if g.needs == "scenario" || g.needs == "posted" { for k in t.waited_for(a) { for x in of_case(t, k, tests) { if !among(ids, x.id) { ids.push(x.id.clone()); out.push(x.clone()) } } } }
+    if g.needs == "results" || g.needs == "pictures" { for c in t.plan.criteria { for x in proving(t, c, tests) { if !among(ids, x.id) { ids.push(x.id.clone()); out.push(x.clone()) } } } }
+    out
+}
+
+/// What is known of the machine called `name`, for results that don't say it themselves.
+fn kind_there(name: str, machines: Vec<Machine>) -> str { for m in machines { if m.name == name { return m.kind.clone() } }; "" }
+
+fn Origin.add(mut all: Vec<Origin>, o: Origin) {
+    for i in 0..all.len() {
+        let x = all[i].clone()
+        if x.agent != o.agent || x.machine != o.machine || x.commit != o.commit { continue }
+        all[i].count += o.count
+        if o.at > x.at { all[i].at = o.at.clone() }
+        return
+    }
+    all.push(o.clone())
+}
+
+/// The same gates as `standings`, in the same order, which were worked out from the same tests.
+pub fn backings(a: App, t: Ticket, tests: Vec<Test>, stood: Vec<Standing>, machines: Vec<Machine>) -> Vec<Backing> {
+    let all = a.all_gates()
+    for x in t.gates { all.push(x.clone()) }
+    let head = head_of(t, tests)
+    let out: Vec<Backing> = []
+    for n in 0..all.len() {
+        let g = all[n]
+        let passed = n < stood.len() && stood[n].passed
+        let (here, elsewhere): (Vec<Origin>, Vec<Origin>) = ([], [])
+        let failed = false
+        for x in tests_of(a, t, g, tests) {
+            let o = x.last ?? continue
+            let at_head = same(o.commit, head)
+            if at_head && !o.passed { failed = true }
+            let one = Origin { agent: o.agent.clone(), machine: o.machine.clone(), kind: if o.kind != "" { o.kind.clone() } else { kind_there(o.machine, machines) }, at: o.at.clone(), commit: o.commit.clone(), count: 1, here: at_head }
+            if at_head { Origin.add(mut here, one) } else { Origin.add(mut elsewhere, one) }
+        }
+        // A number that is out of range was measured, and keeps the gate from being passed.
+        if g.needs == "scenario" && !passed { for (k, b, must) in t.benchmarks(a) { if must { for x in of_case(t, k, tests) { if x.last is .Some(o) { if same(o.commit, head) { for y in o.numbers { if a.today(y.of) == k && !b.fits(y.value, y.unit) { failed = true } } } } } } } }
+        for e in t.evidence {
+            if e.gate != g.id || g.needs == "posted" { continue }
+            // A number that is out of bounds was measured, and didn't pass.
+            if g.needs == "number" && !passed { failed = true }
+            Origin.add(mut here, Origin { agent: e.agent.clone(), machine: e.machine.clone(), kind: if e.kind != "" { e.kind.clone() } else { kind_there(e.machine, machines) }, at: e.at.clone(), commit: e.commit.clone(), count: 0, here: true })
+        }
+        // Pictures that aren't posted yet: that a test failed is its own gate's to say, and no result of this one.
+        if g.needs == "posted" && !passed { failed = false; here = [] }
+        for x in elsewhere { here.push(x.clone()) }
+        out.push(Backing { gate: g.id.clone(), stand: if passed { .Passed } else if failed { .Failed } else { .Nothing }, origins: here })
+    }
+    out
+}
+
+/// The kinds of machine that results at this commit come from: none, one or both.
+pub fn Backing.kinds(f: Backing) -> Vec<str> { let out: Vec<str> = []; for o in f.origins { if o.here && o.kind != "" && !among(out, o.kind) { out.push(o.kind.clone()) } }; out }
+
+/// An agent that runs a gate's tests or works on it now, and on what kind of machine.
+@derive(Eq, Show)
+pub struct Worker { pub agent: str, pub kind: str = "" }
+
+fn Worker.add(mut all: Vec<Worker>, w: Worker) { for x in all { if x == w { return } }; all.push(w.clone()) }
+
+/// Who works on a ticket's gate now: those who said so, those who hold a turn for the ticket, also between two tests, and,
+/// unless it is `done`, those who run a test of one of its use cases now, whatever their turn is for. Each once.
+pub fn Ticket.at_work(t: Ticket, g: Gate, machines: Vec<Machine>, turns: Vec<Turn>, now: str, done: bool = false) -> Vec<Worker> {
+    let out: Vec<Worker> = []
+    for m in machines { for w in t.workers(g.id, [m.clone()], now) { Worker.add(mut out, Worker { agent: w.clone(), kind: m.kind.clone() }) } }
+    if g.needs == "scenario" || g.needs == "results" || g.needs == "pictures" {
+        for x in turns {
+            let for_it = x.is_for(t) && (x.reporting(now) || x.held(now))
+            if !for_it && !done && t.merged == "" { for y in x.live.tests { if x.at_test(y, now) && t.counts(x.app, y, g) { for_it = true } } }
+            if for_it { Worker.add(mut out, Worker { agent: if x.agent == "" { "an agent" } else { x.agent.clone() }, kind: kind_there(x.machine, machines) }) }
+        }
+    }
+    out
+}
+/// Whether `id` is this ticket's: whole, as it was before it got another name, or its words alone, as agents may say it.
+fn is_ticket(t: Ticket, id: str) -> bool { let (code, words) = parted(t.id); id == t.id || code != "" && (parted(id).0 == code || id == words) }
+
+test "a machine is a person's own unless it is said, or its environment says, that it is a cloud agent's" {
+    assert machine_kind(|n: str| -> str { "" }) == OWN
+    assert machine_kind(|n: str| -> str { if n == "CLAUDE_CODE_REMOTE" { "true" } else { "" } }) == CLOUD
+    assert machine_kind(|n: str| -> str { if n == "GARDEN_MACHINE_KIND" { "own" } else { "true" } }) == OWN
+    assert machine_kind(|n: str| -> str { if n == "GARDEN_MACHINE_KIND" { " Cloud " } else { "" } }) == CLOUD
+    assert machine_kind(|n: str| -> str { if n == "GARDEN_MACHINE_KIND" { "moon" } else { "" } }) == OWN
+}
+
+fn ran(id: str, passed: bool, commit: str, machine: str, kind: str, agent: str, at: str) -> Test {
+    Test { id: id.clone(), app: "a", name: id.clone(), file: "a.robot", tags: ["case:a/s/c"], last: .Some(Outcome { passed, commit: commit.clone(), machine: machine.clone(), kind: kind.clone(), agent: agent.clone(), at: at.clone() }) }
+}
+
+fn looked(a: App, t: Ticket, tests: Vec<Test>, machines: Vec<Machine>) -> Backing { backings(a, t, tests, standings(a, t, tests), machines)[2].clone() }
+
+test "a gate says where its results are from, and failing isn't the same as having none at this commit" {
+    let a = App { id: "a", name: "A" }
+    let t = Ticket { id: "abcd6-go", app: "a", cases: ["a/s/c"], head: "1111111", plan: Plan { criteria: criteria(["It goes"]) } }
+    // Both kinds of machine, each agent by itself, with its newest time.
+    let both = looked(a, t, [ran("1", true, "1111111", "mac", OWN, "Claude", "2026-01-01"), ran("2", true, "1111111", "mac", OWN, "Claude", "2026-01-02"), ran("3", true, "1111111", "box", CLOUD, "Helper", "2026-01-01")], [])
+    assert both.stand == .Passed && both.kinds() == [OWN, CLOUD] && both.origins.len() == 2 && both.origins[0].count == 2 && both.origins[0].at == "2026-01-02" && both.origins[1].agent == "Helper"
+    let failed = looked(a, t, [ran("1", false, "1111111", "mac", OWN, "Claude", "1")], [])
+    assert failed.stand == .Failed && failed.kinds() == [OWN]
+    // The pictures aren't posted: that isn't a failure of theirs.
+    let broken: Vec<Test> = [ran("1", false, "1111111", "mac", OWN, "Claude", "1")]
+    let shots = backings(a, t, broken, standings(a, t, broken), [])[3].clone()
+    assert shots.gate == "shots" && shots.stand == .Nothing && shots.origins == []
+    // From another commit, though it failed there: nothing is known of this one.
+    let old = looked(a, t, [ran("1", false, "2222222", "mac", OWN, "Claude", "1")], [])
+    assert old.stand == .Nothing && old.kinds() == [] && old.origins.len() == 1 && !old.origins[0].here
+    assert looked(a, t, [], []).stand == .Nothing
+    // Some passed and others are missing: nothing failed.
+    assert looked(a, t, [ran("1", true, "1111111", "mac", OWN, "Claude", "1"), ran("2", true, "2222222", "mac", OWN, "Claude", "1")], []).stand == .Nothing
+    // Results from before this was kept: the machine may be known since.
+    let before: Vec<Test> = [ran("1", true, "1111111", "box", "", "", "1")]
+    assert looked(a, t, before.clone(), []).kinds() == [] && looked(a, t, before, [Machine { name: "box", kind: CLOUD }]).kinds() == [CLOUD]
+    // A gate that isn't about tests has no origin.
+    assert backings(a, t, [], standings(a, t, []), [])[0].origins == [] && backings(a, t, [], standings(a, t, []), [])[0].stand == .Passed
+}
+
+test "who runs a ticket's tests is at work on them, without having said so" {
+    let t = Ticket { id: "abcd6-go", app: "a" }
+    let gates = usual_gates()
+    let machines: Vec<Machine> = [Machine { name: "box", kind: CLOUD }, Machine { name: "mac", kind: OWN, working: [Working { ticket: "abcd6-go", gate: "passed", agent: "Claude", at: "2026-12-27T13:00:20Z" }] }]
+    let x = Turn { id: "t", machine: "box", app: "a", ticket: "abcd6-went", agent: "Helper", asked: "1", started: "1", live: Live { running: true, at: "2026-12-27T13:00:20Z" } }
+    let now = "2026-12-27T13:00:30Z"
+    assert t.at_work(gates[2], machines, [x.clone()], now) == [Worker { agent: "Claude", kind: OWN }, Worker { agent: "Helper", kind: CLOUD }]
+    assert t.at_work(gates[0], machines, [x.clone()], now) == []
+    x.ticket = "go"
+    assert t.at_work(gates[2], [], [x.clone()], now) == [Worker { agent: "Helper" }]
+    // Silent for a while, or for another ticket.
+    x.heard = "2026-12-27T13:00:00Z"
+    assert t.at_work(gates[2], [], [x.clone()], "2026-12-27T14:00:30Z") == []
+    x.ticket = "other"
+    assert t.at_work(gates[2], [], [x], now) == []
+}

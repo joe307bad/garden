@@ -8,8 +8,8 @@
 ///     project = "/work/shop"         # a checkout of the project's repository
 ///     tests = "/work/shop-tests"     # and of the tests', if they have one of their own
 ///
-/// Without either, the checkout this agent works in is used if it is the project's repository, and
-/// its tests are in the `tests` folder beside its `garden.toml`, if it has one.
+/// Without either, the checkout this agent works in is used if it is the project's repository, or, when the
+/// team names none, the one that `sync_app` read the application from. Its tests are in the `tests` folder beside its `garden.toml`, if it has one.
 namespace garden.cli
 
 /// How one command went.
@@ -65,6 +65,8 @@ fn machine_name() -> str needs { std.sys.Env } {
     let given = std.os.env("GARDEN_MACHINE") ?? ""
     if given != "" { given } else { host_name() }
 }
+/// Whether it is a person's own or a cloud agent's: see `garden.core.machine_kind`.
+fn kind_here() -> str needs { std.sys.Env } { garden.core.machine_kind(|name: str| -> str { std.os.env(name) ?? "" }) }
 fn system() -> str { match std.os.target() { .MacOs => "mac", .Windows => "windows", _ => "linux" } }
 
 /// The same repository, however its address is written.
@@ -93,21 +95,78 @@ fn overridden(app: str, what: str) -> str needs { std.sys.Env, std.sys.Fs } {
 }
 
 fn top_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { let r = git(["rev-parse", "--show-toplevel"], dir); if r.code == 0 { last_line(r.output) } else { "" } }
+/// An address without who asks: a token in it is nobody else's business.
+fn bare(x: str) -> str {
+    let cut = x.find("://") ?? return x.clone()
+    let rest = x[cut + 3..].clone()
+    let end = rest.find("/") ?? rest.len()
+    let at: u64 = 0
+    for i in 0..end { if rest.byte(i) == 64 { at = i + 1 } }
+    "${x[..cut + 3]}${rest[at..]}"
+}
+/// A repository's owner and name alone. The host before them can be another name for the same one: an SSH alias, or the
+/// proxy that a cloud agent's checkout goes through.
+fn owned(x: str) -> str {
+    let parts: Vec<str> = []
+    for p in repo(bare(x)).split("/") { if p != "" { parts.push(p.clone()) } }
+    let n = parts.len()
+    if n < 2 { garden.core.joined(parts, "/") } else { "${parts[n - 2]}/${parts[n - 1]}" }
+}
+fn called(x: str) -> str { let o = owned(x); let cut = o.find("/") ?? return o; o[cut + 1..].clone() }
+test "a repository is the same one however its address is written, and a token in it isn't told" {
+    for x in ["https://x-access-token:secret@github.com/Example/shop.git", "git@github.com:example/shop.git", "git@github-work:example/shop", "ssh://git@ssh.github.com:443/example/shop.git", "http://local_proxy@127.0.0.1:4711/git/example/shop"] { assert owned(x) == "example/shop" && called(x) == "shop" }
+    assert owned("https://github.com/example/van.git") != owned("https://github.com/example/shop") && owned("https://github.com/other/shop") != "example/shop"
+    assert bare("https://x-access-token:secret@github.com/example/shop.git") == "https://github.com/example/shop.git" && bare("git@github.com:a/b.git") == "git@github.com:a/b.git"
+}
+
+/// By which of its remotes the checkout at `dir` is of this repository, or "". A fork's checkout has the project's own
+/// beside its own; any other remote may be of something this project only uses.
+fn remote_of(dir: str, address: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    if address == "" { return "" }
+    let origin = origin_of(dir)
+    if owned(origin) == owned(address) { return "origin" }
+    for l in git(["remote", "-v"], dir).output.split("\n") {
+        let w = words(l.replace("\t", " "))
+        if w.len() > 1 && owned(w[1]) == owned(address) && (w[0] == "upstream" || called(origin) == called(address)) { return w[0].clone() }
+    }
+    ""
+}
+fn is_of(dir: str, address: str) -> bool needs { std.sys.Process, std.sys.Clock } { remote_of(dir, address) != "" }
+/// Whether the checkout's own garden.toml is this application's: GitHub goes on knowing a renamed repository by its old
+/// name, and so do the checkouts made before.
+fn says_it_is(dir: str, a: garden.core.App) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$dir/${list_of(a)}") catch { _ => return false }
+    try { garden.core.Project.parse(text)?.id == a.id } catch { _ => false }
+}
+/// The repository an application's checkout has to be of: what the team says, or where its garden.toml was read, or "".
+fn repo_of(a: garden.core.App) -> str {
+    if a.project.git != "" { return a.project.git.clone() }
+    // A garden.toml that is kept with the tests says nothing of where the project is.
+    if a.source is .Some(s) { let at = "https://github.com/${s.repo}"; if s.repo != "" && (a.tests.git == "" || owned(at) != owned(a.tests.git)) { return at } }
+    ""
+}
 fn origin_of(dir: str) -> str needs { std.sys.Process, std.sys.Clock } { last_line(git(["remote", "get-url", "origin"], dir).output) }
 
 fn within(top: str, folder: str) -> str { if folder == "" { top.clone() } else { "$top/$folder" } }
 
-pub fn places(a: garden.core.App) -> Places needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
-    let here = top_of(".")
-    let project = overridden(a.id, "project")
-    if project == "" {
-        if here == "" { fail garden.core.Invalid { at: a.id.clone(), why: "this folder isn't a git checkout; work in a checkout of ${if a.project.git == "" { "its project" } else { a.project.git }}, or set ${env_name(a.id, "PROJECT")}" } }
-        if a.project.git != "" && !same_repo(origin_of(here), a.project.git) { fail garden.core.Invalid { at: a.id.clone(), why: "this checkout is of ${origin_of(here)}, not ${a.project.git}; set ${env_name(a.id, "PROJECT")} to a checkout of it" } }
-        project = here
+/// The checkout of its project, from its top.
+fn checkout_of(a: garden.core.App) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let given = overridden(a.id, "project")
+    if given != "" { return given }
+    let (here, repo) = (top_of("."), repo_of(a))
+    if here == "" { fail garden.core.Invalid { at: a.id.clone(), why: "this folder isn't a git checkout; work in a checkout of ${if repo == "" { "its project" } else { repo }}, or set ${env_name(a.id, "PROJECT")}" } }
+    if repo != "" && !is_of(here, repo) && !says_it_is(here, a) {
+        let origin = origin_of(here)
+        fail garden.core.Invalid { at: a.id.clone(), why: "this checkout is of ${if origin == "" { "no repository that can be told" } else { bare(origin) }}, not $repo; work in a checkout of that, or set ${env_name(a.id, "PROJECT")} to one" }
     }
+    here
+}
+
+pub fn places(a: garden.core.App) -> Places needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { garden.core.Invalid } {
+    let project = checkout_of(a)?
     let tests = overridden(a.id, "tests")
     if tests == "" {
-        if a.tests.git == "" || same_repo(a.tests.git, a.project.git) || same_repo(a.tests.git, origin_of(project)) { tests = project.clone() } else {
+        if a.tests.git == "" || same_repo(a.tests.git, repo_of(a)) || is_of(project, a.tests.git) { tests = project.clone() } else {
             // A checkout of the tests' repository beside the project's.
             let name = std.path.file_name(a.tests.git.replace(".git", "")) ?? ""
             let beside = "${std.path.parent(project) ?? "."}/$name"
@@ -181,6 +240,15 @@ test "each product's tests are beside its own garden.toml" {
     assert kept_in(list_of(garden.core.App { id: "a", name: "A" })) == ".garden/tests"
     let till = garden.core.App { id: "till", name: "Till", source: .Some(garden.core.Source { file: ".garden/till/garden.toml" }) }
     assert kept_in(list_of(till)) == ".garden/till/tests" && kept_in("garden.toml") == "tests"
+}
+
+test "without a repository of its own, an application is where its garden.toml was read" {
+    let a = garden.core.App { id: "a", name: "A" }
+    assert repo_of(a) == ""
+    a.source = .Some(garden.core.Source { repo: "o/r" })
+    assert same_repo(repo_of(a), "git@github.com:o/r.git") && !same_repo(repo_of(a), "https://github.com/o/s")
+    a.project.git = "https://github.com/o/s.git"
+    assert same_repo(repo_of(a), "https://github.com/o/s")
 }
 
 test "a repository is the same however its address is written" {

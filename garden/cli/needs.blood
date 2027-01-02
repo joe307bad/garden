@@ -54,7 +54,7 @@ fn keep_ready(argv: Vec<str>, app: str, x: Prepared) needs { std.sys.Env, std.sy
     defer held.release()
     let book = open(argv)?
     defer book.close()
-    book.diagnosed(garden.core.Machine { name: machine, system: system(), at: now() }, app, x.ready) catch { e => fail sorry(e) }
+    book.diagnosed(garden.core.Machine { name: machine, system: system(), kind: kind_here(), at: now() }, app, x.ready) catch { e => fail sorry(e) }
 }
 
 fn prepared_text(a: garden.core.App, x: Prepared, machine: str) -> str {

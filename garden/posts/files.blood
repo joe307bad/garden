@@ -1,0 +1,182 @@
+/// Pictures and videos before anybody but their owner sees them: written anew, without what a camera or recorder noted in them,
+/// and with parts covered.
+namespace garden.posts
+
+/// The colour of what is covered.
+const COVER: [u8; 4] = [142, 142, 147, 255]
+
+fn is_png(b: [u8]) -> bool { b.len() > 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47 }
+fn is_jpeg(b: [u8]) -> bool { b.len() > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff }
+/// An MP4 or MOV begins with the kind of file it is, or with one of the boxes that old ones begin with.
+fn is_film(b: [u8]) -> bool { if b.len() < 16 { return false }; let n = name_at(b, 4); n == "ftyp" || n == "moov" || n == "wide" || n == "mdat" }
+
+fn drawn(file: str, b: [u8]) -> image.Image fails { No } {
+    let small = file.lower()
+    if small.ends_with(".png") && !is_png(b) || !small.ends_with(".png") && !is_jpeg(b) { fail no(422, "$file isn't the kind of picture its name says") }
+    image.decode(b, image.Caps { max_pixels: PIXELS }) catch {
+        image.Error.PixelLimit { w, h } => fail no(413, "$file has $w by $h dots: at most ${PIXELS / 1_000_000} million are taken")
+        _ => fail no(422, "$file can't be read as a picture")
+    }
+}
+fn written(file: str, i: image.Image) -> Vec<u8> fails { No } {
+    if file.lower().ends_with(".png") { image.png_encode(i) catch { _ => fail no(500, "$file can't be written") } } else { image.jpeg_encode(i, 90) catch { _ => fail no(500, "$file can't be written") } }
+}
+
+/// How a camera held the picture, from a JPEG's notes: 1 for upright, up to 8. The notes go, so the dots have to be turned.
+fn turned(b: [u8]) -> u64 {
+    if !is_jpeg(b) { return 1 }
+    let at: u64 = 2
+    while at + 4 <= b.len() && b[at] == 0xff && b[at + 1] != 0xda {
+        let size = b[at + 2].to_u64() << 8 | b[at + 3].to_u64()
+        let end = at + 2 + size
+        if size < 2 || end > b.len() { return 1 }
+        if b[at + 1] == 0xe1 && size > 16 && name_at(b, at + 4) == "Exif" {
+            let from = at + 10
+            let small = b[from] == 73
+            let first = from + long_at(b, from + 4, small)
+            if first + 2 > end { return 1 }
+            for i in 0..short_at(b, first, small) {
+                let one = first + 2 + i * 12
+                if one + 12 > end { return 1 }
+                if short_at(b, one, small) == 0x112 { let n = short_at(b, one + 8, small); return if n >= 1 && n <= 8 { n } else { 1 } }
+            }
+            return 1
+        }
+        at = end
+    }
+    1
+}
+fn short_at(b: [u8], at: u64, small: bool) -> u64 { if small { b[at + 1].to_u64() << 8 | b[at].to_u64() } else { b[at].to_u64() << 8 | b[at + 1].to_u64() } }
+fn long_at(b: [u8], at: u64, small: bool) -> u64 { if small { short_at(b, at + 2, small) << 16 | short_at(b, at, small) } else { short_at(b, at, small) << 16 | short_at(b, at + 2, small) } }
+/// The picture as people see it, which is also how its text was read and where its marks are.
+fn upright(i: image.Image, turned: u64) -> image.Image {
+    let (w, h) = (i.w.to_u64(), i.h.to_u64())
+    if turned < 2 || i.pixels.len() != w * h * 4 { return i.clone() }
+    let out = i.clone()
+    if turned > 4 { out.w = i.h; out.h = i.w }
+    let (wide, high) = (out.w.to_u64(), out.h.to_u64())
+    for y in 0..high { for x in 0..wide {
+        let (a, b) = match turned { 2 => (w - 1 - x, y), 3 => (w - 1 - x, h - 1 - y), 4 => (x, h - 1 - y), 5 => (y, x), 6 => (y, h - 1 - x), 7 => (w - 1 - y, h - 1 - x), _ => (w - 1 - y, x) }
+        for k in 0..4u64 { out.pixels[(y * wide + x) * 4 + k] = i.pixels[(b * w + a) * 4 + k] }
+    } }
+    out
+}
+
+/// The same picture or video, without notes.
+pub fn clean_file(file: str, b: Vec<u8>) -> Vec<u8> fails { No } {
+    if b.len() > BIGGEST { fail no(413, "$file is bigger than ${BIGGEST / 1_000_000} MB") }
+    if !(garden.core.Media { file: file.clone() }).is_video() { return written(file, upright(drawn(file, b.view_of())?, turned(b.view_of())))? }
+    if !is_film(b.view_of()) { fail no(422, "$file isn't an MP4 or MOV video") }
+    without_notes(b)
+}
+
+/// The picture with a part of it painted over, and a little around that: the line of a letter may stick out of what was read.
+/// The dots that were there are gone, so nobody can work them out from what is left.
+pub fn covered(file: str, b: Vec<u8>, x: u64, y: u64, w: u64, h: u64) -> Vec<u8> fails { No } {
+    let i = drawn(file, b.view_of())?
+    let (wide, high) = (i.w.to_u64(), i.h.to_u64())
+    let more = std.num.max(2, h * high / 10000 / 5)
+    let (left, top) = (x * wide / 10000, y * high / 10000)
+    let (from, up) = (if left > more { left - more } else { 0 }, if top > more { top - more } else { 0 })
+    let (to, down) = (std.num.min(wide, (x + w) * wide / 10000 + more + 1), std.num.min(high, (y + h) * high / 10000 + more + 1))
+    let each = i.pixels.len() / (wide * high)
+    if each != 4 { fail no(500, "$file has colours this can't paint") }
+    for r in up..down { for c in from..to { for k in 0..4u64 { i.pixels[(r * wide + c) * 4 + k] = COVER[k] } } }
+    written(file, i)?
+}
+
+fn name_at(b: [u8], at: u64) -> str { std.text.from_utf8_lossy(b[at..at + 4]) }
+fn number(b: [u8], at: u64) -> u64 { b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64() }
+
+/// A video is made of boxes, some in others. Those with notes, such as where and on what it was recorded, become empty ones of
+/// the same size, so everything else stays where it is.
+pub fn without_notes(b: Vec<u8>) -> Vec<u8> {
+    let out = b.clone()
+    let areas: Vec<(u64, u64)> = [(0, out.len())]
+    while !areas.is_empty() {
+        let (from, to) = areas.pop() ?? break
+        let at = from
+        while at + 8 <= to {
+            let (size, head): (u64, u64) = (number(out.view_of(), at), 8)
+            let name = name_at(out.view_of(), at + 4)
+            if size == 1 && at + 16 <= to { size = number(out.view_of(), at + 8) << 32 | number(out.view_of(), at + 12); head = 16 }
+            if size == 0 { size = to - at }
+            if size < head || size > to - at { break }
+            if name == "moov" || name == "trak" || name == "mdia" || name == "minf" || name == "stbl" { areas.push((at + head, at + size)) }
+            if name == "udta" || name == "meta" || name == "uuid" || name == "free" || name == "skip" {
+                for (i, c) in [(0u64, 102u8), (1, 114), (2, 101), (3, 101)] { out[at + 4 + i] = c }
+                for i in at + head..at + size { out[i] = 0 }
+            }
+            at += size
+        }
+    }
+    out
+}
+
+/// Whether a video has more than its picture: sound, or times and places that a recorder noted along with it.
+pub fn has_more(b: [u8]) -> bool {
+    let areas: Vec<(u64, u64)> = [(0, b.len())]
+    while !areas.is_empty() {
+        let (from, to) = areas.pop() ?? break
+        let at = from
+        while at + 8 <= to {
+            let (size, head): (u64, u64) = (number(b, at), 8)
+            let name = name_at(b, at + 4)
+            if size == 1 && at + 16 <= to { size = number(b, at + 8) << 32 | number(b, at + 12); head = 16 }
+            if size == 0 { size = to - at }
+            if size < head || size > to - at { break }
+            if name == "moov" || name == "trak" || name == "mdia" { areas.push((at + head, at + size)) }
+            // What a track holds stands after four bytes of version and four that are empty. `tmcd` only counts frames.
+            if name == "hdlr" && size >= head + 12 { let kind = name_at(b, at + head + 8); if kind != "vide" && kind != "tmcd" { return true } }
+            at += size
+        }
+    }
+    false
+}
+
+fn box_of(name: str, inside: Vec<u8>) -> Vec<u8> {
+    let n = inside.len() + 8
+    let out: Vec<u8> = [0, 0, (n >> 8).to_u8(), (n & 255).to_u8()]
+    for i in 0..4u64 { out.push(name.byte(i)) }
+    for x in inside { out.push(x) }
+    out
+}
+fn joined(parts: Vec<Vec<u8>>) -> Vec<u8> { let out: Vec<u8> = []; for p in parts { for x in p { out.push(x) } }; out }
+fn says(b: Vec<u8>, what: str) -> bool { std.text.from_utf8_lossy(b.view_of()).contains(what) }
+
+fn refuses(file: str, b: Vec<u8>) -> bool { let _ = clean_file(file, b) catch { No { .. } => return true }; false }
+
+test "a video loses what its recorder noted, and nothing moves" {
+    let note = std.bytes.of_str("Ada's iPhone, 52.1N 4.3E")
+    let film = joined([box_of("ftyp", [1, 2, 3, 4]), box_of("moov", joined([box_of("mvhd", [7, 7]), box_of("udta", note.clone()), box_of("trak", box_of("meta", note.clone()))])), box_of("mdat", [5, 6, 7])])
+    let out = without_notes(film)
+    assert says(film, "iPhone") && !says(out, "iPhone") && out.len() == film.len() && says(out, "mvhd") && says(out, "free")
+    for i in 0..3u64 { assert out[out.len() - 1 - i] == film[film.len() - 1 - i] }
+    // One that lies about its sizes does no harm.
+    let _ = without_notes([255, 255, 255, 255, 109, 111, 111, 118, 0])
+    assert refuses("a.mp4", [1, 2, 3])
+}
+
+fn track(kind: str) -> Vec<u8> { let inside: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 0]; for c in std.bytes.of_str(kind) { inside.push(c) }; box_of("trak", box_of("mdia", box_of("hdlr", inside))) }
+test "a video with a track of sound is told from one without" {
+    assert !has_more(box_of("moov", track("vide")).view_of()) && has_more(box_of("moov", joined([track("vide"), track("soun")])).view_of())
+    assert has_more(box_of("moov", joined([track("meta"), track("vide")])).view_of()) && !has_more([1, 2, 3])
+}
+
+test "what is covered is gone from the picture, and a picture's notes are too" {
+    let i = image.Image { w: 100, h: 50, pixels: [] }
+    for n in 0..5000u64 { for k in 0..4u64 { i.pixels.push(if k == 3 { 255 } else { (n % 200).to_u8() }) } }
+    let png = image.png_encode(i)?
+    let out = image.decode(covered("a.png", png, 5000, 4000, 2000, 2000)?.view_of(), image.Caps {})?
+    for (x, y) in [(50u64, 20u64), (69, 29), (49, 19)] { assert out.pixels[(y * 100 + x) * 4] == 142 }
+    for (x, y) in [(10u64, 20u64), (80, 40)] { assert out.pixels[(y * 100 + x) * 4] == i.pixels[(y * 100 + x) * 4] }
+    assert refuses("a.jpg", png) && refuses("a.png", [1, 2, 3])
+}
+
+test "a picture that was taken with the camera on its side is upright without its notes" {
+    // Two dots wide and one high: 1, 2. Turned a quarter to the right, 1 is above 2; to the left, below it.
+    let i = image.Image { w: 2, h: 1, pixels: [1, 1, 1, 255, 2, 2, 2, 255] }
+    for (how, w, first) in [(1u64, 2u64, 1u8), (2, 2, 2), (3, 2, 2), (6, 1, 1), (8, 1, 2)] { let o = upright(i, how); assert o.w.to_u64() == w && o.pixels[0] == first && o.pixels.len() == 8 }
+    let notes: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0xff, 0xda]
+    assert turned(notes.view_of()) == 6 && turned(notes.view_of()[..20]) == 1 && turned([0xff, 0xd8, 0xff, 0xe1, 0, 0, 0]) == 1
+}

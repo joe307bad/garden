@@ -170,6 +170,9 @@ pub fn Book.waiting(mut b: Book) -> u64 needs { std.sys.Fs, std.sys.Clock } fail
     loop { break sync.local.waiting(mut b.db) catch { e => { wait(from, from_sync(e))?; continue } } }
 }
 
+/// Whether this ticket is here, for who doesn't need the rest.
+pub fn Book.has_ticket(mut b: Book, id: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT id FROM tickets WHERE id = ?", [bsqlite.OwnedVal.text(id)])? != "" }
+
 /// What this device calls itself to the server. It gets another name when it begins anew, so whoever is
 /// in the middle of a sync then can tell.
 pub fn Book.client(mut b: Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.text_of("SELECT value FROM ps_meta WHERE name = 'client'", [])? }
@@ -182,7 +185,7 @@ pub fn Book.waiting_rows(mut b: Book) -> Vec<(str, str)> needs { std.sys.Fs, std
         let (kind, row) = (if r.cell(i, 0) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" }, if r.cell(i, 1) is .Some(.Text(t)) { std.text.from_utf8_lossy(t) } else { "" })
         match kind {
             "apps" => out.push(("application", row))
-            "tickets" => out.push(("ticket", row))
+            "tickets" => out.push((if row.contains("/") { "attachment" } else { "ticket" }, row))
             "tests" | "recordings" => out.push(("test results", ""))
             "turns" | "machines" => out.push(("this machine's queue", ""))
             _ => ()

@@ -1,0 +1,86 @@
+/// Asking Keycloak. Its answers come straight from it, over the line that the site opened itself, so what a token says of
+/// somebody needs no other proof than that it is for this site.
+namespace garden.posts
+
+@derive(std.Json)
+struct Tokens { id_token: str = "", refresh_token: str = "", error: str = "" }
+@derive(std.Json)
+struct Claims { iss: str = "", sub: str = "", azp: str = "", exp: i64 = 0, preferred_username: str = "", nonce: str = "" }
+
+/// Text within an address or a form.
+fn in_form(text: str) -> str {
+    let (out, hex): (str, str) = ("", "0123456789ABCDEF")
+    let raw: [u8] = text
+    for i in 0..raw.len() {
+        let b = raw[i].to_u64()
+        if b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 45 || b == 46 || b == 95 { out.push(text[i..i + 1]) } else { out.push("%"); out.push(hex[b >> 4..(b >> 4) + 1]); out.push(hex[b & 15..(b & 15) + 1]) }
+    }
+    out
+}
+fn form_of(all: Vec<(str, str)>) -> str { let parts: Vec<str> = []; for (k, v) in all { parts.push("$k=${in_form(v)}") }; std.text.join(parts, "&") }
+
+/// Who a token is about, if it is for this site, from this Keycloak and not over.
+fn somebody(door: garden.core.Door, t: Tokens, now: i64) -> Option<Somebody> {
+    let parts = t.id_token.split(".")
+    if parts.len() != 3 || t.refresh_token == "" { return .None }
+    let c = std.json.decode<Claims>(std.text.from_utf8_lossy((std.enc.base64_decode_vec(parts[1].replace("=", ""), .UrlNoPad) catch { _ => return .None }).view_of())) catch { _ => return .None }
+    if c.iss != door.issuer || c.azp != door.client || c.exp <= now || c.sub == "" || c.preferred_username == "" { return .None }
+    .Some(Somebody { sub: c.sub, name: c.preferred_username, refresh: t.refresh_token.clone(), token: t.id_token.clone(), nonce: c.nonce })
+}
+
+/// The address of Keycloak's page for a browser that wants to sign in.
+fn page_to_enter(door: garden.core.Door, back: str, state: str, nonce: str, verifier: str) -> str {
+    "${door.issuer}/protocol/openid-connect/auth?${form_of([("client_id", door.client.clone()), ("response_type", "code"), ("scope", "openid"), ("redirect_uri", back.clone()), ("state", state.clone()), ("nonce", nonce.clone()), ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256")])}"
+}
+/// What goes to Keycloak ahead of a secret, which only whoever began can show later (RFC 7636).
+pub fn challenge(verifier: str) -> str { let s = std.crypto.Sha256.new(); s.update(verifier); std.enc.base64_str(s.finish(), .UrlNoPad) }
+
+/// `inside` is where this server reaches it, if that is elsewhere than for everybody.
+pub layer Keycloak(door: garden.core.Door, inside: str): Doorman needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    fn entered(code: str, verifier: str, back: str) -> Said { tokens(door, inside, [("grant_type", "authorization_code"), ("code", code.clone()), ("code_verifier", verifier.clone()), ("redirect_uri", back.clone())]) }
+    fn again(refresh: str) -> Said { tokens(door, inside, [("grant_type", "refresh_token"), ("refresh_token", refresh.clone())]) }
+    fn leave(refresh: str) { let _ = try { post(door, inside, "logout", [("refresh_token", refresh.clone())])?; true } catch { No { .. } => false } }
+}
+
+/// Where a name is, as this machine knows it.
+layer Hosts: http.HostLookup needs { std.sys.Dns } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if http.parse_ip(host) is .Some(_) { return [host.clone()] }
+        std.sys.Dns.resolve(host) catch { _ => fail http.FetchError.NoAddress { host: host.clone() } }
+    }
+}
+
+fn post(door: garden.core.Door, inside: str, what: str, form: Vec<(str, str)>) -> (u64, str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } fails { No } {
+    let at = if inside == "" { door.issuer.clone() } else { inside.clone() }
+    let all = form.clone()
+    all.push(("client_id", door.client.clone()))
+    let req = http.ClientRequest.post("$at/protocol/openid-connect/$what").with_text_body(form_of(all)).with_header("Content-Type", "application/x-www-form-urlencoded") catch { _ => fail no(500, "the form can't be sent") }
+    req = req.with_timeout(http.ClientTimeout { connect_ms: 4000, headers_ms: 8000, total_ms: 10000, idle_ms: 8000 })
+    provide { Hosts, http.tls.Live } {
+        let r = http.HttpStream.open(req, http.StreamConfig { allow_http: at.starts_with("http://"), allow_private_ips: true, read_chunk_bytes: 65536 }) catch { _ => fail no(503, "the server for signing in isn't answering") }
+        let status = r.status().to_u64()
+        let text = r.read_all_text() catch { _ => { r.close(); fail no(503, "the server for signing in stopped in the middle of its answer") } }
+        r.close()
+        (status, text)
+    }
+}
+/// `invalid_grant` is Keycloak's own no: the login is over, or was never one. All else, such as a mistake in how Keycloak is
+/// set up, says nothing about the person: nobody is let in then, and nobody is signed out.
+fn tokens(door: garden.core.Door, inside: str, form: Vec<(str, str)>) -> Said needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs } {
+    let (status, text) = post(door, inside, "token", form) catch { No { why, .. } => return .Away(why) }
+    let t = std.json.decode<Tokens>(text) catch { _ => return .Away("the answer of the server for signing in can't be understood") }
+    if status == 400 && t.error == "invalid_grant" { return .Out }
+    if status != 200 { return .Away("the server for signing in answered $status${if t.error == "" { "" } else { ", ${t.error}" }}") }
+    match somebody(door, t, std.sys.Clock.wall().ns / 1_000_000_000) { .Some(x) => .In(x), .None => .Away("the server for signing in isn't set up for this site") }
+}
+
+fn a_token(iss: str, azp: str, exp: i64) -> Tokens { Tokens { id_token: "x.${std.enc.base64_str(std.bytes.of_str("{\"iss\":\"$iss\",\"azp\":\"$azp\",\"aud\":[\"garden-posts\"],\"exp\":$exp,\"sub\":\"s1\",\"preferred_username\":\"joe\"}").view_of(), .UrlNoPad)}.y", refresh_token: "r" } }
+
+test "a token counts only for this site, from this Keycloak, and while it lasts" {
+    let door = garden.core.Door { issuer: "https://login.example.com/realms/garden", client: "garden-posts" }
+    assert (somebody(door, a_token(door.issuer, "garden-posts", 20), 10) ?? Somebody { sub: "", name: "", refresh: "" }).name == "joe"
+    for bad in [a_token("https://evil.example/realms/garden", "garden-posts", 20), a_token(door.issuer, "garden", 20), a_token(door.issuer, "garden-posts", 10), Tokens { id_token: "x.y", refresh_token: "r" }, Tokens {}] { assert somebody(door, bad, 10) is .None }
+    // RFC 7636, appendix B.
+    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    assert page_to_enter(door, "https://x.example/posts/signed-in", "s", "n", "v").contains("redirect_uri=https%3A%2F%2Fx.example%2Fposts%2Fsigned-in&state=s&nonce=n&code_challenge=")
+}

@@ -8,6 +8,8 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import pretend_hub  # noqa: E402
 
 # What the page's buttons send: see garden/app/screens.blood and ticket.blood. `{n}` is the ticket's place on
 # the board, and `{plan}` the place of its plan.
@@ -15,6 +17,9 @@ EDIT, SAVE, CLOSE, EDIT_PLAN, SAVE_PLAN, COPY_ID, COPY_TITLE, DISCARD, TAKE_OTHE
 PRESS = {'Edit': f'message {EDIT} {{n}}', 'Save': f'message {SAVE} {{n}}', 'Close': f'message {CLOSE} {{n}}', 'Edit Plan': f'message {EDIT_PLAN} {{n}}',
          'Copy ID': f'message {COPY_ID} {{n}}', 'Copy ID and Title': f'message {COPY_TITLE} {{n}}',
          'Save Plan': f'message {SAVE_PLAN} {{n}}', 'Discard Plan': f'message {DISCARD} {{plan}}', 'Use This Instead': f'message {TAKE_OTHER} {{plan}}'}
+
+# Changing the server: garden/app/screens.blood.
+TICK, SIGNIN, MOVE = 10, 13, 41
 
 # Each tool, what it is used on (between the marks), and what that becomes.
 # A text that has dashes for its lists gets more of them.
@@ -51,6 +56,7 @@ KEYS = [
 # A clipboard of the test's own: somebody may be using the other one.
 CLIPBOARD = 'com.joebad.garden.test'
 APART = '\n\nand\n\n'
+DONE = '¶'
 
 
 def on_each(rows, do):
@@ -138,6 +144,12 @@ class writing:
 
     @keyword
     def forget_drafts(self, device):
+        """Ends the app first: one that is still at its steps would write its draft once more, and the next editor begin with it."""
+        if device == 'Mac':
+            self.stop_writing()
+        else:
+            s = self._screen()
+            subprocess.run(['xcrun', 'simctl', 'terminate', s.phone, s.app], capture_output=True)
         for x in ('.drafts.json', '.drafts.json.new'):
             if os.path.exists(self._db(device) + x):
                 os.remove(self._db(device) + x)
@@ -248,8 +260,13 @@ class writing:
     def _whole(self, device, text, steps, after):
         self.forget_drafts(device)
         self.an_agent_saves_the_plan(device, text)
-        self.write(device, 'Edit Plan', *steps)
-        self.the_draft_should_be(device, after)
+        self.steps_should_end_with(device, after, *steps)
+
+    @keyword
+    def steps_should_end_with(self, device, after, *steps):
+        """The draft once every step is done, which a mark typed at the end tells: a text can be right halfway and wrong in the end."""
+        self.write(device, 'Edit Plan', *steps, 'end', f'type {DONE}')
+        self.the_draft_should_be(device, after + DONE)
 
     @keyword
     def links_open_in_the_browser(self, pid, *addresses):
@@ -261,3 +278,94 @@ class writing:
             logger.info((said.stdout + said.stderr)[-2000:])
             if f'handed to macOS: {a}' not in said.stdout.splitlines():
                 raise AssertionError(f'{a} opened nothing: {(said.stdout + said.stderr)[-900:]}')
+
+    # --- changing the server while somebody writes
+
+    def _ask(self, device, sql):
+        db = sqlite3.connect(self._db(device), timeout=10)
+        try:
+            r = db.execute(sql).fetchone()
+            return r[0] if r else ''
+        finally:
+            db.close()
+
+    def _until(self, what, seconds, is_so):
+        end = time.time() + seconds
+        while not is_so():
+            if time.time() > end:
+                raise AssertionError(f'after {seconds} seconds still not: {what}')
+            time.sleep(0.1)
+
+    def _press(self, device, message, typed=''):
+        """Opens the page Server and presses a button there."""
+        self.stop_writing()
+        s = self._screen()
+        if device == 'Mac':
+            env = dict(os.environ, GARDEN_DB=self._db('Mac'), PLASMA_TYPE=typed, PLASMA_PRESS=str(message), PLASMA_BEHIND='1')
+            self.mac = subprocess.Popen([BuiltIn().get_variable_value('${OPEN}') + '/Contents/MacOS/Garden', '--show', 'team'], env=env, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.run(['xcrun', 'simctl', 'launch', '--terminate-running-process', s.phone, s.app, '-PlasmaOpen', 'team', '-PlasmaType', typed, '-PlasmaPress', str(message)], check=True, capture_output=True)
+
+    @keyword
+    def somebody_agrees_to_change_the_server(self, device):
+        """The device is at one server, and somebody agrees to go to another and begins to sign in there. That server
+        doesn't say yet how the sign-in went."""
+        self.old, self.new = pretend_hub.Hub(), pretend_hub.Hub()
+        db = sqlite3.connect(self._db(device), timeout=10)
+        self.old.join(db)
+        db.execute('DELETE FROM ps_crud')  # everything was sent
+        db.commit()
+        db.close()
+        self._press(device, SIGNIN, self.new.url)
+        self._until('asked whether to change the server', 30, lambda: self._ask(device, 'select url from moving where id = 1'))
+        self._press(device, MOVE)
+        self._until('a sign-in that has begun', 30, lambda: self._ask(device, 'select count(*) from login where id = 2'))
+
+    def _asked(self):
+        return [a for a in self.new.asked if a.endswith('/token')]
+
+    @keyword
+    def the_sign_in_ends_once_somebody_writes(self, device, text):
+        """A new look asks the server how the sign-in went, and gets no answer. Then the editor opens and `text` is typed.
+        Only when that is kept does the answer come."""
+        self.forget_drafts(device)
+        self.stop_writing()
+        self.new.signs_in.clear()
+        self.new.asked.clear()
+        n = self._place(device)
+        PRESS['Look'] = f'message {TICK} 0'
+        self.write(device, 'Look', 'Edit Plan', 'select 0 999', f'type {text}')
+        self._until('the new server being asked', 15, self._asked)
+        self.the_draft_should_be(device, text)
+        assert self._ask(device, 'select count(*) from login where id = 2'), 'the sign-in was over before anybody wrote'
+        self.new.signs_in.set()
+        self._until('the end of the sign-in', 30, lambda: not self._ask(device, 'select count(*) from login where id = 2'))
+        # What a sign-in deletes, it has deleted a moment later.
+        time.sleep(2)
+
+    @keyword
+    def nothing_was_deleted(self, device, text):
+        assert self._ask(device, 'select url from team where id = 1') == self.old.url, 'the device went to the new server'
+        assert any(is_it(d['ticket']) and d['text'] == text for d in self._drafts(device)), f'what was written is gone: {self._drafts(device)}'
+        self._plan(device)
+
+    @keyword
+    def look_at_the_server(self, device):
+        """Opens the page Server, and gives the Mac app's process id."""
+        self.stop_writing()
+        if device == 'Mac':
+            env = dict(os.environ, GARDEN_DB=self._db('Mac'), PLASMA_BEHIND='1')
+            self.mac = subprocess.Popen([BuiltIn().get_variable_value('${OPEN}') + '/Contents/MacOS/Garden', '--show', 'team'], env=env, stderr=subprocess.DEVNULL)
+            return self.mac.pid
+        return self._screen().open_iphone_at('team')
+
+    @keyword
+    def somebody_agrees_again(self, device):
+        """Now with what was written: that and everything else of the old server goes."""
+        self._press(device, MOVE)
+        self._until('a sign-in that has begun', 40, lambda: self._ask(device, 'select count(*) from login where id = 2'))
+        if device != 'Mac':
+            self.look_at_the_server(device)  # somebody returns from the browser
+        self._until('being at the new server', 40, lambda: self._ask(device, 'select url from team where id = 1') == self.new.url)
+        self.there_should_be_no_draft(device)
+        assert not self._ask(device, 'select count(*) from tickets'), 'a ticket of the old server is left'

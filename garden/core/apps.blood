@@ -9,8 +9,11 @@ namespace garden.core
 @derive(Eq, Show, std.Json)
 /// `created` is when it was added, as RFC 3339; empty for one added before Garden kept that.
 /// `uses` are the other applications it depends on, by id. `setup` is what must be done before its
-/// tests run, and `verify` what is checked afterwards, each a task in words.
-pub struct Case { pub id: str, pub name: str = "", pub about: str = "", pub was: Vec<str> = [], pub created: str = "", pub uses: Vec<str> = [], pub setup: Vec<str> = [], pub verify: Vec<str> = [] }
+/// tests run, and `verify` what is checked afterwards, each a task in words. `benchmark`: its tests measure something.
+pub struct Case { pub id: str, pub name: str = "", pub about: str = "", pub was: Vec<str> = [], pub created: str = "", pub uses: Vec<str> = [], pub setup: Vec<str> = [], pub verify: Vec<str> = [], pub benchmark: Option<Benchmark> = .None
+    /// The benchmark it was, with the range that people set, while its garden.toml doesn't name it: another branch's may.
+    pub aside: Option<Benchmark> = .None
+}
 
 /// An overarching feature.
 @derive(Eq, Show, std.Json)
@@ -70,9 +73,9 @@ pub fn Path.parse(text: str) -> Path fails { Invalid } {
 }
 pub fn Path.text(p: Path) -> str { if p.scenario == "" { p.app.clone() } else if p.case == "" { "${p.app}/${p.scenario}" } else { "${p.app}/${p.scenario}/${p.case}" } }
 
-/// Everything a team keeps: its applications and its tickets.
+/// Everything a team keeps: its applications and its tickets, with what is attached to them.
 @derive(Eq, Show, std.Json)
-pub struct Board { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [] }
+pub struct Board { pub apps: Vec<App> = [], pub tickets: Vec<Ticket> = [], pub attachments: Vec<Attachment> = [] }
 
 fn known(id: str, was: Vec<str>, asked: str) -> bool { id == asked || among(was, asked) }
 
@@ -136,7 +139,7 @@ pub fn Board.check(g: Board) fails { Invalid } {
     unique(ids, "applications")?
     for a in g.apps {
         if a.name == "" { fail bad(a.id, "needs a name") }
-        if a.id == "track" || a.id == "team" || a.id == "settings" || a.id == "runs" || a.id == "queues" { fail bad(a.id, "is what one of Garden's own pages is called") }
+        if a.id == "track" || a.id == "team" || a.id == "settings" || a.id == "runs" || a.id == "queues" || a.id == "releases" { fail bad(a.id, "is what one of Garden's own pages is called") }
         check_gates(a.gates, a.id)?
         check_where(a.project, "${a.id} project")?
         check_where(a.tests, "${a.id} tests")?
@@ -151,6 +154,7 @@ pub fn Board.check(g: Board) fails { Invalid } {
             unique(cases, at)?
             for k in s.cases {
                 if k.name == "" { fail bad("$at/${k.id}", "needs a name") }
+                if k.benchmark is .Some(b) { b.check("$at/${k.id}")? }
                 for i in 0..k.uses.len() {
                     let u = k.uses[i]
                     if u == a.id { fail bad("$at/${k.id}", "can't depend on its own application") }
@@ -173,7 +177,7 @@ pub struct AppChange {
 }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
-pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub uses: Option<Vec<str>> = .None, pub setup: Option<Vec<str>> = .None, pub verify: Option<Vec<str>> = .None }
+pub struct CaseChange { pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub uses: Option<Vec<str>> = .None, pub setup: Option<Vec<str>> = .None, pub verify: Option<Vec<str>> = .None, pub benchmark: Option<BenchmarkChange> = .None }
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct ScenarioChange { pub app: str, pub id: str, pub name: Option<str> = .None, pub about: Option<str> = .None, pub cases: Vec<CaseChange> = [] }
@@ -205,6 +209,7 @@ pub fn Board.save_scenario(g: Board, s: ScenarioChange, at: str = "") -> Board f
         if k.uses is .Some(x) { out.apps[a].scenarios[i].cases[j].uses = x.clone() }
         if k.setup is .Some(x) { out.apps[a].scenarios[i].cases[j].setup = tasks(x) }
         if k.verify is .Some(x) { out.apps[a].scenarios[i].cases[j].verify = tasks(x) }
+        if k.benchmark is .Some(x) { out.apps[a].scenarios[i].cases[j].benchmark = .Some((out.apps[a].scenarios[i].cases[j].benchmark ?? Benchmark { by_hand: true }).changed(x, "${s.app}/${s.id}/${k.id}")?) }
     }
     out.check()?
     out

@@ -36,6 +36,10 @@ pub fn change_drafts(db: str, had: Vec<garden.app.Draft>, now: Vec<garden.app.Dr
     if had == now { return true }
     let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
     defer held.release()
+    merge_drafts(db, had, now)
+}
+fn merge_drafts(db: str, had: Vec<garden.app.Draft>, now: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs } {
+    if had == now { return true }
     let out: Vec<garden.app.Draft> = []
     for d in drafts(db) {
         let touched = false
@@ -54,9 +58,83 @@ fn forget_drafts(db: str) needs { std.sys.Fs, std.sys.Clock } {
 }
 fn remove_drafts(db: str) needs { std.sys.Fs } { for x in ["", ".new"] { std.sys.Fs.remove("${drafts_file(db)}$x") ?? () } }
 
+/// What somebody agreed to lose by changing the server: each text that was on this device then, by its kind and name,
+/// and as it was. Whatever is written later nobody has agreed to.
+@derive(std.Json)
+struct Agreed { texts: Vec<At> = [] }
+@derive(Eq, std.Json)
+struct At { kind: str, name: str, text: str }
+const WRITTEN: str = "written"
+const SAVED: str = "saved"
+/// An attachment: `name` is its id, and `text` its note.
+const GIVEN: str = "given"
+fn agreed_file(db: str) -> str { "$db.agreed.json" }
+
+/// The texts that changing the server deletes, and that nobody else has: what is written in an editor, also in one
+/// that was only opened, and what was saved but not sent; and attachments with their notes. Or with `all`, every ticket's.
+fn at_stake(mut b: garden.records.Book, db: str, all: bool = false) -> Vec<At> needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let out: Vec<At> = []
+    for d in drafts(db) { out.push(At { kind: WRITTEN, name: garden.app.editor_name(d.ticket, d.plan), text: d.text.clone() }) }
+    let waiting: Vec<str> = []
+    let (rows, g) = (b.waiting_rows()?, b.board()?)
+    for (kind, id) in rows { if kind == "ticket" { waiting.push(id.clone()) } }
+    for a in if all { g.attachments.clone() } else { unsent_attachments(rows, db, g) } { out.push(At { kind: GIVEN, name: a.id(), text: a.note.clone() }) }
+    for t in g.tickets {
+        if !all && !garden.core.among(waiting, t.id) { continue }
+        for plan in [false, true] { out.push(At { kind: SAVED, name: garden.app.editor_name(t.id, plan), text: garden.app.written(t, plan) }) }
+    }
+    out
+}
+
+/// Somebody has read what changing the server deletes, and wants it.
+pub fn agree(mut b: garden.records.Book, db: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => fail garden.records.Error { why: "what is written can't be looked at right now; try again" } }
+    defer held.release()
+    std.sys.write_text(agreed_file(db), std.json.encode(Agreed { texts: at_stake(mut b, db, true)? })) catch { _ => fail garden.records.Error { why: "what you agreed to can't be kept on this device" } }
+}
+fn forget_agreed(db: str) needs { std.sys.Fs } { std.sys.Fs.remove(agreed_file(db)) ?? () }
+fn agreed(db: str) -> Vec<At> needs { std.sys.Fs } {
+    let all = try { std.json.decode<Agreed>(std.sys.Fs.read_text(agreed_file(db))?)? } catch { _ => Agreed {} }
+    all.texts.clone()
+}
+
+/// A turn with `$db.drafts.lock`, for who adds something that a sign-in to another server would delete: see `finish`.
+pub fn adding(db: str) -> std.sys.Fs.Lock needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(10)) catch { _ => fail garden.records.Error { why: "something else is being kept here right now; try again" } }
+}
+
+/// Whether something would be lost that nobody agreed to. What was agreed on as a draft may have been saved since.
+fn lost_unasked(mut b: garden.records.Book, db: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    let known = agreed(db)
+    for x in at_stake(mut b, db)? {
+        let found = false
+        for k in known { if k.name == x.name && k.text == x.text && (k.kind == x.kind || x.kind == SAVED) { found = true } }
+        if !found { return true }
+    }
+    false
+}
+
+/// An editor opens: keeps its draft, as `change_drafts` does, and takes back what was agreed about its text, as more is
+/// written there now. Answers whether it may open. A sign-in to another server looks at the drafts and deletes the
+/// old data in one turn, so an editor opens before that, and is asked about, or after it, when its ticket is gone.
+pub fn open_text(db: str, ticket: str, plan: bool, had: Vec<garden.app.Draft>, now: Vec<garden.app.Draft>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    {
+        let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(TURN)) catch { _ => return false }
+        defer held.release()
+        let here = try { let b = garden.records.Book.open_to_read(db)?; defer b.close(); b.has_ticket(ticket)? } catch { garden.records.Error { .. } => true }
+        if !here { return false }
+        let (all, left): (Vec<At>, Vec<At>) = (agreed(db), [])
+        for x in all { if x.kind != WRITTEN || x.name != garden.app.editor_name(ticket, plan) { left.push(x.clone()) } }
+        if left.len() != all.len() { std.sys.write_text(agreed_file(db), std.json.encode(Agreed { texts: left })) catch { _ => forget_agreed(db) } }
+        let _ = merge_drafts(db, had, now)
+    }
+    true
+}
+
 /// What would be lost for good with this device's data, in sentences for a command line, or "".
 pub fn lost(mut b: garden.records.Book, db: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
-    let (left, written_) = (unsent(mut b)?, garden.app.unsaved(drafts(db), b.board()?))
+    let g = b.board()?
+    let (left, written_) = (unsent(mut b, db, g)?, garden.app.unsaved(drafts(db), g))
     "${if left == "" { "" } else { " Not sent yet, and lost for good: $left." }}${if written_ == "" { "" } else { " Written but not saved, and lost for good: $written_." }}"
 }
 
@@ -373,6 +451,41 @@ test "changing the server names what isn't saved, and deletes it only when someb
     } }
 }
 
+test "what is written after somebody agreed to change the server isn't agreed to" {
+    provide { std.sys.Host } {
+        let db = "/tmp/garden-agreed-${std.sys.Clock.wall().ns}.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        let id = drafts(db)[0].ticket.clone()
+        let mine = drafts(db)
+        assert lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        assert !lost_unasked(mut b, db)?
+        // Opening the editor again is enough, before a letter is typed, and so is one letter.
+        assert open_text(db, id, true, mine, mine) && lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        assert keep_typed(db, garden.app.editor_name(id, true), "mine too") && lost_unasked(mut b, db)?
+        // What was agreed on may be saved meanwhile, or given up; anything else that is saved may not.
+        agree(mut b, db)?
+        save_text(mut b, db, id, true, "mine too")?
+        assert drafts(db).is_empty() && b.waiting()? > 0 && !lost_unasked(mut b, db)?
+        save_text(mut b, db, id, true, "newer")?
+        assert lost_unasked(mut b, db)?
+        // Another text that is only opened counts too, until it is closed.
+        all_went(mut b)?
+        agree(mut b, db)?
+        let other = garden.app.Draft { ticket: id.clone(), plan: false, text: "", base: "" }
+        assert open_text(db, id, false, [], [other.clone()]) && lost_unasked(mut b, db)?
+        assert change_drafts(db, [other], []) && !lost_unasked(mut b, db)?
+        // Once its ticket is gone, no editor opens.
+        b.leave(true)?
+        wipe(db)
+        assert !open_text(db, id, true, [], mine) && drafts(db).is_empty() && agreed(db).is_empty()
+        for x in ["", "-wal", "-shm", ".drafts.lock"] { std.sys.Fs.remove("$db$x") ?? () }
+    }
+}
+
 test "showing another team names what isn't saved, and deletes it only when somebody agreed and it worked" {
     provide { std.sys.Host } { provide { Trust("") } {
         let db = "/tmp/garden-show-${std.sys.Clock.wall().ns}.db"
@@ -412,5 +525,141 @@ test "joining a first team keeps what isn't saved" {
         let _ = act(db, garden.app.JOIN, "")
         assert b.team()? is .Some(_) && drafts(db) == typed
         for x in ["", "-wal", "-shm", ".drafts.json"] { std.sys.Fs.remove("$db$x") ?? () }
+    } }
+}
+
+/// Puts a picture on the ticket as somebody in the app would. Answers its file's name.
+fn given(mut b: garden.records.Book, db: str, n: u8) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
+    let from = "$db.till-$n.png"
+    std.sys.Fs.write(from, [137, 80, 78, 71, 13, 10, 26, 10, n]) ?? ()
+    let id = b.board()?.tickets[0].id.clone()
+    assert act(db, garden.app.GIVEN, "$id\n$from").changed
+    std.sys.Fs.remove(from) ?? ()
+    for a in b.board()?.attachments { if a.file.about == (std.path.file_name(from) ?? "") { return a.file.name.clone() } }
+    ""
+}
+/// A folder of its own, as attachments are kept beside the database, in `files`.
+fn own_folder(name: str) -> str needs { std.sys.Fs, std.sys.Clock } { let f = "/tmp/garden-$name-${std.sys.Clock.wall().ns}"; std.sys.Fs.make_dir_all(f) ?? (); f }
+fn has_file(db: str, name: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("${files_folder(db)}/$name") ?? false }
+
+test "an attachment that isn't sent is named before the server changes, and one that came later isn't agreed to" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let folder = own_folder("given")
+        defer { std.sys.Fs.remove_tree(folder) ?? () }
+        let db = "$folder/garden.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        assert keep_drafts(db, []) && !alone_here(mut b, db)?
+        let one = given(mut b, db, 1)?
+        let first = std.path.file_name("$db.till-1.png") ?? ""
+        // Named once, whether its row, its file or both are missing at the server.
+        assert one != "" && unsent(mut b, db, b.board()?)? == "attachment $first on Go Faster"
+        all_went(mut b)?
+        assert unsent(mut b, db, b.board()?)? == "attachment $first on Go Faster" && alone_here(mut b, db)?
+        assert act(db, garden.app.SIGNIN, "http://127.0.0.1:2").changed
+        assert server_page_of(mut b, db)?.contains("Not sent yet, and lost for good: attachment $first on Go Faster.")
+        assert moving(mut b, db, "old", "new")?.contains("attachment $first on Go Faster")
+        assert lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        assert !lost_unasked(mut b, db)?
+        // A note, and another file, are more than was agreed to.
+        let id = b.board()?.attachments[0].id()
+        let _ = act(db, garden.app.SAVE_NOTE, "$id\nPress Pay twice")
+        assert lost_unasked(mut b, db)?
+        agree(mut b, db)?
+        let two = given(mut b, db, 2)?
+        assert lost_unasked(mut b, db)?
+        all_went(mut b)?
+        assert lost_unasked(mut b, db)? && has_file(db, two)
+        // Among many things that wait, it is still named.
+        let many = b.board()?
+        for i in 0..9 { many = many.save_ticket(garden.core.TicketChange { id: "more-$i", name: .Some("More $i"), app: .Some("shop") }, .None)? }
+        b.keep(b.board()?, many)?
+        let told = unsent(mut b, db, b.board()?)?
+        assert told.starts_with("attachment $first on Go Faster, attachment ") && told.contains(" more")
+        all_went(mut b)?
+        // Once the server has it all, nothing is lost with it.
+        for x in [one, two] { std.sys.Fs.remove("${files_folder(db)}/$x$WAITS")? }
+        assert !lost_unasked(mut b, db)? && !alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == ""
+    } }
+}
+
+test "signing out asks about an attachment that isn't sent, and keeps it until somebody agreed" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let folder = own_folder("given-leave")
+        defer { std.sys.Fs.remove_tree(folder) ?? () }
+        let db = "$folder/garden.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        assert keep_drafts(db, [])
+        let one = given(mut b, db, 1)?
+        all_went(mut b)?
+        assert act(db, garden.app.SIGNOUT, "").changed && b.leaving()? && b.team()? is .Some(_) && has_file(db, one)
+        let asked = server_page_of(mut b, db)?
+        assert asked.contains("Sign Out?") && asked.contains("lost for good: attachment") && asked.contains("on Go Faster")
+        assert act(db, garden.app.DECLINE, "").changed && !b.leaving()? && has_file(db, one)
+        assert act(db, garden.app.SIGNOUT, "").changed
+        // One that was added after the page was read isn't lost with it: the page asks again, and names both.
+        let named = garden.core.joined(model(mut b, db)?.team.alone, "\n")
+        let two = given(mut b, db, 2)?
+        all_went(mut b)?
+        assert named != "" && act(db, garden.app.LEAVE, named).changed && b.leaving()? && b.team()? is .Some(_) && has_file(db, one) && has_file(db, two)
+        assert act(db, garden.app.LEAVE, garden.core.joined(model(mut b, db)?.team.alone, "\n")).changed
+        assert b.team()? is .None && !has_file(db, one)
+        // What tests recorded counts too, and what is gone doesn't.
+        let _ = b.join(garden.core.Team { url: "http://127.0.0.1:1", token: "key" })?
+        all_went(mut b)?
+        let shot = "${files_folder(db)}/shot.png"
+        std.sys.Fs.make_dir_all(files_folder(db))?
+        std.sys.write_text("$shot$WAITS", "")?
+        assert !alone_here(mut b, db)?
+        std.sys.write_text(shot, "x")?
+        assert alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == "1 picture or video of results and plans"
+        // A removal that the server wasn't told of is all that is left of one that was removed, and it isn't sent any more.
+        std.sys.write_text("$shot$GONE", "")?
+        assert alone_here(mut b, db)? && unsent(mut b, db, b.board()?)? == REMOVAL && send_waiting(mut b, db, 1) == 0 && std.sys.Fs.exists(shot)?
+    } }
+}
+
+test "showing another team names an attachment that isn't sent, also when the old team takes nothing any more" {
+    provide { std.sys.Host } { provide { Trust("") } {
+        let folder = own_folder("given-show")
+        defer { std.sys.Fs.remove_tree(folder) ?? () }
+        let db = "$folder/garden.db"
+        let b = garden.records.Book.open(db)?
+        defer b.close()
+        writing_in_a_team(mut b, db)?
+        assert keep_drafts(db, [])
+        let teams: Vec<garden.core.OrgTeam> = [garden.core.OrgTeam { id: "home", name: "Tills", mine: true, people: ["u"] }, garden.core.OrgTeam { id: "web", name: "Web", mine: true, people: ["u"] }]
+        let _ = b.know(garden.core.Orgs { user: "u", team: "home", orgs: [garden.core.Org { id: "shop", name: "Shop", owner: true, people: [garden.core.OrgPerson { user: "u", name: "ann", owner: true }], teams }] })?
+        let one = given(mut b, db, 1)?
+        all_went(mut b)?
+        // The team still takes it: it goes first, and can't just be left behind.
+        for x in ["show", "show-anyway"] {
+            let failed = act(db, garden.app.DEED, "$x\nweb\n\n")
+            assert !failed.changed && failed.why.contains("would be lost: attachment") && failed.why.contains("on Go Faster") && b.place()? == "home" && has_file(db, one)
+        }
+        // Nor does somebody leave it, and with it what the others in it wait for.
+        for x in ["out-team\nhome\nu\n", "out-org\nshop\nu\n"] { let failed = act(db, garden.app.DEED, x); assert !failed.changed && failed.why.contains("would be lost: attachment") && has_file(db, one) }
+        // The person was taken out of it, so it never goes: they are asked.
+        b.heard("you aren't in this team any more")?
+        let m = model(mut b, db)?
+        m.go("settings/teams/t/web/show")
+        assert "${garden.app.draw(m).body}".contains("Not sent yet, and lost for good: attachment")
+        let g = b.board()?
+        // What they haven't read yet they haven't agreed to: that they are out, or another attachment.
+        assert m.team.alone.len() == 1 && missed(mut b, db, g, m.team.alone, true)? == ""
+        let _ = given(mut b, db, 2)?
+        assert missed(mut b, db, b.board()?, m.team.alone, true)?.contains("attachment")
+        // What an agent saved meanwhile keeps nobody in a team they aren't in.
+        all_went(mut b)?
+        for e in std.sys.Fs.list(files_folder(db))? { if e.name.ends_with(WAITS) { std.sys.Fs.remove("${files_folder(db)}/${e.name}")? } }
+        let h = b.board()?
+        let more = h.clone()
+        more.apps.push(garden.core.App { id: "after", name: "After" })
+        b.keep(h, more)?
+        assert unsent(mut b, db, more)? != "" && missed(mut b, db, more, [], false)? == ""
     } }
 }

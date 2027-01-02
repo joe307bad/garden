@@ -12,6 +12,9 @@ pub struct Shot { pub file: File, pub step: str = "", pub at_ms: u64 = 0 }
 pub struct Outcome {
     pub passed: bool, pub why: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub at: str = "", pub machine: str = "", pub ms: f64 = 0.0
     pub recording: str = "", pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = ""
+    /// Who ran it, and what kind of machine `machine` is. Both are empty in results from before they were kept.
+    pub agent: str = "", pub kind: str = ""
+    pub numbers: Vec<Number> = []
 }
 
 /// A test in an application's Robot files. `id` stays the same while its file and name do.
@@ -51,19 +54,21 @@ pub fn look_again(app: str, known: Vec<Test>, found: Vec<Test>) -> Vec<Test> fai
 
 /// The criteria a test proves, from tags such as `AC-1`.
 pub fn Test.proves(t: Test, criterion: str) -> bool { for g in t.tags { if g.upper() == criterion.upper() { return true } }; false }
-pub fn Test.cases(t: Test) -> Vec<str> { let out: Vec<str> = []; for g in t.tags { if g.lower().starts_with("case:") { out.push(g[5..].trim().clone()) } }; out }
+pub fn Test.cases(t: Test) -> Vec<str> { cases_in(t.tags) }
+/// The use cases that tags name, as app/scenario/case.
+fn cases_in(tags: Vec<str>) -> Vec<str> { let out: Vec<str> = []; for g in tags { if g.lower().starts_with("case:") { out.push(g[5..].trim().clone()) } }; out }
 
 /// One run of `robot`, as it is shown: every test in it with its pictures and video.
 @derive(Eq, Show, std.Json)
-pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [] }
+pub struct Recording { pub id: str, pub app: str, pub ticket: str = "", pub commit: str = "", pub message: str = "", pub branch: str = "", pub machine: str = "", pub at: str = "", pub tests: Vec<Ran> = [], pub agent: str = "", pub kind: str = "" }
 
 /// One test in a run.
 @derive(Eq, Show, std.Json)
-pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "" }
+pub struct Ran { pub test_id: str = "", pub name: str, pub file: str = "", pub tags: Vec<str> = [], pub passed: bool, pub why: str = "", pub ms: f64 = 0.0, pub shots: Vec<Shot> = [], pub video: Option<File> = .None, pub no_video: str = "", pub numbers: Vec<Number> = [] }
 
 /// How one of its tests went.
 pub fn Recording.outcome(r: Recording, x: Ran) -> Outcome {
-    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone() }
+    Outcome { passed: x.passed, why: x.why.clone(), commit: r.commit.clone(), message: r.message.clone(), branch: r.branch.clone(), at: r.at.clone(), machine: r.machine.clone(), agent: r.agent.clone(), kind: r.kind.clone(), ms: x.ms, recording: r.id.clone(), shots: x.shots.clone(), video: x.video.clone(), no_video: x.no_video.clone(), numbers: x.numbers.clone() }
 }
 /// Those whose files were there when they were last read.
 pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t in known { if !t.missing { out.push(t.clone()) } }; out }
@@ -73,20 +78,19 @@ pub fn present(known: Vec<Test>) -> Vec<Test> { let out: Vec<Test> = []; for t i
 /// Cells are split by two or more spaces, or a tab.
 fn cells(line: str) -> Vec<str> {
     let out: Vec<str> = []
-    let now: str = ""
-    let i: u64 = 0
+    // A cell is cut out whole, between two separators: a letter may be several bytes, and no part of one is text.
+    let (from, i): (u64, u64) = (0, 0)
     while i < line.len() {
         let b = line.byte(i)
         if b == 9 || (b == 32 && i + 1 < line.len() && line.byte(i + 1) == 32) {
-            if now.trim() != "" { out.push(now.trim().clone()) }
-            now = ""
+            if line[from..i].trim() != "" { out.push(line[from..i].trim().clone()) }
             while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
+            from = i
             continue
         }
-        now.push(line[i..i + 1])
         i += 1
     }
-    if now.trim() != "" { out.push(now.trim().clone()) }
+    if line[from..].trim() != "" { out.push(line[from..].trim().clone()) }
     out
 }
 
@@ -148,7 +152,7 @@ pub struct ExtraShot { pub file: str, pub step: str = "", pub at_ms: u64 = 0 }
 
 /// A test as output.xml has it. Pictures are paths as written, from output.xml's folder.
 @derive(Eq, Show)
-pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)>, pub skipped: bool = false }
+pub struct Found { pub longname: str, pub name: str, pub source: str, pub tags: Vec<str>, pub passed: bool, pub why: str, pub ms: f64, pub pictures: Vec<(str, str)>, pub skipped: bool = false, pub said: Vec<str> = [] }
 
 fn elapsed(p: Piece) -> f64 {
     let e = p.attr("elapsed")
@@ -211,6 +215,7 @@ pub fn results(doc: str) -> Vec<Found> fails { Invalid } {
                 // A keyword's tags aren't the test's.
                 if reading == "tag" && (stack.len() == test_depth + 1 || stack.len() == test_depth + 2 && stack[test_depth] == "tags") { out[n].tags.push(text.trim().clone()) }
                 if reading == "status" && stack.len() == test_depth + 1 { out[n].why = text.trim().clone() }
+                if reading == "msg" && !html && text.trim().lower().starts_with("benchmark") { out[n].said.push(text.clone()) }
                 if reading == "msg" && html { for src in images(text) { out[n].pictures.push((src.clone(), step.clone())) } }
             }
         }
@@ -260,6 +265,15 @@ test "tests are read from a file, with the file's tags and their own" {
 
 fn ran_before(name: str, passed: bool) -> Test { Test { id: test_id("shop", "shop.robot", name), app: "shop", name: name.clone(), file: "shop.robot", last: .Some(Outcome { passed, commit: "abc", recording: "r1", shots: [Shot { file: File { name: "a.png" } }] }) } }
 fn read(name: str) -> Test { let t = ran_before(name, true); t.last = .None; t }
+
+test "a Robot file may be in any language" {
+    let text = "*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    دفع    café\n    Log    تم الدفع\tété\n    ...    支払い  👍🏽\nÉtats d’âme\n\tLog  ü\n"
+    let all = tests_in("shop", "متجر.robot", text)
+    assert all.len() == 2 && all[0].name == "الدفع يعمل مرتين" && all[0].tags == ["case:shop/buy/pay", "دفع", "café"]
+    assert all[0].steps == ["Log    تم الدفع    été", "...    支払い    👍🏽"] && all[1].name == "États d’âme" && all[1].steps == ["Log    ü"]
+    assert cells("é") == ["é"] && cells("  é  ") == ["é"] && cells("a b") == ["a b"] && cells("").is_empty() && cells("   ").is_empty()
+    assert cells("ي\tي") == ["ي", "ي"] && cells("a ") == ["a"]
+}
 
 test "reading a folder with no tests is refused, so a run started in the wrong folder wipes nothing" {
     let refused = match try look_again("shop", [ran_before("pays", true), ran_before("refunds", false)], []) { .Ok(_) => "", .Err(e) => e.why.clone() }

@@ -63,6 +63,42 @@ def missing():
     assert '1 failed' in ends('a test ran twice', 1, one=good, two=whole(test('It ships', 'PASS'), test('It ships', 'PASS')))
 
 
+def left():
+    """With what start_run leaves for a ticket, --plan says what would run, be built and be started."""
+    with tempfile.TemporaryDirectory() as d:
+        for said, names, tests, built, count in (
+                ('a test of the code', ['No Swift, Objective-C or C is involved'], 1, 'mac', 0),
+                ('one on an iPhone', ['On an iPhone, files come from Photos or from Files'], 1, 'mac', 1),
+                ('one with a Linux machine', ['Agents on Linux and a Mac attach pictures to a ticket, which only their team can see'], 1, 'mac and linux', 0)):
+            open(f'{d}/tests.txt', 'w').write(''.join(f'--test {n}\n' for n in names))
+            out = say(*TOOL, '--plan', '--out', d)
+            ran = [l.strip() for l in out.splitlines() if l.startswith('    ')]
+            expect(f'{said}: runs {ran}, builds for {built}, starts {count} iPhones', sorted(ran) == sorted(names) and f'builds for: {built}\n' in out and f'iPhones: {count}\n' in out)
+        all_ = say(*TOOL, '--plan', '--out', d, '--all')
+        expect('and with --all, all of them', len([l for l in all_.splitlines() if l.startswith('    ')]) > 90 and 'builds for: mac and linux\n' in all_ and 'iPhones: 4\n' in all_)
+
+
+def pictures():
+    tool = [sys.executable, os.path.join(ROOT, 'tools', 'pictures.py'), '--draft', '1']
+    with tempfile.TemporaryDirectory() as d:
+        def group(name, status, *pics):
+            os.makedirs(f'{d}/{name}/shots')
+            for p in pics:
+                open(f'{d}/{name}/shots/{p}', 'w').close()
+            shown = ''.join(f'<msg html="true">&lt;img src="shots/{p}"&gt;</msg>' for p in pics)
+            open(f'{d}/{name}/output.xml', 'w').write(f'<robot><suite><test name="It {name}"><kw>{shown}</kw><status status="{status}"/></test></suite></robot>')
+        group('empty', 'PASS')
+        say(*tool, d, code=1)
+        expect('a run without a picture is refused', True)
+        group('pays', 'PASS', 'till.png', 'phone.png'), group('ships', 'PASS', 'till.png'), group('waits', 'SKIP')
+        out = say(*tool, d)
+        print(out)
+        expect('each test has a part, in order, with its own pictures', re.findall(r'^## .*|src="[^"]*"', out, re.M) == ['## It empty', '## It pays', 'src="1-till.png"', 'src="2-phone.png"', '## It ships', 'src="3-till.png"'])
+        group('zfails', 'FAIL', 'till.png')
+        say(*tool, d, code=1)
+        expect('a run with a failure is refused', True)
+
+
 def ports():
     """Many ask at once, and each keeps what it got while it lives."""
     asking = [subprocess.Popen(['sh', '-c', f'python3 "{HERE}/ports.py" $$; read x'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(24)]
@@ -152,4 +188,4 @@ def certificate(folder):
 
 
 if __name__ == '__main__':
-    {'plan': plan, 'missing': missing, 'ports': ports, 'iphone': iphone}[sys.argv[1]](*sys.argv[2:])
+    {'plan': plan, 'missing': missing, 'left': left, 'pictures': pictures, 'ports': ports, 'iphone': iphone}[sys.argv[1]](*sys.argv[2:])

@@ -15,8 +15,8 @@ import device, many, pretend_hub
 
 # garden/app/screens.blood says what these are.
 SHOW, VIEW, TICKET, BACK, PART = 1, 3, 4, 19, 24
-APPS, TRACK, QUEUES, SETTINGS = 0, 1, 2, 3
-RESULTS, PARTS = 6, 7
+APPS, TRACK, QUEUES, RELEASES, SETTINGS = 0, 1, 2, 3, 4
+RESULTS, PARTS = 6, 8
 LIMIT = 100.0
 
 

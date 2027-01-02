@@ -1,0 +1,25 @@
+namespace garden.team
+
+/// How a job beside the iPhone app went, for its main thread, as lines of text: that is what crosses between threads.
+/// It is here because nothing of it needs UIKit, which a unit test on a Mac can't link.
+pub struct How { pub at: str, pub done: Done, pub was_ok: bool = true, pub busy: bool = false, pub same: bool = false, pub typed: str = "" }
+pub fn How.words(h: How) -> str {
+    let d = h.done
+    "${h.at}\n${d.changed}\n${d.reached}\n${d.sent}\n${d.received}\n${d.page}\n${h.was_ok}\n${h.busy}\n${h.same}\n${d.go}\n${h.typed.replace("\n", " ")}\n${d.why}"
+}
+pub fn How.read(text: str) -> How {
+    let l = text.split("\n")
+    if l.len() < 12 { return How { at: "", done: Done { changed: false, reached: true } } }
+    let why = l[11].clone()
+    for i in 12..l.len() { why.push(" "); why.push(l[i]) }
+    How { at: l[0].clone(), done: Done { changed: l[1] == "true", reached: l[2] == "true", sent: std.num.parse_u64(l[3]) ?? 0, received: std.num.parse_u64(l[4]) ?? 0, page: l[5].clone(), go: l[9].clone(), why }, was_ok: l[6] == "true", busy: l[7] == "true", same: l[8] == "true", typed: l[10].clone() }
+}
+
+test "how a job went crosses between threads as it was" {
+    let h = How { at: "track/go", done: Done { changed: true, reached: false, sent: 3, received: 40, go: "settings/posts", why: "no answer" }, busy: true, typed: "A new text" }
+    let back = How.read(h.words())
+    assert back.at == h.at && back.done == h.done && back.busy && back.typed == h.typed && back.was_ok && !back.same
+    // An answer in several lines stays one message, and a broken one changes nothing.
+    h.done.why = "no\nanswer"
+    assert How.read(h.words()).done.why == "no answer" && !How.read("").done.changed
+}

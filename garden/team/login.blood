@@ -98,10 +98,19 @@ pub fn sign_in(mut b: garden.records.Book, db: str, typed: str, agreed: bool = f
 pub fn moving(mut b: garden.records.Book, db: str, old: str, new: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     "Everything on this device that came from $old will be deleted when you have signed in at the new server. $old keeps it.${lost(mut b, db)?}"
 }
-/// What hasn't been sent, in words, or "".
-pub fn unsent(mut b: garden.records.Book) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+const REMOVAL: str = "the removal of an attachment"
+/// What hasn't been sent, in words, or "": rows, and files whose rows may be at the server already.
+pub fn unsent(mut b: garden.records.Book, db: str, g: garden.core.Board) -> str needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
     let out: Vec<str> = []
-    for (kind, name) in b.waiting_rows()? { if name != "" { out.push("$kind $name") } else if !garden.core.among(out, kind) { out.push(kind.clone()) } }
+    let rows = b.waiting_rows()?
+    // First, as only the first few are named, and a film can't be written again.
+    for a in unsent_attachments(rows, db, g) { out.push("$ATTACHMENT ${named(a, g)}") }
+    for (kind, name) in rows { if kind == ATTACHMENT { continue }; if name != "" { out.push("$kind $name") } else if !garden.core.among(out, kind) { out.push(kind.clone()) } }
+    // One that was removed here has nothing to lose, but the others still have it.
+    for (kind, name) in rows { if kind == ATTACHMENT && g.attachment(name) is .None && !garden.core.among(out, REMOVAL) { out.push(REMOVAL.clone()) } }
+    if removals_wait(db) && !garden.core.among(out, REMOVAL) { out.push(REMOVAL.clone()) }
+    let n = other_files(db, g)
+    if n > 0 { out.push(others(n)) }
     garden.app.first_few(out)
 }
 
@@ -142,8 +151,10 @@ fn device_system() -> str { match std.os.target() { .MacOs => "mac", .Windows =>
 const ANSWER: u64 = 20000
 
 /// Whether somebody has signed in on the page by now. If so, this device is in their team. When this fails
-/// but `signing_in` still has the page, the server only didn't answer: ask again.
-pub fn finish(mut b: garden.records.Book, patience: u64, about: Named = Named {}) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+/// but `signing_in` still has the page, the server only didn't answer: ask again. `db` is where the book is. If it is
+/// another server, everything from the one before goes, but never what somebody wrote after they agreed to that: then
+/// this fails, and `moving` asks them once more.
+pub fn finish(mut b: garden.records.Book, db: str, patience: u64, about: Named = Named {}) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let l = b.signing_in()? ?? return false
     if wall() > l.until { b.begin_login(.None)?; fail garden.records.Error { why: "nobody signed in for ten minutes; sign in again" } }
     let (status, text) = fetch("${l.issuer}/protocol/openid-connect/token", [("client_id", l.client.clone()), ("device_code", l.secret.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")], patience, ANSWER, pin_for(mut b, l.url, l.issuer)?)?
@@ -163,9 +174,28 @@ pub fn finish(mut b: garden.records.Book, patience: u64, about: Named = Named {}
     let known = teams_at(l.url, team.token, device, b.pin(l.url)?, "", ANSWER) catch { e => { if given != "" { b.begin_login(.None)?; fail e }; .None } }
     let (all, before) = (known ?? garden.core.Orgs {}, b.place()?)
     let place = if given != "" { all.choose(given) catch { e => { b.begin_login(.None)?; fail garden.records.Error { why: "GARDEN_TEAM: ${e.why}" } } } } else if all.find(before) is .Some((i, k)) { if all.orgs[i].teams[k].mine { before } else { all.team.clone() } } else { all.team.clone() }
-    b.join(team, .Some(garden.records.Login { url: l.url, issuer: l.issuer, client: l.client, secret: t.refresh_token, until: wall() + t.expires_in }), device, place, all)?
+    let login = garden.records.Login { url: l.url, issuer: l.issuer, client: l.client, secret: t.refresh_token, until: wall() + t.expires_in }
+    let old = if b.team()? is .Some(j) { j.team.url.clone() } else { "" }
+    if old == "" || old == team.url { let _ = b.join(team, .Some(login), device, place, all)?; return true }
+    // In one turn with whoever keeps what is typed, so nothing is written between the look and the end of it.
+    {
+        let held = std.sys.Fs.lock_path_within("$db.drafts.lock", std.time.seconds(10)) catch { _ => { ask_again(mut b, db, team.url)?; fail garden.records.Error { why: MORE } } }
+        defer held.release()
+        if lost_unasked(mut b, db)? { ask_again(mut b, db, team.url)?; fail garden.records.Error { why: MORE } }
+        let _ = b.join(team, .Some(login), device, place, all)?
+        remove_drafts(db)
+    }
+    wipe(db)
     true
 }
+
+/// The login has been used up by now, so it begins anew once they agree.
+fn ask_again(mut b: garden.records.Book, db: str, url: str) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error } {
+    b.begin_login(.None)?
+    b.move_to(url)?
+    forget_agreed(db)
+}
+const MORE: str = "something was written here after you agreed to delete what came from the old server, so nothing was deleted. Agree once more, or keep the old server"
 
 /// Gets a new token when the old one is about to end. Tokens are short, so that somebody who is
 /// taken out of a team is out of it soon.

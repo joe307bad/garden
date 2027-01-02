@@ -530,7 +530,9 @@ class garden_listener:
         self.turn = os.environ.get('GARDEN_TURN', '')
         if not self.turn or self.live is not None:
             return
-        self.live = {'running': True, 'tests': [{'name': t.name, 'tags': [str(x) for x in t.tags], 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': '', 'why': '', 'shots': [], 'no_video': ''} for t in suite.all_tests]}
+        # A turn may hold several runs at once, each with a name of its own.
+        run = '%d-%d' % (os.getpid(), time.time() * 1000)
+        self.live = {'running': True, 'runs': [{'id': run, 'pid': os.getpid(), 'running': True}], 'tests': [{'run': run, 'file': os.path.basename(str(t.source or '')), 'name': t.name, 'tags': [str(x) for x in t.tags], 'steps': [said(x) for x in steps_of(t)], 'step': 0, 'state': '', 'why': '', 'shots': [], 'no_video': ''} for t in suite.all_tests]}
         self.places = {t.id: i for i, t in enumerate(suite.all_tests)}
         self.news, self.done = threading.Event(), False
         # The first time, the answer counts: whether the turn is still there.
@@ -669,7 +671,7 @@ class garden_listener:
             self.done = True
             self.news.set()
             self.teller.join(60)
-            self.live['running'] = False
+            self.live['running'] = self.live['runs'][0]['running'] = False
             self.tell()
         if self.own:
             shutil.rmtree(self.own, ignore_errors=True)

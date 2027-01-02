@@ -38,7 +38,7 @@ fn to_page(sub: str) -> plasma.Msg { if sub == "" { plasma.Msg { kind: SETTING, 
 fn team_pages(m: Model) -> Vec<str> {
     if m.orgs.user == "" { return [] }
     let out: Vec<str> = ["/new"]
-    let writing = unsaved(m.drafts, m.board) != ""
+    let asks = asks_to_show(m)
     for o in m.orgs.orgs {
         out.push("/o/${o.id}")
         for x in ["new", "name"] { if o.owner { out.push("/o/${o.id}/$x") } }
@@ -48,7 +48,7 @@ fn team_pages(m: Model) -> Vec<str> {
             out.push("/t/${t.id}")
             for x in ["invite", "name", "delete"] { if o.owner { out.push("/t/${t.id}/$x") } }
             if t.mine { out.push("/t/${t.id}/leave") }
-            if t.mine && t.id != m.place && writing { out.push("/t/${t.id}/show") }
+            if t.mine && t.id != m.place && asks { out.push("/t/${t.id}/show") }
             for u in t.people { out.push("/t/${t.id}/p/$u") }
         }
     }
@@ -58,14 +58,15 @@ fn team_pages(m: Model) -> Vec<str> {
 /// What the button with this number does, on the page that is showing, as text for `garden.team.act`.
 /// 0 is the page's first, for tests, which can press only that.
 pub fn Model.deed(m: Model, arg: u64) -> str {
-    if m.view != SETTINGS || m.settings != TEAMS_PAGE { return "" }
+    if m.view != SETTINGS || m.settings != TEAMS_PAGE && m.settings != POSTS_PAGE { return "" }
     let s = plasma.Screen.new(NAME, plasma.Primary.none())
-    for d in teams_page(m, mut s).deeds { if arg == 0 || mark_of(d.key()) == arg { return d.key() } }
+    let all = if m.settings == POSTS_PAGE { posts_page(m, mut s) } else { teams_page(m, mut s) }
+    for d in all.deeds { if arg == 0 || mark_of(d.key()) == arg { return d.key() } }
     ""
 }
 /// Whether something can be typed on the page that is showing. It isn't drawn again meanwhile.
 pub fn Model.teams_form(m: Model) -> bool {
-    m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
+    m.posts_form() || m.sheet_open() || m.view == SETTINGS && m.settings == TEAMS_PAGE && ["/new", "/name", "/invite"].any(|x: str| -> bool { m.sub.ends_with(x) })
 }
 
 fn teams_title(m: Model) -> str {
@@ -177,7 +178,7 @@ fn org_place(m: Model, o: garden.core.Org, last: str, user: str, mut t: Teams, m
         "name" => { s.body.push(form(m, mut t, "Rename", "The organization's name", o.name, "Riverside Shop", "Everybody in it sees the new name.", "Rename", Deed { verb: "rename-org", at: o.id.clone() })); return }
         "leave" => {
             let items: Vec<plasma.View> = [plasma.text("You leave ${o.name} and all its teams. What you did there stays with them. To come back, somebody has to invite you.", .Body)]
-            for x in o.teams { if x.id == m.place { not_saved(m, mut items) } }
+            for x in o.teams { if x.id == m.place { not_kept(m, mut items) } }
             refused(m, mut items)
             items.push(t.press("Leave Organization", Deed { verb: "out-org", at: o.id.clone(), who: m.orgs.user.clone() }))
             s.body.push(.Group { title: "Leave ${o.name}?", items })
@@ -235,7 +236,7 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
         "name" => { s.body.push(form(m, mut t, "Rename", "The team's name", x.name, "Web Shop", "Everybody in ${o.name} sees the new name.", "Rename", Deed { verb: "rename-team", at: x.id.clone() })); return }
         "leave" => {
             let items: Vec<plasma.View> = [plasma.text("You leave ${x.name} and stay in ${o.name}. What you did there stays with the team.", .Body)]
-            if x.id == m.place { not_saved(m, mut items) }
+            if x.id == m.place { not_kept(m, mut items) }
             refused(m, mut items)
             items.push(t.press("Leave Team", Deed { verb: "out-team", at: x.id.clone(), who: m.orgs.user.clone() }))
             s.body.push(.Group { title: "Leave ${x.name}?", items })
@@ -243,7 +244,7 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
         }
         "show" => {
             let items: Vec<plasma.View> = [plasma.text(leaves_for(m, x), .Body)]
-            not_saved(m, mut items)
+            if is_out(m.team.trouble) { not_kept(m, mut items) } else { not_saved(m, mut items) }
             refused(m, mut items)
             items.push(t.press("Delete and Show", Deed { verb: "show-anyway", at: x.id.clone() }))
             s.body.push(.Group { title: "Show ${x.name}?", items })
@@ -254,7 +255,7 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
                 plasma.text("Its applications, tickets, results, pictures and videos are deleted for all ${count(x.people.len(), "person", "people")} in it. This can't be undone.", .Body)
                 plasma.note("The server's own daily backups keep it for up to 14 days more.")
             ]
-            if x.id == m.place { not_saved(m, mut items) }
+            if x.id == m.place { not_kept(m, mut items) }
             refused(m, mut items)
             items.push(t.press("Delete Team", Deed { verb: "delete-team", at: x.id.clone() }))
             s.body.push(.Group { title: "Delete ${x.name}?", items })
@@ -277,7 +278,7 @@ fn team_place(m: Model, o: garden.core.Org, x: garden.core.OrgTeam, last: str, u
     let about: Vec<plasma.View> = [plasma.text(x.name, .Headline), plasma.note("A team of ${o.name}")]
     refused(m, mut about)
     if x.id == m.place { about.push(plasma.note("This device shows it.")) } else if x.mine {
-        if unsaved(m.drafts, m.board) == "" { about.push(t.press("Show This Team", Deed { verb: "show", at: x.id.clone() })) } else { about.push(.Link { title: "Show This Team", note: "Something isn't saved, so it asks first", symbol: .People, color: .Accent, spoken: .Decorative, message: to_page("$sub/show") }) }
+        if !asks_to_show(m) { about.push(t.press("Show This Team", Deed { verb: "show", at: x.id.clone() })) } else { about.push(.Link { title: "Show This Team", note: "Something would be lost, so it asks first", symbol: .People, color: .Accent, spoken: .Decorative, message: to_page("$sub/show") }) }
         about.push(plasma.note(leaves_for(m, x)))
     } else { about.push(plasma.note("You aren't in this team, so its work isn't shown to you.")) }
     s.body.push(.Group { title: "Team", items: about })

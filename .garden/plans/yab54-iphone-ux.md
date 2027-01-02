@@ -13,11 +13,12 @@ Small things on the iPhone that look unfinished, gathered in one ticket. The pic
 
 The area for a finger around the pull request's dot goes over the row without moving the dots.
 
-**Still to decide.**
+**Decided.**
 
-- Where the number of use cases and the age go, such as "4 use cases · 1d". They stand after the ID today, and the new line only names the ID.
-- Whether the arrow at the end stays.
-- What happens at the largest text sizes, where an ID and four dots may not fit on one line.
+- An iPhone's line names only the ID. The ticket's own page says there when it was added, for how long it has been green, and how many use cases it has. The Mac keeps them in the line.
+- The small arrow at the end stays, after the dots and level with them: it says that the line opens something.
+- At the text sizes for accessibility the dots go on a line of their own below the ID, still at the right and in the same columns.
+- A line without dots looks as it did.
 
 ## 2. An app's name stays put when its tickets fold
 
@@ -46,3 +47,16 @@ The line of a use case's parts (3) needs the same: a tap on a part keeps the lin
 ## Where it changes
 
 Mostly in Plasma, so other lists with dots, other folds, other pages with parts, and Plasma's tour change with it.
+
+Plasma's changes are a pull request of their own, from the branch `phone-rows`, and this one is pinned to its commit. `plasma.Sections` with more than four parts becomes the line of links on every iPhone page that has one.
+
+## How it is proved
+
+`.garden/tests/iphone.robot` opens the app in a simulator, with a helper in it (`steps/rows.m`) that says where each title, ID, dot, arrow and button is, in points. It also presses what UIKit finds under a point, as a finger would. So "in the same columns" and "nothing moved" are measured, not seen. Titles of many lines are in its database, and one ticket has a pull request.
+
+| Use case | Criteria | Measured at |
+|---|---|---|
+| `garden/iphone/rows` | AC-1 to AC-4 | smallest to largest usual text; the columns also at the largest for accessibility |
+| `garden/iphone/fold` | AC-5 | the smallest, usual and largest text |
+| `garden/iphone/parts` | AC-6, AC-7 | usual text |
+| `garden/iphone/slides` | AC-8 | usual text |

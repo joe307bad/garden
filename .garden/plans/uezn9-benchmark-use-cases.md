@@ -1,27 +1,27 @@
 # Benchmark use cases
 
-## What there is already
+A use case can measure something: how long a page takes, or how much memory. Garden keeps every number, and a range says which are fine.
 
-- A ticket can have a gate with a `number` and a limit, `under` or `over`. It belongs to one ticket, keeps only its last number, and has no chart.
-- Garden's speed tests are ordinary use cases, `garden/speed/*`, with their limits written in the tests. `tools/test.py` leaves them out by their names, until there is something better.
+## How it works
 
-## To decide first
+- **Mark it** in `.garden/garden.toml`, with `[[benchmark]]`, `case = "speed/mac"`, `measure` and `unit`, or in the app on the use case's Benchmark part.
+- **Hand in numbers** by logging a line in the Robot test: `benchmark: 87.5 ms`, or `benchmark garden/speed/mac: 87.5 ms` in a test for several use cases. They come in with the run's results.
+- **Set the range** beside the chart or by typing. Either limit may be left out. It is kept when garden.toml is read again.
+- **Optional by default.** A ticket shows its benchmarks, and is all green without them. `Require It` on its page, or `required` in `save_ticket`, makes it wait for a number in range at its commit.
+- **Full runs leave benchmarks out.** `start_run` with `benchmarks` "only" runs them by themselves, on a quiet computer, and "with" runs everything.
 
-- **What a result is:** one number, or several measurements of which Garden shows the median and the slowest. The speed tests measure many times.
-- **How a test hands in its numbers:** for example a line in Robot's output that Garden reads along with the pictures.
-- **Whether changing a range changes old results.** Suggested: each result keeps the range it was judged by, and the chart shows today's.
-- **What happens to the `number` gate:** it could become a required benchmark, so that there is one way and not two.
-- **How long results are kept.** A chart over time needs the numbers for much longer than recordings are kept now. They are small, so they can be kept apart from the pictures and videos.
+## Chosen unless Joe says otherwise
 
-## Order
+- Each number is one result. A test that measures many times hands in the one that counts, such as the time that 95 of 100 clicks stay within.
+- Numbers are judged by today's range. Changing the range changes what the chart calls in range.
+- The `number` gate stays as it is, for tickets that have one.
+- Numbers are kept for good. They are small, and lie apart from pictures and videos.
+- Garden's own `speed/mac` and `speed/phone` are benchmarks, so new tickets with them don't wait for them unless they require it.
 
-1. Keep the numbers and show them.
-2. Mark use cases as benchmarks, optional in the gates and left out of full runs.
-3. Make mockups of both charts, agree on them, then build them. See whether Plasma can draw them, or needs a ticket of its own.
-4. Move `garden/speed/*` over.
+## Older data and older Gardens
 
-## Together with
+Ranges, requirements and numbers have rows of their own beside the recordings. A Garden from before passes over them, and doesn't drop them when it writes an application or a ticket again.
 
-- `srb47-fast-pages`, `nqtt8-back-long-iphone` and `mn3j8-scroll-position` have speed tests among their use cases, and would be the first to use this.
-- `d6wq4-where-tests-ran`: which machine a result is from.
-- `mrfx9-media-storage`: how long things are kept.
+## Plasma
+
+`Drawing` got limits: sliders beside a chart. `Dot` got a fill and a form, so that colour isn't needed. Both are in the pull request on the Plasma stack, which has to be merged first.

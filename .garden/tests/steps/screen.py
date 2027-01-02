@@ -146,7 +146,7 @@ class screen:
     def _reads(self, path, words):
         """The picture must show all the words, and none that begin with `not:`. Drawing takes a moment, so the caller tries again."""
         text = run('swift', os.path.join(HERE, 'words.swift'), path)
-        flat = ' '.join(text.split())
+        flat = re.sub(r'(?<![A-Za-z])O (?=(passed|running|to come|of)\b)', '0 ', ' '.join(text.split()))  # it takes a nought for a letter
         close = flat.replace(' ', '')  # it can miss a space
         lacking = [w for w in words if (w[4:].replace(' ', '') in close if w.startswith('not:') else w.replace(' ', '') not in close)]
         return lacking, flat
@@ -170,6 +170,35 @@ class screen:
     def mac_window_should_say(self, pid, name, *words, without=''):
         """Photographs the window of a process, wherever it is on the screen, and reads it."""
         self._until(lambda path: window_picture(int(pid), path), name, words, without)
+
+    @keyword
+    def it_should_say_for_a_moment(self, device, pid, name, *words, seconds=30):
+        """What goes again by itself, such as a toast: photographed over and over from before it comes, and read afterwards,
+        as reading a picture takes longer than it stays."""
+        import shutil, tempfile
+        path, folder, all = self._picture(name), tempfile.mkdtemp(prefix='garden-moment-'), []
+        try:
+            end, read = time.time() + seconds, 0
+            while True:
+                while time.time() < end and len(all) - read < 8:
+                    one = os.path.join(folder, '%03d.png' % len(all))
+                    try:
+                        picture(pid if device == 'Mac' else self.phone, one)
+                        all.append(one)
+                    except AssertionError as e:  # its window may not be there yet
+                        why = e
+                        time.sleep(0.2)
+                for one in all[read:]:
+                    lacking, flat = self._reads(one, words)
+                    if not lacking:
+                        shutil.copyfile(one, path)
+                        logger.info(f'<img src="shots/{name}.png" width="700px">', html=True)
+                        return
+                read = len(all)
+                if time.time() >= end:
+                    raise AssertionError(f'none of {len(all)} pictures in {seconds} seconds says {words}. The last says: {flat if all else why}')
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def _of(self, what):
         return self.phone if what == 'iphone' else what

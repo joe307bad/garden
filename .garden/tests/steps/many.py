@@ -11,6 +11,11 @@ GATES = [('ac', 'AC written'), ('scenario', 'Scenario written'), ('passed', 'Sce
 TEXT = 'People do this every day, so it has to be quick, and it has to say what went wrong when it did. '
 
 
+def written(x):
+    """As Garden writes it, without spaces: it looks for an application's id in the text before it reads a test."""
+    return json.dumps(x, separators=(',', ':'), ensure_ascii=False)
+
+
 def at(n):
     return f'2026-12-{1 + n % 28:02}T{n % 24:02}:{n % 60:02}:00Z'
 
@@ -26,7 +31,7 @@ def fill(path):
         app = NAMES[a].lower()
         scenarios = [{'id': f's{s}', 'name': f'Part {s + 1} of the {app}', 'cases': [
             {'id': f'c{c}', 'name': f'A person does thing {c + 1} in part {s + 1}'} for c in range(CASES)]} for s in range(SCENARIOS)]
-        db.execute('INSERT INTO apps VALUES (?,?,?)', (app, at(a), json.dumps({'id': app, 'name': NAMES[a], 'about': TEXT, 'scenarios': scenarios})))
+        db.execute('INSERT INTO apps VALUES (?,?,?)', (app, at(a), written({'id': app, 'name': NAMES[a], 'about': TEXT, 'scenarios': scenarios})))
         runs = {}
         for s in range(SCENARIOS):
             for c in range(CASES):
@@ -39,12 +44,12 @@ def fill(path):
                            'last': {'passed': good, 'why': '' if good else 'It said nothing', 'commit': 'c' * 40, 'message': 'Things work', 'branch': 'main', 'at': at(run),
                                     'machine': 'workbench', 'ms': 1200.0 + n, 'recording': f'run-{run:03}', 'video': None, 'no_video': 'nothing was in a window',
                                     'shots': [{'file': {'name': f'{n:064x}.png', 'size': 20000}, 'step': 'It Should Say    Done', 'at_ms': 900}]}}
-                    db.execute('INSERT INTO tests VALUES (?,?,?)', (one['id'], at(n), json.dumps(one)))
+                    db.execute('INSERT INTO tests VALUES (?,?,?)', (one['id'], at(n), written(one)))
                     last = one['last']
                     runs.setdefault(run, []).append({'test_id': one['id'], 'name': one['name'], 'file': one['file'], 'tags': one['tags'], 'passed': good,
                                                      'why': last['why'], 'ms': last['ms'], 'shots': last['shots'], 'video': None, 'no_video': last['no_video']})
         for run, ran in runs.items():
-            db.execute('INSERT INTO recordings VALUES (?,?,?)', (f'run-{run:03}', at(run), json.dumps({
+            db.execute('INSERT INTO recordings VALUES (?,?,?)', (f'run-{run:03}', at(run), written({
                 'id': f'run-{run:03}', 'app': app, 'commit': 'c' * 40, 'message': 'Things work', 'branch': 'main', 'machine': 'workbench', 'at': at(run), 'tests': ran})))
         for t in range(TICKETS):
             n = a * TICKETS + t
@@ -55,7 +60,7 @@ def fill(path):
                             'criteria': [{'id': f'AC-{i + 1}', 'text': TEXT} for i in range(8)]},
                    'standings': [{'gate': g, 'name': name, 'passed': done or i < 2, 'why': 'see its tests'} for i, (g, name) in enumerate(GATES)],
                    'checked': at(n), 'created': at(n), 'green': at(n + 1) if done else ''}
-            db.execute('INSERT INTO tickets VALUES (?,?,?)', (one['id'], at(n), json.dumps(one)))
+            db.execute('INSERT INTO tickets VALUES (?,?,?)', (one['id'], at(n), written(one)))
     db.commit()
     db.execute('VACUUM')
     db.close()

@@ -88,7 +88,18 @@ A **ticket** holds one plan, for one application, and the use cases it adds or c
 
 Once the pull request is merged, a commit of the main branch that has it counts as well as its newest commit, so one run on `main` can bring every merged ticket through its gates.
 
-A gate needs one kind of evidence: `criteria`, `cases`, `scenario`, `posted`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A benchmark is just a gate with a number and a limit, such as "launch to window, `under` 300 ms". The agent measures and hands in the number; Garden compares it with the limit.
+A gate needs one kind of evidence: `criteria`, `cases`, `scenario`, `posted`, `tests`, `results`, `pictures`, `link`, `picture` (a picture handed in) or `number`. A `number` gate is one number with a limit for every ticket of the application, such as "launch to window, `under` 300 ms".
+
+### Benchmarks
+
+A use case can be marked as a benchmark: it says what is measured, and the range that is good. Its Robot test hands in the number, and Garden keeps every one, with its commit and its machine, so that a use case's page shows how it went over time.
+
+- A ticket says for each benchmark it has whether it is required or optional. A required one holds the ticket back until its number is in range; an optional one is shown and holds nothing back.
+- A run can have all its tests, all but the benchmarks, or only the benchmarks. Benchmarks run by themselves, when nothing else keeps the machine busy, as other work would change the numbers.
+- A number is judged by the range as it is now, so a new range judges old numbers too.
+- A number that was handed in with another unit than the benchmark's is shown with its own, counts as out of range and stands in no chart.
+- A `garden.toml` without the mark, such as another branch's, makes it an ordinary use case, and its range is back once it is marked again.
+- `show` with the path of a use case lists every number.
 
 `garden ticket ID` ends with 0 only if the ticket is through every gate, but GitHub doesn't ask by itself.
 
@@ -99,6 +110,7 @@ Two versions of one application tested at once on one machine would collide over
 - `start_run` asks for a turn to test an application at a branch and commit. It answers at once: either it is your turn, with the `robot` command that records the run, or what you wait for.
 - One version of an application runs at a time. Different applications run side by side.
 - An agent asks when it is ready to run tests, and keeps the turn for a short fix and a rerun. It calls `end_run` as soon as it has handed in the results, and before any longer editing; that lets the next one go.
+- Given a ticket, it takes the newest commit of the ticket's branch and the checkout that has it, names the tests that haven't passed there yet, and its command runs only those. Their names are also in `tests.txt` in the run's folder, for a project with a runner of its own. A commit that doesn't exist is refused.
 - While it waits, it calls `start_run` again every few minutes. One that hasn't for 10 minutes holds nobody up, and has its place again when it asks.
 - The agent that has the turn is told who waits for it, whenever it calls `start_run` or `add_evidence`.
 - A turn without test activity for 10 minutes passes to an agent that asks for it, and never while a run reports through Garden's listener. The one that had it is told, and its old `robot` command runs no test. If nobody asks, it stays.
@@ -121,9 +133,9 @@ Garden is driven by agents, over MCP. [`.mcp.json`](../.mcp.json) offers it to a
 | `rename`, `remove` | Gives anything another name or id, or takes it away |
 | `tickets`, `show_ticket`, `save_ticket` | Tickets with their plans, and how far each is through its gates |
 | `diagnose` | Checks what an application needs on this machine, and installs what is missing |
-| `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate |
+| `start_work`, `end_work` | Says which gate of which ticket the agent is at, and that it stopped. An outline turns around that gate's dot in Track, on every device of the team. It proves nothing and changes no gate. Tests need none of it: while they run, the outline turns for every ticket that has their use case |
 | `start_run`, `end_run` | Takes and gives up a turn in this machine's queue |
-| `add_evidence` | Hands in `output.xml`, or a number, a picture or a link for one gate |
+| `add_evidence` | Hands in a run's folder or one `output.xml`, or a number, a picture or a link for one gate |
 | `check_gates` | Finds the pull request's newest commit, reads the tests again, and works out every gate |
 
 None of them creates, changes or runs a Robot test. What a call leaves out stays as it was, and a bad change is refused with the reason.
@@ -159,6 +171,12 @@ People write plans and acceptance criteria here, mark tickets as merged and mana
 `garden serve` is the server that a team's devices and agents share, on Linux, Windows or a Mac: one program and one folder, with Keycloak for signing in. [`server/install.sh`](server/install.sh) and `install.ps1` set both up in Docker, and `garden service install` runs it without. [Host Garden yourself](../site/content/docs/host.mdx) has it all. This version is tested on Linux and a Mac over a private network; [Windows and the internet](../.garden/plans/dzeki-windows-and-internet.md) are not. Every device then has the same applications, tickets, results and queues, and offline ones catch up. An agent's machine sets `GARDEN_SERVER`, and its first tool call answers with a link to sign in on. People are in teams, and teams in organizations, which they manage on the Teams page of Settings: [Organizations and teams](../site/content/docs/organizations.mdx). The server keeps who is where ([Sync's `teams.blood`](https://github.com/joe307bad/blood/blob/main/sync/service/teams.blood)), and every request names its team. `server.robot` and `organizations.robot` test this, and `systems.robot` tests three systems at once.
 
 The hub before it, [`hub/hub.toml`](hub/hub.toml) on Marrow with links that hold keys, still works for devices that use it, and goes away once none does.
+
+### Posts that anybody can read
+
+**Promote to Post**, on a ticket or a use case, sends its result to a site of its own as a preview. Garden marks what may be private in the texts, the screenshots and the recordings: IP addresses, names of machines, e-mail addresses, home folders, tokens and keys. Each mark is hidden, covered, left out or said to be fine; an agent can be asked to look too. Only then can it be published, and then anybody can read it.
+
+`garden posts serve --data FOLDER --address https://HOST` is that site, apart from the team's server. `garden posts allow NAME --data FOLDER` lets somebody publish there: it gives a line that they type in Settings, Posts, or after `garden posts join`. Garden can't recognise people's names or sound, so somebody always has to look.
 
 ### Changing names
 
