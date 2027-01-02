@@ -12,7 +12,8 @@ Garden runs nothing and never takes an agent's word.
 
 [Quick start](site/content/docs/quick-start.mdx) · [Docs](site/content/docs/index.mdx) · [Blog](site/content/blog) · [Working on Garden](CONTRIBUTING.md)
 
-<p><img src="docs/shots/garden-mac-board.png" width="74%" alt="Garden for Mac: every ticket, with a dot for each gate"> <img src="docs/shots/garden-phone-board.png" width="23%" alt="The same tickets on an iPhone"></p>
+<p><img src="docs/shots/garden-mac-board.png" width="49%" alt="Garden for Mac: every ticket of a business bank with a dot for each gate: round for a person's own machine, square for a cloud agent's, crossed where it failed, hollow where nothing ran yet, and an outline around those an agent is working on"> <img src="docs/shots/garden-mac-editor.png" width="49%" alt="The Markdown editor for a ticket's plan, with the finished text beside it"></p>
+<p><img src="docs/shots/garden-phone-board.png" width="16%" alt="Every ticket in Garden for iPhone, with its dots in columns: passed, failed, not run yet, and being tested now"> <img src="docs/shots/garden-phone-ticket.png" width="16%" alt="A ticket that isn't done: which gates have passed, which one failed and why"> <img src="docs/shots/garden-phone-results.png" width="16%" alt="A use case that passes: when and where its test ran, with its screenshots"> <img src="docs/shots/garden-phone-queues.png" width="16%" alt="Who is testing on which machine, how far they are, and who waits"> <img src="docs/shots/garden-phone-app.png" width="16%" alt="An application while its tests run: the agent, the machine, the commit and the test at hand"> <img src="docs/shots/garden-phone-editor.png" width="16%" alt="A ticket's plan in the Markdown editor on an iPhone"></p>
 
 ## Raising the bar
 

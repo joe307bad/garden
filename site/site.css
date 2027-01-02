@@ -417,10 +417,12 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus-visible { opacity: 1; text-dec
 .prose figcaption { margin-top: .7rem; color: var(--soft); font-size: .9rem; }
 .shot img { margin: 0; width: 100%; }
 .prose .shot--narrow { max-width: 300px; }
-/* The Mac app and the iPhone side by side, equally tall: each grows by its own width for a height of one. */
+/* A row of pictures, equally tall: each grows by its own width for a height of one. An iPhone's is `narrow`. */
 .pair { display: flex; gap: clamp(.6rem, 2.4vw, 1.75rem); align-items: center; margin: 2.6rem 0 3.4rem; }
 .prose .pair .shot { flex: 1.338 1 0; min-width: 0; max-width: none; margin: 0; }
-.prose .pair .shot + .shot { flex-grow: 0.479; }
+.prose .pair .shot--narrow { flex-grow: 0.479; }
+.pair:has(+ .pair) { margin-bottom: 1.6rem; }
+.pair + .pair { margin-top: 0; }
 .prose .pair .shot img { display: block; border: 0; border-radius: 0; box-shadow: none; filter: drop-shadow(0 18px 28px rgb(10 50 25 / .3)); }
 @media (min-width: 1240px) { .pair { margin-inline: -6rem; } }
 /* On tablets and phones they keep a size at which their words can be read, and scroll sideways from edge to edge. */
@@ -437,7 +439,8 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus-visible { opacity: 1; text-dec
     scrollbar-width: thin;
   }
   .prose .pair .shot { flex: none; width: calc(var(--tall) * 1.338); }
-  .prose .pair .shot + .shot { width: calc(var(--tall) * .479); }
+  .prose .pair .shot--narrow { width: calc(var(--tall) * .479); }
+  .pair:has(+ .pair) { margin-bottom: 0; }
   .prose .pair .shot img { filter: drop-shadow(0 10px 16px rgb(10 50 25 / .28)); }
 }
 .figure__art { overflow-x: auto; padding: 1.2rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
