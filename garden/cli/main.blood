@@ -17,9 +17,8 @@ usage: garden mcp [--server ADDRESS]      serves Garden to an agent, over standa
                                           more, are only lost with --delete-unsaved
        garden sync [--watch]              sends and fetches now, or until stopped
        garden plans [--watch]             makes .garden/plans here and the tickets' plans the same
-       garden site ...                    chosen results and releases as a static site, in a folder you
-                                          name. It shows first what would be public; alone, it says more
-       garden posts ...                   the server for posts, and who may publish there; alone, it says more
+       garden posts ...                   results and releases on a site for everybody with an account there, and
+                                          the server of such a site; alone, it says more
        garden listener FILE               writes the Robot listener that records runs
        garden progress TURN FILE          for that listener: how far the run in FILE has come
        garden update                      installs the newest release, if there is one
@@ -234,7 +233,6 @@ pub fn main() -> u8 {
             "sync" => return share(argv)
             "join" => return join(argv)
             "plans" => return plans(argv)
-            "site" => return site(argv)
             "posts" => return posts(argv)
             "login" => return login(argv)
             "logout" => return logout(argv)

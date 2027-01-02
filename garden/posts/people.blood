@@ -1,0 +1,152 @@
+/// Who is signed in, in a browser or on a device. Keycloak knows the people and their passwords; the site keeps a number of its
+/// own for each, and for each place somebody signed in at what it needs to ask Keycloak whether they are still let in.
+///
+///   people.json   who has signed in once, and whom the site's owner stopped
+///   logins.json   where they are signed in: of a cookie or a key only its sum, so reading this lets nobody in here
+namespace garden.posts
+
+/// What Keycloak says of somebody. `refresh` is what to ask with the next time.
+@derive(Eq, Show)
+pub struct Somebody { pub sub: str, pub name: str, pub refresh: str, pub token: str = "", pub nonce: str = "" }
+@derive(Eq, Show)
+pub enum Said { In(Somebody), Out, Away(str) }
+
+/// Keycloak, or what stands in for it in a test.
+pub service Doorman {
+    /// What a browser brought back from the page where somebody signed in.
+    fn entered(code: str, verifier: str, back: str) -> Said
+    /// Whether they are still let in.
+    fn again(refresh: str) -> Said
+    fn leave(refresh: str)
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Person { pub id: str, pub sub: str, pub name: str, pub since: str = "", pub stopped: bool = false }
+@derive(Eq, Show, std.Json)
+struct People { people: Vec<Person> = [] }
+/// `device` is empty for a browser. A device has a key for the person and one for the agents that work there.
+@derive(Eq, Show, std.Json)
+pub struct Login { pub id: str, pub person: str, pub device: str = "", sum: str, agent: str = "", refresh: str, token: str = "", pub since: str = "", until: i64 = 0, checked: i64 = 0 }
+@derive(Eq, Show, std.Json)
+struct Logins { logins: Vec<Login> = [] }
+
+/// A browser signs in anew after this long, in seconds.
+const MONTH: i64 = 2592000
+/// Keycloak is asked again about somebody who was last asked about longer ago than this, in seconds: a page and its pictures
+/// are one question.
+const FRESH: i64 = 5
+
+/// Who asks. `login` is where they are signed in.
+@derive(Eq, Show)
+pub struct Caller { pub person: str, pub name: str, pub login: str, pub agent: bool = false }
+/// What a finding, a change or a post says of who did it.
+pub fn Caller.who(c: Caller) -> str { if c.agent { "${c.name}'s agent" } else { c.name.clone() } }
+
+pub fn Site.people(s: Site) -> Vec<Person> needs { std.sys.Fs } fails { No } {
+    let file = "${s.folder}/people.json"
+    if !there(file) { return [] }
+    let text = std.sys.Fs.read_text(file) catch { _ => fail no(500, "the list of people can't be read") }
+    (std.json.decode<People>(text) catch { _ => fail no(500, "the list of people can't be understood") }).people
+}
+fn Site.keep_people(s: Site, all: Vec<Person>) needs { std.sys.Fs } fails { No } { folder_for(s.folder)?; put("${s.folder}/people.json", std.json.encode(People { people: all.clone() }))? }
+pub fn Site.logins(s: Site) -> Vec<Login> needs { std.sys.Fs } fails { No } {
+    let file = "${s.folder}/logins.json"
+    if !there(file) { return [] }
+    let text = std.sys.Fs.read_text(file) catch { _ => fail no(500, "who is signed in can't be read") }
+    (std.json.decode<Logins>(text) catch { _ => fail no(500, "who is signed in can't be understood") }).logins
+}
+fn Site.keep_logins(s: Site, all: Vec<Login>) needs { std.sys.Fs, std.sys.Clock } fails { No } {
+    let kept: Vec<Login> = []
+    for l in all { if l.until == 0 || l.until > seconds() { kept.push(l.clone()) } }
+    folder_for(s.folder)?
+    put("${s.folder}/logins.json", std.json.encode(Logins { logins: kept }))?
+}
+
+/// Signs somebody in whom Keycloak let in: with a cookie for a browser, or two keys for a device.
+pub fn Site.let_in(s: Site, who: Somebody, device: str) -> (str, str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    if who.sub == "" || who.name.trim() == "" { fail no(403, "Keycloak didn't say who you are") }
+    let all = s.people()?
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].sub == who.sub { at = .Some(i) } }
+    let i = match at { .Some(i) => i, .None => { all.push(Person { id: secret()?[..12].clone(), sub: who.sub.clone(), name: who.name.clone(), since: clock() }); all.len() - 1 } }
+    if all[i].stopped { fail no(403, "this site's owner has stopped ${who.name}") }
+    all[i].name = who.name.clone()
+    s.keep_people(all)?
+    let (mine, agents) = (secret()?, if device == "" { "" } else { secret()? })
+    let now = s.logins()?
+    now.push(Login { id: secret()?[..12].clone(), person: all[i].id.clone(), device: device[..std.num.min(80, device.len())].clone(), sum: sum(mine), agent: if agents == "" { "" } else { sum(agents) }, refresh: who.refresh.clone(), token: who.token.clone(), since: clock(), until: if device == "" { seconds() + MONTH } else { 0 }, checked: seconds() })
+    s.keep_logins(now)?
+    (mine, agents, who.name.clone())
+}
+
+/// Where this cookie (`browser`) or this key was given out.
+pub fn Site.login_of(s: Site, key: str, browser: bool) -> Option<Login> needs { std.sys.Fs } fails { No } {
+    if key.len() != 64 { return .None }
+    let k = sum(key)
+    for l in s.logins()? { if (l.device == "") == browser && (l.sum == k || l.agent != "" && l.agent == k) { return .Some(l.clone()) } }
+    .None
+}
+/// Who has this cookie or this key, if they are still let in. Fails if Keycloak can't be asked: then nobody is let in.
+pub fn Site.caller(s: Site, key: str, browser: bool) -> Option<Caller> needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } {
+    let l = s.login_of(key, browser)? ?? return .None
+    let p = s.still(l)? ?? return .None
+    .Some(Caller { person: p.id.clone(), name: p.name.clone(), login: l.id.clone(), agent: l.sum != sum(key) })
+}
+/// The person of this login, if they are still let in here and by Keycloak.
+fn Site.still(s: Site, l: Login) -> Option<Person> needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } {
+    if l.until != 0 && l.until <= seconds() { return .None }
+    let p = s.person(l.person)? ?? return .None
+    if p.stopped { return .None }
+    // A clock that was set back doesn't keep anybody in.
+    let since = seconds() - l.checked
+    if since >= 0 && since < FRESH { return .Some(p) }
+    match Doorman.again(l.refresh) {
+        .Away(why) => fail no(503, "whether you are still signed in can't be asked now: $why")
+        .Out => { s.forget(l.id)?; .None }
+        .In(who) => {
+            if who.sub != p.sub { s.forget(l.id)?; return .None }
+            // Read again: others were served while Keycloak was asked, and may have signed this one out.
+            let all = s.logins()?
+            let found = false
+            for x in mut all { if x.id == l.id { found = true; x.checked = seconds(); x.refresh = who.refresh.clone(); if who.token != "" { x.token = who.token.clone() } } }
+            if !found { return .None }
+            s.keep_logins(all)?
+            let people = s.people()?
+            for x in mut people { if x.id == p.id && x.name != who.name && who.name != "" { x.name = who.name.clone(); s.keep_people(people)?; break } }
+            let now = s.person(l.person)? ?? return .None
+            if now.stopped { .None } else { .Some(now) }
+        }
+    }
+}
+fn Site.person(s: Site, id: str) -> Option<Person> needs { std.sys.Fs } fails { No } { for p in s.people()? { if p.id == id { return .Some(p.clone()) } }; .None }
+/// Whether the device of a visit in a browser may still see its preview.
+pub fn Site.still_in(s: Site, login: str) -> bool needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } { for l in s.logins()? { if l.id == login { return s.still(l)? is .Some(_) } }; false }
+
+fn Site.forget(s: Site, login: str) needs { std.sys.Fs, std.sys.Clock } fails { No } {
+    let kept: Vec<Login> = []
+    for l in s.logins()? { if l.id != login { kept.push(l.clone()) } }
+    s.keep_logins(kept)?
+}
+/// Signs out here and, with that, at Keycloak. Answers what Keycloak gave the browser to say who it is.
+pub fn Site.sign_out(s: Site, who: Caller) -> str needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } {
+    for l in s.logins()? { if l.id == who.login { s.forget(l.id)?; Doorman.leave(l.refresh); return l.token.clone() } }
+    ""
+}
+
+/// From now on they can do nothing here any more, in no browser and on no device, and can't sign in again. Their posts stay.
+pub fn Site.stop(s: Site, name: str) needs { std.sys.Fs, std.sys.Clock } fails { No } {
+    let gone = s.stopped(name, true)?
+    let kept: Vec<Login> = []
+    for l in s.logins()? { if !garden.core.among(gone, l.person) { kept.push(l.clone()) } }
+    s.keep_logins(kept)?
+}
+/// Lets somebody in again who was stopped: they sign in as before.
+pub fn Site.resume(s: Site, name: str) needs { std.sys.Fs } fails { No } { let _ = s.stopped(name, false)? }
+fn Site.stopped(s: Site, name: str, yes: bool) -> Vec<str> needs { std.sys.Fs } fails { No } {
+    let all = s.people()?
+    let out: Vec<str> = []
+    for p in mut all { if p.name == name.trim() { p.stopped = yes; out.push(p.id.clone()) } }
+    if out.is_empty() { fail no(404, "nobody who signed in here is called “$name”") }
+    s.keep_people(all)?
+    out
+}

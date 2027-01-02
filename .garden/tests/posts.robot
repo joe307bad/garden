@@ -1,6 +1,6 @@
 *** Settings ***
-Documentation     Results that become posts: .garden/plans/p83r8-post-results.md. A posts server of its own runs on this Mac alone, and
-...               every address, name and key in the shop is made up.
+Documentation     Results and releases on the site: .garden/plans/p83r8-post-results.md and y82a2-posts-on-garden-site.md. The site, its
+...               posts server and a Keycloak of their own run on this Mac alone. Every address, name and key in the shop is made up.
 Resource          steps/garden.resource
 Library           steps/screen.py
 Library           steps/posting.py
@@ -11,8 +11,8 @@ Test Teardown     Stop Posts
 *** Variables ***
 ${WORK}           ${ROOT}/target/posts
 ${OPEN}           ${ROOT}/target/open/Garden.app
-${SITE}           https://github.com/joe307bad/garden
-${SITE_COMMIT}    5053e9c
+# The site as it was before it had results.
+${SITE_BEFORE}    1e16729
 ${PHONE_APP}      ${ROOT}/target/phone/Garden.app
 
 *** Test Cases ***
@@ -56,10 +56,10 @@ A person publishes in the app, or lets an agent publish that one post, and the p
     Serve Posts    publish
     A Person Publishes Or Lets An Agent
 
-The site is readable without scripts, and a shared link has a title and a picture
+Posts are readable without scripts, and what somebody writes stays words
     [Tags]    case:garden/posts/readable    AC-8
     Serve Posts    readable
-    The Site Is Readable Without Scripts
+    Posts Are Readable Without Scripts
 
 A refresh shows the newest posts of everybody who may publish
     [Tags]    case:garden/posts/newest    AC-9
@@ -72,20 +72,90 @@ A post is corrected at its address, or taken down with its pictures and videos
     A Post Is Corrected And Taken Down
     What Was Kept Out Is Asked About Again
 
-Only people who were let in can publish, and the server refuses everybody else
+Only people who are let in can publish, and the server refuses everybody else
     [Tags]    case:garden/posts/people    AC-11
     Serve Posts    people
-    Only Who Was Let In Publishes
+    Only Who Is Let In Publishes
 
 The front page and docs stay at their addresses, and posts stay when the site is deployed again
     [Documentation]    The site's own image, run twice on this Mac. Nothing is deployed anywhere.
     [Tags]    case:garden/posts/lasting    AC-12
     Serve Posts    lasting
     Posts Outlive The Server
-    The Site Is Deployed Again    ${SITE}    ${SITE_COMMIT}
+    The Site Is Deployed Again    ${SITE_BEFORE}
+
+The list and each post look like the rest of the site
+    [Documentation]    Beside a page of the docs in Chrome: header, links, letters and colours, in light and dark, at three widths.
+    [Tags]    case:garden/posts/look    AC-1
+    Serve Posts    look
+    Posts Look Like The Site
+
+Results and releases are in one list, newest first
+    [Tags]    case:garden/posts/list    AC-2
+    Serve Posts    list
+    Results And Releases Are One List
+
+Nothing of a post can be read without signing in, also not by its address
+    [Tags]    case:garden/posts/closed    AC-3
+    Serve Posts    closed
+    Nothing Can Be Read Without Signing In
+
+Somebody signs in and out on the site with their Garden account
+    [Documentation]    In Chrome, on Keycloak's own page. Somebody who is taken off there is out, and nobody is let in while it is away.
+    [Tags]    case:garden/posts/account    AC-4
+    Serve Posts    account
+    Somebody Signs In And Out On The Site
+
+Whoever signs in from the Mac app can publish
+    [Tags]    case:garden/posts/apps    AC-5
+    Serve Posts    apps-mac
+    Somebody Signs In And Publishes From    mac
+
+Whoever signs in from the iPhone app can publish
+    [Tags]    case:garden/posts/apps    AC-5
+    Serve Posts    apps-phone
+    Somebody Signs In And Publishes From    phone
+
+A release that is out is posted from Garden
+    [Tags]    case:garden/posts/release    AC-6
+    Serve Posts    release
+    ${id}=    A Release Is Posted From    mac
+    The Release Can Be Read    ${id}
+    Serve Posts    release-phone
+    A Release Is Posted From    phone
+
+People correct and take down their own posts, and nobody else's
+    [Tags]    case:garden/posts/own    AC-7
+    Serve Posts    own
+    People Change Only Their Own
+
+Results and releases are published only once each mark is decided and somebody looked through them
+    [Tags]    case:garden/posts/checked    AC-8
+    Serve Posts    checked
+    Nothing Is Published Unchecked
+
+There is one place for results and releases
+    [Tags]    case:garden/posts/one    AC-9
+    Serve Posts    one
+    Garden Site Is Gone
+
+What putting it online takes and costs is written down
+    [Tags]    case:garden/posts/deploy    AC-10
+    What A Deploy Needs Is Written Down
 
 *** Keywords ***
 Prepare
     Build Garden
     Needs The Apps
     Make A Shop With Private Things    ${WORK}
+    Add A Release
+    ${built}=    The Site Is Built
+    Start The Site    ${built}
+
+The Site Is Built
+    [Documentation]    As `site/build.sh` does, without the pictures for shared links.
+    In The Checkout    blood    build    site.main    -o    target/site-build
+    Remove Directory    ${ROOT}/target/site-tests    recursive=True
+    In The Checkout    target/site-build    target/site-tests    results
+    ${at}=    Normalize Path    ${ROOT}/target/site-tests
+    RETURN    ${at}

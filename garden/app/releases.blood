@@ -128,6 +128,7 @@ fn a_release(m: Model, r: garden.core.Release, mut s: plasma.Screen) {
         can.push(.Press { button: plasma.Button.destructive("Remove Release…", mark_msg("release-remove\n$name\n"), plasma.Confirmation.new("Remove this release?", "Its tickets and their results stay, and can go into another release.", "Remove")) })
         top.push(.Row { space: .Regular, items: can })
     }
+    if r.out != "" { top.push(promote_link("release:$name")) }
     s.body.push(.Column { space: .Snug, items: top })
 
     for t in m.turns { if t.app == r.of && t.release == r.version && r.out == "" { release_turn(t, mut s.body) } }

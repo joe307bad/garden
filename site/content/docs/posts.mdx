@@ -1,0 +1,72 @@
+---
+title: "Results and releases"
+group: "Working with Garden"
+order: 5
+description: "Publish a result or a release for everybody with a Garden account: a preview first, checked for private things, then the list."
+---
+
+**Results**, at the top of this site, is one list, the newest first, of what people finished and what went out, with the tests that prove it. To read it, sign in with your Garden account. Everybody who can sign in can publish there too, from Garden on a Mac or an iPhone.
+
+## Sign in
+
+- **On the site**, choose **Sign in**. You do that on the page where you sign in to Garden, and come back to the page that you wanted.
+- **In Garden**, open **Settings, Posts** and choose **Sign In**. Your browser opens the same page. Without an app, use `garden posts sign-in https://garden.joebad.com`.
+
+Garden never sees your password. **Sign out** on the site ends it in that browser. In Garden, each device signs out by itself.
+
+## From a result to a post
+
+1. Open a ticket, a use case's results, or a release that is out, and choose **Promote to Post**. An agent can do it too, with `promote_result`.
+2. Garden makes a **preview**. It looks as the post will, and only you can open it.
+3. Garden marks what may be private, in the text, in screenshots and in recordings: IP addresses, host names, e-mail addresses, home folders, tokens and keys. Each mark says what it is and where.
+4. Decide about each mark. Hide it, change the text, cover that part of the picture, leave the picture or video out, or say that it is fine.
+5. **Ask an Agent to Review**, if you like. It reads every word and looks at every picture, and what it finds joins the marks.
+6. **Publish**. The post says who published it, and when.
+
+What you hid or covered isn't in the published files either. A picture is written anew with that part filled in.
+
+A release shows its version, what is new, where to get it, and how its tests went.
+
+<Warning>
+
+Garden reads what it can. It doesn't know a customer's name from any other word, and it reads two pictures of each second of a video. Look at every picture and video yourself before you publish.
+
+</Warning>
+
+## Correct it, or take it down
+
+Under **Settings, Posts** choose a post of yours. **Correct It** makes a preview of it; the post stays as it is until you publish that, at the same address. **Take Down** removes the post with its pictures and videos. Nobody else can do either, except whoever runs the site.
+
+An agent on your Mac can make a preview, change it and review it. It can't say that a mark is fine, and it can publish only a post for which you chose **Let an Agent Publish**.
+
+## Run such a site
+
+`garden posts serve` is one program and a folder. It fills a page that this site's build writes, so posts look like the rest of the site. People sign in at a Keycloak, such as the one that [`garden setup`](/docs/host/) makes. It has to have an `https` address that readers can reach.
+
+1. Tell Keycloak about the site. This prints a file; import it in Keycloak's admin pages, in the realm `garden`, under **Clients, Import client**:
+
+   ```sh
+   garden posts client --address https://garden.example.com > garden-posts.json
+   ```
+
+2. Serve the posts:
+
+   ```sh
+   garden posts serve --data /data/posts --address https://garden.example.com \
+     --login https://login.example.com/realms/garden --frame /site/posts/frame.html --inside
+   ```
+
+3. Put a web server with HTTPS in front, and send it `/posts` and `/posts/*`. `--inside` listens on this machine only, on port 8438.
+
+Keep the folder on a disk that stays, and back it up. Everything is in it: the posts, the previews, and who is signed in.
+
+### Who may come in
+
+Everybody who has an account in that realm may read and publish. Nobody can make an account there by themselves, unless you allow it in Keycloak. Whoever you disable or remove in Keycloak has no access any more with their next click.
+
+```sh
+garden posts people --data /data/posts          # who signed in, and where
+garden posts stop ann --data /data/posts        # they can't read or publish here any more; their posts stay
+garden posts resume ann --data /data/posts
+garden posts down ann-card --data /data/posts   # takes anybody's post down
+```

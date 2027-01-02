@@ -1,0 +1,7 @@
+# Only the built site, Garden for Linux from site/garden.sh, and how to serve them.
+*
+!site/fly/results/Caddyfile
+!site/fly/results/start.sh
+!site/fly/results/posts
+!target/site-dist
+!target/site-garden

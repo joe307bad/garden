@@ -1,5 +1,6 @@
 /// This device and a site with posts: signing in there, making a preview of a result, and everything that is done with one.
-/// The site is a server of its own, apart from the team's, as it faces everybody. The team's login is never sent to it.
+/// The site is a server of its own, apart from the team's, as it faces everybody. The team's login is never sent to it:
+/// somebody signs in for the site on Keycloak's page, as for the team, and what comes of it is good for the site alone.
 namespace garden.team
 
 /// What a device can do with pictures and videos itself: `Here` on a Mac, and less elsewhere.
@@ -21,13 +22,15 @@ struct Kept { home: str, key: str, agent: str, all: garden.core.AllPosts, troubl
 fn posts_folder(db: str) -> str { "$db.posts" }
 fn kept_posts(db: str) -> Option<Kept> needs { std.sys.Fs } { .Some(std.json.decode<Kept>(std.sys.Fs.read_text("${posts_folder(db)}/site.json") catch { _ => return .None }) catch { _ => return .None }) }
 fn keep_posts(db: str, k: Kept) needs { std.sys.Fs } fails { garden.records.Error } {
-    let at = posts_folder(db)
-    std.sys.Fs.make_dir_all(std.path.parent(at) ?? ".") ?? ()
-    if !(std.sys.Fs.exists(at) ?? false) { std.sys.Fs.create_dir_mode(at, 0o700) catch { _ => fail garden.records.Error { why: "the keys can't be kept on this device" } } }
-    std.sys.Fs.write_atomic("$at/site.json", std.bytes.of_str(std.json.encode(k)).view_of()) catch { _ => fail garden.records.Error { why: "the keys can't be kept on this device" } }
+    private_folder(posts_folder(db))?
+    std.sys.Fs.write_atomic("${posts_folder(db)}/site.json", std.bytes.of_str(std.json.encode(k)).view_of()) catch { _ => fail sad("the keys can't be kept on this device") }
 }
 /// What this device knows of the site, without the keys.
-pub fn posts_here(db: str) -> garden.core.PostsHere needs { std.sys.Fs } { match kept_posts(db) { .Some(k) => garden.core.PostsHere { home: k.home.clone(), all: k.all.clone(), trouble: k.trouble.clone() }, .None => garden.core.PostsHere {} } }
+pub fn posts_here(db: str) -> garden.core.PostsHere needs { std.sys.Fs } {
+    let w = signing_in(db)
+    let (waits, failed) = match w { .Some(x) => (x.page.clone(), x.trouble.clone()), .None => ("", "") }
+    match kept_posts(db) { .Some(k) => garden.core.PostsHere { home: k.home.clone(), all: k.all.clone(), trouble: k.trouble.clone() }, .None => garden.core.PostsHere { waits, trouble: failed } }
+}
 
 fn sad(why: str) -> garden.records.Error { garden.records.Error { why: why.clone() } }
 
@@ -70,35 +73,89 @@ fn page_of(home: str, address: str) -> str fails { garden.records.Error } {
     "$home/posts/open/$code"
 }
 fn is_digits(t: str) -> bool { for i in 0..t.len() { if t.byte(i) < 48 || t.byte(i) > 57 { return false } }; t != "" }
-fn here_only(home: str) -> bool { for x in ["http://127.0.0.1", "http://localhost"] { if home == x || home.starts_with("$x:") && is_digits(home[x.len() + 1..]) { return true } }; false }
+pub fn here_only(home: str) -> bool { for x in ["http://127.0.0.1", "http://localhost"] { if home == x || home.starts_with("$x:") && is_digits(home[x.len() + 1..]) { return true } }; false }
 
-fn signed_in(db: str) -> Kept needs { std.sys.Fs } fails { garden.records.Error } { kept_posts(db) ?? fail sad("this device isn't signed in at a site with posts: a person does that in Garden, under Settings, Posts") }
+fn signed_in(db: str) -> Kept needs { std.sys.Fs } fails { garden.records.Error } { kept_posts(db) ?? fail sad("this device isn't signed in at a site with posts: a person does that in Garden, under Settings, Posts, or with `garden posts sign-in`") }
 fn key_of(k: Kept, agent: bool) -> str { if agent { k.agent.clone() } else { k.key.clone() } }
 
-/// Signs in with what `garden posts allow` printed: the site's address and a code, as one link.
-pub fn join_posts(db: str, words: str, device: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
-    let at = words.find("#") ?? fail sad("paste the whole line that you were given: an address, a # and a code")
-    let home = words[..at].trim().clone()
+fn signing_in(db: str) -> Option<garden.core.Waiting> needs { std.sys.Fs } { .Some(std.json.decode<garden.core.Waiting>(std.sys.Fs.read_text("${posts_folder(db)}/waiting.json") catch { _ => return .None }) catch { _ => return .None }) }
+fn keep_signing_in(db: str, w: garden.core.Waiting) needs { std.sys.Fs } fails { garden.records.Error } {
+    private_folder(posts_folder(db))?
+    std.sys.Fs.write_atomic("${posts_folder(db)}/waiting.json", std.bytes.of_str(std.json.encode(w)).view_of()) catch { _ => fail sad("the login can't be kept on this device") }
+}
+fn private_folder(at: str) needs { std.sys.Fs } fails { garden.records.Error } {
+    std.sys.Fs.make_dir_all(std.path.parent(at) ?? ".") ?? ()
+    if !(std.sys.Fs.exists(at) ?? false) { std.sys.Fs.create_dir_mode(at, 0o700) catch { _ => fail sad("the keys can't be kept on this device") } }
+}
+/// Whether somebody is to sign in on a page now.
+pub fn waits_for_posts(db: str) -> bool needs { std.sys.Fs } { match signing_in(db) { .Some(w) => w.page != "", .None => false } }
+pub fn give_up_signing_in(db: str) needs { std.sys.Fs } { std.sys.Fs.remove("${posts_folder(db)}/waiting.json") ?? () }
+
+/// Where a site is, from what somebody typed.
+fn site_of(typed: str) -> str fails { garden.records.Error } {
+    let home = typed.trim().clone()
     while home.ends_with("/") { home = home[..home.len() - 1].clone() }
     if home.ends_with("/posts") { home = home[..home.len() - 6].clone() }
     if !home.contains("://") { home = "https://$home" }
-    // The code and the keys go over this line.
-    // Before the code is used up: it works once.
-    let at_ = posts_folder(db)
-    std.sys.Fs.make_dir_all(std.path.parent(at_) ?? ".") ?? ()
-    if !(std.sys.Fs.exists(at_) ?? false) { std.sys.Fs.create_dir_mode(at_, 0o700) catch { _ => fail sad("the keys can't be kept on this device") } }
+    if home.len() < 10 || home.contains(" ") || home.contains("@") || home.contains("#") || home.contains("?") { fail sad("type the site's address, such as https://garden.joebad.com") }
+    // What signs this device in goes over this line.
     if !home.starts_with("https://") && !here_only(home) { fail sad("the site's address has to begin with https://") }
-    let said = site_says(home, "", .Post, "/sign-in", "{\"code\":${std.json.encode(words[at + 1..].trim().clone())},\"device\":${std.json.encode(device)}}")?
-    let k = std.json.decode<garden.core.PostKeys>(said) catch { _ => fail sad("$home isn't a site with Garden's posts") }
-    keep_posts(db, Kept { home, key: k.key.clone(), agent: k.agent.clone(), all: garden.core.AllPosts { name: k.name.clone(), site: k.site.clone() } })?
+    home
+}
+
+/// Begins to sign in at the site with this address. Answers the page of Keycloak to open.
+pub fn join_posts(db: str, typed: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let home = site_of(typed)?
+    let door = std.json.decode<garden.core.Door>(site_says(home, "", .Get, "/sign-in")?) catch { _ => fail sad("$home isn't a site with Garden's posts") }
+    if !door.issuer.starts_with("https://") && !here_only(door.issuer[..end_of_host(door.issuer)]) { fail sad("people sign in for $home without encryption, at ${door.issuer}; that isn't safe") }
+    let b = std.sys.Random.bytes(32) catch { _ => fail sad("no random numbers") }
+    let secret = std.enc.hex_str(b.view_of())
+    let (status, answer) = fetch("${door.issuer}/protocol/openid-connect/auth/device", [("client_id", door.client.clone()), ("scope", "openid offline_access"), ("code_challenge", challenge(secret)), ("code_challenge_method", "S256")], 8000, 8000)?
+    let started = std.json.decode<Started>(answer) catch { _ => fail sad("signing in isn't possible now: ${door.issuer} answered $status") }
+    if !started.verification_uri_complete.starts_with("${door.issuer}/") { fail sad("the page for signing in isn't the site's") }
+    keep_signing_in(db, garden.core.Waiting { home, door, code: started.device_code, secret, page: started.verification_uri_complete.clone(), until: wall() + started.expires_in })?
+    started.verification_uri_complete
+}
+fn end_of_host(url: str) -> u64 { let from = (url.find("://") ?? return url.len()) + 3; from + (url[from..].find("/") ?? url.len() - from) }
+fn challenge(secret: str) -> str { let s = std.crypto.Sha256.new(); s.update(secret); std.enc.base64_str(s.finish(), .UrlNoPad) }
+
+@derive(std.Json)
+struct Given { refresh_token: str = "", error: str = "" }
+/// The sign-in is over without one. The page says why, until somebody begins again.
+fn gave_up(db: str, w: garden.core.Waiting, why: str) needs { std.sys.Fs } fails { garden.records.Error } {
+    keep_signing_in(db, garden.core.Waiting { home: w.home.clone(), door: w.door.clone(), code: "", secret: "", page: "", until: 0, trouble: why.clone() })?
+    fail sad(why)
+}
+/// Whether somebody has signed in on the page by now. If so, this device has its keys. Asks Keycloak as seldom as it wants.
+pub fn finish_posts(db: str, device: str) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let w = signing_in(db) ?? fail sad("nobody is signing in here now")
+    if w.page == "" { fail sad(w.trouble) }
+    if wall() < w.next { return false }
+    if wall() > w.until { gave_up(db, w, "nobody signed in on the page in time: begin again")? }
+    w.next = wall() + w.pause
+    keep_signing_in(db, w)?
+    let (status, text) = fetch("${w.door.issuer}/protocol/openid-connect/token", [("client_id", w.door.client.clone()), ("device_code", w.code.clone()), ("code_verifier", w.secret.clone()), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")], 8000, 8000)?
+    let given = std.json.decode<Given>(text) catch { _ => Given {} }
+    if status != 200 {
+        if given.error == "slow_down" { w.pause += 5; w.next = wall() + w.pause; keep_signing_in(db, w)?; return false }
+        if given.error == "authorization_pending" || status >= 500 { return false }
+        gave_up(db, w, if given.error == "access_denied" { "nobody was signed in: it was refused on the page" } else { "nobody signed in on the page in time: begin again" })?
+    }
+    // Somebody may have given up while Keycloak was asked.
+    if (signing_in(db) ?? return false).code != w.code { return false }
+    let said = site_says(w.home, "", .Post, "/sign-in", "{\"login\":${std.json.encode(given.refresh_token)},\"device\":${std.json.encode(if device == "" { device_name() } else { device.clone() })}}") catch { x => { gave_up(db, w, x.why)?; "" } }
+    let k = std.json.decode<garden.core.PostKeys>(said) catch { _ => { gave_up(db, w, "${w.home} isn't a site with Garden's posts")?; return false } }
+    keep_posts(db, Kept { home: w.home.clone(), key: k.key.clone(), agent: k.agent.clone(), all: garden.core.AllPosts { name: k.name.clone(), site: k.site.clone() } })?
+    give_up_signing_in(db)
     let _ = look_at_posts(db)?
+    true
 }
 /// Forgets the keys here and, if it answers, at the site. Answers what is left to do, if it didn't.
 pub fn leave_posts(db: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     let k = signed_in(db)?
     let told = try { site_says(k.home, k.key, .Post, "/sign-out", "", 5000)?; true } catch { _ => false }
     std.sys.Fs.remove_tree(posts_folder(db)) catch { _ => fail sad("the keys can't be taken off this device") }
-    if told { "" } else { "${k.home} wasn't reached, so it still knows this device. If somebody else gets the device or a backup of it, have the site's owner take you off its list and put you on it again" }
+    if told { "" } else { "${k.home} wasn't reached, so it still knows this device. If somebody else gets the device or a backup of it, sign this device out in your account at the server where you sign in" }
 }
 
 /// Hears of every preview and post. Answers whether anything is new.
@@ -119,9 +176,16 @@ pub fn look_at_posts(db: str, patience: u64 = 8000) -> bool needs { std.sys.Net,
     true
 }
 
-/// A result's entry, by a ticket's id or a use case's path, and for each of its files the one it is here.
+/// What a release is called where a ticket or a use case may be meant too: `release:shop/1.0.0`.
+pub const RELEASE: str = "release:"
+fn release_entry(g: garden.core.Board, all: Vec<garden.core.Release>, name: str) -> garden.core.Entry fails { garden.core.Invalid } {
+    let r = all[garden.core.release_at(all, name) ?? fail garden.core.Invalid { at: name.clone(), why: "is no release" }].clone()
+    garden.core.entry_of(r, g.apps[g.app(r.of) ?? fail garden.core.Invalid { at: name.clone(), why: "has no application" }].name)?
+}
+/// A result's entry, by a ticket's id or a use case's path, or a release's, and for each of its files the one it is here.
 fn result_here(mut b: garden.records.Book, of: str) -> (garden.core.Entry, Vec<(str, garden.core.File)>) needs { std.sys.Fs, std.sys.Clock } fails { garden.records.Error, garden.core.Invalid } {
     let g = b.board()?
+    if of.starts_with(RELEASE) { return (release_entry(g, b.releases()?, of[RELEASE.len()..].clone())?, []) }
     let (known, runs) = (b.known_tests()?, b.recordings()?)
     if of.contains("/") {
         let a = g.apps[g.app(of.split("/")[0]) ?? fail garden.core.Invalid { at: of.clone(), why: "is no use case: give it as app/scenario/case" }]
@@ -257,7 +321,9 @@ fn posts_deed(mut b: garden.records.Book, db: str, what: str) -> Done needs { Le
     let cut = at.find(" ") ?? at.len()
     let (id, version) = (at[..cut].clone(), if cut < at.len() { std.num.parse_u64(at[cut + 1..]) ?? 0 } else { 0 })
     match verb {
-        "post-join" => join_posts(db, text, device_name())?
+        "post-join" => { done.page = join_posts(db, text)?; done.go = "settings/posts" }
+        "post-page" => done.page = (signing_in(db) ?? fail sad("nobody is signing in here now")).page.clone()
+        "post-give-up" => give_up_signing_in(db)
         "post-leave-site" => done.why = leave_posts(db)?
         "post-look" => { let _ = look_at_posts(db)? }
         "post-promote" => { let (x, notes) = promote(mut b, db, at, "", "", [], false)?; done.go = "settings/posts/p/${x.preview.id}"; done.why = garden.core.joined(notes, "; ") }
@@ -286,5 +352,8 @@ test "a site isn't believed when it names files or pages outside of itself" {
     assert try { let _ = one_preview(bad)?; false } catch { garden.records.Error { why } => why.contains("can't be one") }
     assert page_of("https://a.example", "file:///System/abc")? == "https://a.example/posts/open/abc"
     assert try { let _ = page_of("https://a.example", "smb://x/?a=b")?; false } catch { garden.records.Error { .. } => true }
+    assert site_of(" garden.joebad.com/posts/ ")? == "https://garden.joebad.com" && site_of("http://127.0.0.1:8451")? == "http://127.0.0.1:8451"
+    for bad in ["http://garden.example", "https://a@evil.example", "https://x.example/posts#abc", ""] { assert try { let _ = site_of(bad)?; false } catch { garden.records.Error { .. } => true } }
+    assert end_of_host("https://a.example/realms/x") == 17
     assert here_only("http://localhost:8451") && !here_only("http://localhost.evil.example") && !here_only("http://127.0.0.1:80@evil.example")
 }

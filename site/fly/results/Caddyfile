@@ -1,0 +1,32 @@
+# Serves the built site. Fly.io handles HTTPS in front of it.
+{
+	admin off
+	auto_https off
+}
+:8080 {
+	root * /site
+	encode zstd gzip
+	# Results and releases come from Garden's own server beside this one, for whoever is signed in, with headers of its own.
+	@posts path /posts /posts/*
+	@site not path /posts /posts/*
+	reverse_proxy @posts 127.0.0.1:8438
+	header -Server
+	header @site {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		# The one script is the light and dark button's, served from here; nothing inline runs.
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	}
+	# These have a hash of their content in their name.
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	header /og/* Cache-Control "public, max-age=3600"
+	header /*.html Cache-Control "public, max-age=300"
+	file_server
+	handle_errors {
+		@away expression {err.status_code} == 502
+		respond @away "Results are away for a moment. Try again in a few seconds." 503
+		rewrite * /404.html
+		file_server
+	}
+}

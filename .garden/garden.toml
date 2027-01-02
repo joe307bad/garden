@@ -174,38 +174,9 @@ id = "number"
 name = "A benchmark is a gate with a number and a limit"
 
 [[scenario]]
-id = "site"
-name = "A site of results and releases"
-about = "Chosen results and releases as plain pages, in a folder that somebody names. Garden uploads nothing."
-
-[[scenario.case]]
-id = "result"
-name = "A ticket's results become an entry, with its name, commit, tests, screenshots and videos"
-
-[[scenario.case]]
-id = "release"
-name = "A release is on the same timeline, with its version, notes and downloads"
-
-[[scenario.case]]
-id = "order"
-name = "The newest entry is first, and each has an address of its own"
-
-[[scenario.case]]
-id = "static"
-name = "The site is files alone, and works on a phone and on a computer"
-
-[[scenario.case]]
-id = "chosen"
-name = "Nothing is published by itself, and somebody sees first what will be public"
-
-[[scenario.case]]
-id = "correct"
-name = "An entry is corrected at its address, or taken down with its pictures and videos"
-
-[[scenario]]
 id = "posts"
-name = "Posts about results"
-about = "A result becomes a post that is checked for private things before anybody else can see it."
+name = "Results and releases on the site"
+about = "One list of what was finished and what went out, for people with a Garden account. Each post is checked for private things before anybody else can see it."
 
 [[scenario.case]]
 id = "promote"
@@ -237,7 +208,7 @@ name = "A person publishes, or lets an agent publish one post, and the post says
 
 [[scenario.case]]
 id = "readable"
-name = "The site is readable without scripts, and a shared link has a title and a picture"
+name = "Posts are readable without scripts, and what somebody writes stays words"
 
 [[scenario.case]]
 id = "newest"
@@ -249,11 +220,51 @@ name = "A post is corrected at its address, or taken down with its pictures and 
 
 [[scenario.case]]
 id = "people"
-name = "Only people who were let in can publish"
+name = "Only people who are let in can publish, and the site's owner can stop anybody"
 
 [[scenario.case]]
 id = "lasting"
 name = "The front page and docs stay at their addresses, and posts stay when the site is deployed again"
+
+[[scenario.case]]
+id = "look"
+name = "The list and each post look like the rest of the site, in light and dark, on a computer and a phone"
+
+[[scenario.case]]
+id = "list"
+name = "Results and releases are in one list, newest first, with who, when, which application and which of the two"
+
+[[scenario.case]]
+id = "closed"
+name = "Nothing of a post, its pictures or videos can be read without signing in, and the rest of the site stays open"
+
+[[scenario.case]]
+id = "account"
+name = "Somebody signs in and out on the site with their Garden account, and is out as soon as they aren't let in any more"
+
+[[scenario.case]]
+id = "apps"
+name = "Whoever signs in from the Mac or iPhone app can publish, without a code"
+
+[[scenario.case]]
+id = "release"
+name = "A release that is out is posted from Garden with its version, notes and downloads"
+
+[[scenario.case]]
+id = "own"
+name = "People correct and take down their own posts and nobody else's, and the site's owner any"
+
+[[scenario.case]]
+id = "checked"
+name = "Results and releases are published only once each mark is decided and somebody looked through them"
+
+[[scenario.case]]
+id = "one"
+name = "There is one place for results and releases: `garden site` is gone"
+
+[[scenario.case]]
+id = "deploy"
+name = "What putting it online takes and costs is written down, and nothing is put online by itself"
 
 [[scenario]]
 id = "work"

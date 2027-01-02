@@ -1,0 +1,39 @@
+# https://garden.joebad.com with results and releases beside the site's files. README.md here says what it takes and costs.
+# `sh site/deploy.sh` uses this file instead of the one above it as soon as POSTS_LOGIN says where people sign in.
+app = "garden-joebad"
+primary_region = "iad"
+
+[build]
+dockerfile = "Dockerfile"
+ignorefile = "Dockerfile.dockerignore"
+
+# The realm in Keycloak, at an https address that readers reach too, such as https://login.example.com/realms/garden.
+[env]
+POSTS_LOGIN = ""
+
+# What people posted. It outlives each deploy, and Fly keeps a copy of every day for a month.
+[mounts]
+source = "posts"
+destination = "/data"
+initial_size = "1gb"
+snapshot_retention = 30
+
+[http_service]
+internal_port = 8080
+force_https = true
+# It sleeps when nobody reads it, and wakes in about a second.
+auto_stop_machines = "suspend"
+auto_start_machines = true
+min_machines_running = 0
+
+[[http_service.checks]]
+interval = "30s"
+timeout = "5s"
+grace_period = "5s"
+method = "GET"
+path = "/"
+
+[[vm]]
+size = "shared-cpu-1x"
+# A screenshot is taken apart and put together again when somebody posts it.
+memory = "512mb"

@@ -1,5 +1,5 @@
-/// A static site with a timeline of results and releases, as plain pages: `garden site` writes them into a folder that
-/// somebody chose. What an entry holds here is all that becomes public: no machine, agent, branch or reason of a failure.
+/// What a result or a release shows on the posts' site: an entry. What it holds here is all that becomes public: no machine,
+/// agent, branch or reason of a failure.
 namespace garden.core
 
 /// A picture or a video of an entry. `file` is its name in the entry's folder, and `what` says what it shows.
@@ -23,8 +23,10 @@ pub struct Download { pub name: str, pub address: str }
 pub struct Entry {
     pub id: str, pub kind: str = "result", pub app: str = "", pub title: str, pub about: str = "", pub posted: str = "", pub corrected: str = ""
     pub commit: str = "", pub tests: Vec<Shown> = [], pub unseen: u64 = 0, pub left_out: Vec<str> = [], pub version: str = "", pub downloads: Vec<Download> = []
-    /// Who published it, in a post.
-    pub by: str = ""
+    /// Who published it, in a post: their name in Keycloak, and the site's own number for them, by which a post is theirs.
+    pub by: str = "", pub owner: str = ""
+    /// How a release's tests went, in words: it has too many to show each.
+    pub summary: str = ""
 }
 pub fn Entry.media(e: Entry) -> Vec<Media> {
     let out: Vec<Media> = []
@@ -122,7 +124,7 @@ pub fn in_order(all: Vec<Entry>) -> Vec<Entry> {
     out
 }
 
-// Pages. They need nothing but their folder: no script, and no address but those that somebody wrote as a link.
+// What a page holds: no script, and no address but those that somebody wrote as a link.
 
 /// Text that means nothing in HTML, also within an attribute.
 pub fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
@@ -226,34 +228,12 @@ fn first_words(text: str) -> str {
 fn kind_name(e: Entry) -> str { if e.kind == "release" { "Release" } else { "Result" } }
 /// How its tests went, in words: never only in a colour.
 pub fn Entry.score(e: Entry) -> str {
-    if e.tests.is_empty() { return "" }
+    if e.tests.is_empty() { return e.summary.clone() }
     let good: u64 = 0
     for t in e.tests { if t.passed { good += 1 } }
     let out = "$good of ${e.tests.len()} ${if e.tests.len() == 1 { "test" } else { "tests" }} passed"
     if e.unseen > 0 { out.push(", and ${e.unseen} more ${if e.unseen == 1 { "has" } else { "have" }} no result at this commit") }
     out
-}
-
-/// `site` stands behind the title in a browser's tab, and apart from it where a shared link shows both.
-fn page(title: str, about: str, up: str, body: str, more: str = "", site: str = "") -> str {
-    """
-    <!doctype html>
-    <html lang="en">
-    <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="referrer" content="no-referrer">
-    <title>${escaped(if site == "" { title.clone() } else { "$title · $site" })}</title>
-    <meta name="description" content="${escaped(about)}">
-    <meta property="og:title" content="${escaped(title)}">
-    <meta property="og:description" content="${escaped(about)}">
-    ${if site == "" { "" } else { "<meta property=\"og:site_name\" content=\"${escaped(site)}\">\n" }}$more<link rel="stylesheet" href="${up}style.css">
-    </head>
-    <body>
-    $body</body>
-    </html>
-
-    """
 }
 
 /// `at` is where the entry's files are, and `over` what a preview draws over a picture.
@@ -264,82 +244,27 @@ fn figure(m: Media, title: str, at: str, over: str) -> str {
     "<figure><a${if over == "" { "" } else { " class=\"spot\"" }} href=\"$at${m.file}\"><img loading=\"lazy\" src=\"$at${m.file}\" alt=\"${escaped("$title: $what")}\">$over</a><figcaption>${escaped(what)}</figcaption></figure>\n"
 }
 
+/// A result or a release, as a small sign before the rest of a line.
+fn kind_sign(e: Entry) -> str { "<span class=\"kind${if e.kind == "release" { " kind--release" } else { "" }}\">${kind_name(e)}</span>" }
+
 /// What an entry's own page says, the same in a preview and once it is published. `over` are drawings over pictures, by file.
 fn Entry.main(e: Entry, when: str, at: str, over: Vec<(str, str)>) -> str {
-    let body = "<main>\n<p class=\"kind\">${kind_name(e)}${if e.app == "" { "" } else { " · ${escaped(e.app)}" }} · $when</p>\n<h1>${escaped(e.title)}</h1>\n"
-    if e.corrected != "" { body.push("<p class=\"note\">Corrected on ${time_of(e.corrected)}.</p>\n") }
+    let body = "<p class=\"eyebrow\"><a href=\"/posts\">Results</a></p>\n<h1>${escaped(e.title)}</h1>\n<p class=\"byline\">${kind_sign(e)}${if e.app == "" { "" } else { "${escaped(e.app)} · " }}$when${if e.corrected == "" { "" } else { " · corrected on ${time_of(e.corrected)}" }}</p>\n"
     if e.about.trim() != "" { body.push("<div class=\"about\">\n${html_of(e.about)}</div>\n") }
     if !e.downloads.is_empty() { body.push("<h2>Where to get it</h2>\n<ul class=\"downloads\">\n"); for d in e.downloads { body.push("<li><a href=\"${escaped(d.address)}\">${escaped(d.name)}</a></li>\n") }; body.push("</ul>\n") }
+    if e.tests.is_empty() && e.summary != "" { body.push("<h2>What was tested</h2>\n<p class=\"score\">${escaped(e.summary)}${if e.commit == "" { "" } else { ", at commit <code>${escaped(short(e.commit))}</code>" }}.</p>\n") }
     if !e.tests.is_empty() {
-        body.push("<h2>What was tested</h2>\n<p>${e.score()}${if e.commit == "" { "" } else { ", at commit <code>${escaped(short(e.commit))}</code>" }}.</p>\n")
+        body.push("<h2>What was tested</h2>\n<p class=\"${if e.all_passed() { "score" } else { "score score--not" }}\">${e.score()}${if e.commit == "" { "" } else { ", at commit <code>${escaped(short(e.commit))}</code>" }}.</p>\n<ul class=\"proof\">\n")
         for t in e.tests {
-            body.push("<section>\n<h3><span class=\"${if t.passed { "passed" } else { "failed" }}\">${if t.passed { "✓ Passed" } else { "✗ Failed" }}</span> ${escaped(t.name)}</h3>\n")
+            body.push("<li class=\"${if t.passed { "passed" } else { "failed" }}\">\n<h3>${escaped(t.name)} <span class=\"rest\">${if t.passed { "Passed" } else { "Failed" }}</span></h3>\n")
             if !t.media.is_empty() { body.push("<div class=\"media\">\n"); for m in t.media { let drawn: str = ""; for (f, d) in over { if f == m.file { drawn = d.clone() } }; body.push(figure(m, t.name, at, drawn)) }; body.push("</div>\n") }
-            body.push("</section>\n")
+            body.push("</li>\n")
         }
+        body.push("</ul>\n")
     }
-    body.push("</main>\n")
     body
 }
-
-/// An entry's own page. `site` is the name of the whole site.
-pub fn Entry.page(e: Entry, site: str) -> str {
-    page("${e.title} · $site", first_words(e.about), "../../", "<nav><a href=\"../../index.html\">${escaped(site)}</a></nav>\n${e.main(time_of(e.posted), "", [])}")
-}
-
-/// The timeline.
-pub fn timeline(all: Vec<Entry>, site: str) -> str {
-    let body = "<main>\n<h1>${escaped(site)}</h1>\n"
-    body.push(if all.is_empty() { "<p>Nothing is published yet.</p>\n" } else { "<ol class=\"timeline\" reversed>\n" })
-    for e in in_order(all) {
-        let at = "entries/${e.id}/index.html"
-        let first: str = ""
-        for m in e.media() { if first == "" && !m.is_video() { first = m.file.clone() } }
-        body.push("<li id=\"${e.id}\">\n<p class=\"kind\">${kind_name(e)}${if e.app == "" { "" } else { " · ${escaped(e.app)}" }} · ${time_of(e.posted)}</p>\n<h2><a href=\"$at\">${escaped(e.title)}</a></h2>\n")
-        if first_words(e.about) != "" { body.push("<p>${escaped(first_words(e.about))}</p>\n") }
-        if e.score() != "" { body.push("<p class=\"note\">${e.score()}.</p>\n") }
-        if first != "" { body.push("<a class=\"first\" href=\"$at\" tabindex=\"-1\" aria-hidden=\"true\"><img loading=\"lazy\" src=\"entries/${e.id}/$first\" alt=\"\"></a>\n") }
-        body.push("</li>\n")
-    }
-    if !all.is_empty() { body.push("</ol>\n") }
-    body.push("</main>\n")
-    page(site, "Results and releases, the newest first.", "", body)
-}
-
-pub const STYLE: str = """
-:root { color-scheme: light dark; --ink: #1c1c1e; --soft: #5b5b62; --line: #d8d8dd; --back: #fbfbfd; --link: #0a5bb8; --good: #1b6e33; --bad: #b3261e }
-@media (prefers-color-scheme: dark) { :root { --ink: #f2f2f5; --soft: #b0b0b8; --line: #3b3b41; --back: #161618; --link: #7db8ff; --good: #7ed596; --bad: #ff9d94 } }
-* { box-sizing: border-box }
-body { margin: 0; background: var(--back); color: var(--ink); font: 1.0625rem/1.55 system-ui, sans-serif; overflow-wrap: anywhere; -webkit-text-size-adjust: 100% }
-main, nav { max-width: 52rem; margin: 0 auto; padding: 0 1.25rem }
-nav { padding-top: 1.25rem }
-nav a, h2 a { display: inline-block; padding: .25rem 0 }
-main { padding-bottom: 4rem }
-h1 { font-size: clamp(1.6rem, 6vw, 2.3rem); line-height: 1.2; margin: 1.5rem 0 1rem }
-.kind + h1 { margin-top: .25rem }
-h2 { font-size: 1.35rem; line-height: 1.3; margin: 2rem 0 .5rem }
-h3 { font-size: 1.05rem; line-height: 1.4; margin: 1.5rem 0 .5rem }
-a { color: var(--link) }
-code, pre { font: .9em/1.5 ui-monospace, Menlo, Consolas, monospace }
-pre { overflow-x: auto; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .5rem }
-.kind, .note, figcaption { color: var(--soft); font-size: .9375rem }
-.kind { margin: 1.5rem 0 0 }
-.timeline { list-style: none; margin: 0; padding: 0 }
-.timeline li { border-top: 1px solid var(--line); padding-bottom: 1.5rem }
-.timeline h2 { margin: .1rem 0 .25rem }
-.timeline p { margin: .25rem 0 }
-.timeline .kind { margin-top: 1.25rem }
-.first img { max-width: 100%; max-height: 16rem; margin-top: .5rem }
-img, video { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: .5rem }
-.passed { color: var(--good) }
-.failed { color: var(--bad) }
-.downloads a { display: inline-block; padding: .5rem 0 }
-.media { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 1rem; align-items: start }
-.film { grid-column: 1 / -1 }
-.film video { width: 100%; max-height: 80vh }
-figure { margin: 0 }
-figcaption { margin-top: .35rem }
-"""
+fn Entry.all_passed(e: Entry) -> bool { for t in e.tests { if !t.passed { return false } }; e.unseen == 0 }
 
 fn seen_test(id: str, commit: str, passed: bool, shots: Vec<str>) -> Test {
     let o = Outcome { passed, commit: commit.clone(), why: "/Users/me/secret", machine: "joes-mac", agent: "Claude", branch: "private-branch", video: .Some(File { name: "$id.mov" }) }
@@ -355,9 +280,10 @@ test "a result has each picture once, under a name of its own, and nothing about
     for (n, f) in files { names.push("$n=${f.name}") }
     assert names == ["picture-1.png=one.png", "video-1.mov=a.mov", "picture-2.jpg=two.jpg", "video-2.mov=b.mov"]
     e.posted = "2027-01-01T10:00:00Z"
-    let all = "${e.page("Shop's site")}${timeline([e.clone()], "Shop's site")}${std.json.encode(e)}"
+    let page = e.main(time_of(e.posted), "", [])
+    let all = "$page${std.json.encode(e)}"
     for x in ["/Users/me", "joes-mac", "Claude", "private-branch", "<script", "http:"] { assert !all.contains(x) }
-    assert !e.page("s").contains("Pay <b>") && e.page("s").contains("Pay &lt;b&gt;") && e.page("s").contains("1 January 2027")
+    assert !page.contains("Pay <b>") && page.contains("Pay &lt;b&gt;") && page.contains("1 January 2027")
     let less = e.without(["picture-1", "video-2.mov"])?
     assert less.media().len() == 2 && less.left_out == ["picture-1", "video-2"] && less.tests[1].media[0].file == "picture-2.jpg"
     assert (match try e.without(["picture-9"]) { .Ok(_) => "", .Err(x) => x.at.clone() }) == "picture-9"
@@ -383,8 +309,7 @@ test "text from a ticket can't become anything but text" {
 
 test "the newest entry is first, and an entry that leads out of its folder is refused" {
     let all: Vec<Entry> = [Entry { id: "a", title: "A", posted: "1" }, Entry { id: "c", title: "C", posted: "3" }, Entry { id: "b", title: "B", posted: "2" }]
-    let t = timeline(all, "S")
-    assert (t.find("id=\"c\"") ?? 0) < (t.find("id=\"b\"") ?? 0) && (t.find("id=\"b\"") ?? 0) < (t.find("id=\"a\"") ?? 0)
+    assert in_order(all).map(|e: Entry| -> str { e.id.clone() }) == ["c", "b", "a"]
     assert release_id("garden", "0.0.10 (beta)") == "garden-0-0-10-beta"
     for bad_one in [Entry { id: "../a", title: "A" }, Entry { id: "a", title: "A", tests: [Shown { name: "x", passed: true, media: [Media { file: "../../x.png" }] }] }, Entry { id: "a", title: "A", downloads: [Download { name: "x", address: "javascript:x" }] }] {
         assert (match try bad_one.check() { .Ok(_) => false, .Err(_) => true })

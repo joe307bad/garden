@@ -1,12 +1,16 @@
-/// What the posts server answers. Everybody reads /posts. Everything under /posts/api needs a key, and a preview's page a visit
-/// that began in Garden; whoever has neither hears that there is nothing.
+/// What the posts server answers. Whoever isn't signed in is asked to, whatever the address is, and hears nothing else. What is
+/// under /posts/api needs a device's key, and a preview's page a visit that began in Garden.
 ///
-///   GET    /posts, /posts/ID, /posts/ID/FILE     the timeline, a post, a picture or video of it
-///   GET    /posts/open/TICKET                    begins such a visit, once, and leads on to the preview
+///   GET    /posts, /posts/ID, /posts/ID/FILE     the list, a post, a picture or video of it
+///   GET    /posts/sign-in?to=PATH                leads on to Keycloak's page
+///   GET    /posts/signed-in                      where Keycloak sends the browser back to
+///   POST   /posts/sign-out                       here and at Keycloak
+///   GET    /posts/open/TICKET                    begins a visit to a preview, once, and leads on to it
 ///   GET    /posts/preview/ID, …/FILE             a preview as it will look
-///   POST   /posts/api/sign-in                    {"code","device"}: keys for somebody who was let in
+///   GET    /posts/api/sign-in                    where a device asks Keycloak for a login
+///   POST   /posts/api/sign-in                    {"login","device"}: keys for that login
 ///   POST   /posts/api/sign-out
-///   GET    /posts/api                            who asks, the previews and the posts
+///   GET    /posts/api                            who asks, their previews, all posts and which are theirs
 ///   POST   /posts/api/previews                   {"entry","names"}: begins a preview
 ///   PUT    /posts/api/previews/ID/FILE?part=I&of=N
 ///   POST   /posts/api/previews/ID/FILE           {"lines"}: that file is all there, with what was read in it
@@ -19,8 +23,11 @@
 ///   DELETE /posts/api/posts/ID
 namespace garden.posts
 
-/// A page needs its own pictures, videos and style sheet, and nothing else: no script runs, whatever somebody wrote.
-const ONLY: str = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+/// A page needs its own pictures, videos and style sheet, and the one script of the site, for light and dark. Nothing that
+/// somebody wrote runs. Only signing out sends a form, which Keycloak's answer takes on to its own page.
+const ONLY: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+/// How long somebody may take on Keycloak's page, in seconds.
+const ON_THE_WAY: u64 = 1800
 /// How long the address for a browser works, and the visit that it begins, in seconds.
 const SOON: i64 = 120
 const VISIT: i64 = 43200
@@ -29,10 +36,10 @@ const PIECE: u64 = 4_194_304
 
 /// What a browser was given: `sum` is that of its ticket or cookie.
 @derive(Eq, Show, std.Json)
-pub struct Visit { sum: str, device: str, preview: str, until: i64 }
+pub struct Visit { sum: str, login: str, preview: str, until: i64 }
 
 @derive(std.Json)
-struct SignIn { code: str, device: str = "" }
+struct SignIn { login: str, device: str = "" }
 @derive(std.Json)
 struct Begin { entry: garden.core.Entry, names: Vec<str> = [] }
 @derive(std.Json)
@@ -45,11 +52,11 @@ pub struct Address { pub address: str }
 struct Seen { version: u64 }
 fn shown(s: Site, p: garden.core.Preview, who: Caller) -> garden.core.PreviewShown { garden.core.PreviewShown { preview: p.clone(), marks: p.marks(s.known()), blocked: p.why_not(p.version, who.agent, s.known()) } }
 
-fn safe(move r: http.Response) -> http.Response { r.with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "no-referrer").with_header("X-Frame-Options", "DENY").with_header("Content-Security-Policy", ONLY) }
-fn answer(move r: http.Response) -> http.Response { safe(r).with_header("Cache-Control", "no-store") }
-fn refused(n: No) -> http.Response { answer(http.Response.json(n.status, Error { error: n.why.clone() })) }
-fn page(text: str, status: u16 = 200) -> http.Response { safe(http.Response.text(status, text.clone()).with_content_type("text/html; charset=utf-8")).with_header("Cache-Control", "no-cache") }
-fn private_page(text: str, status: u16 = 200) -> http.Response { answer(http.Response.text(status, text.clone()).with_content_type("text/html; charset=utf-8")).with_header("X-Robots-Tag", "noindex, nofollow, noarchive") }
+/// Nothing is kept by anybody in between, nor by the browser once it is closed: it is for whoever is signed in alone.
+fn safe(move r: http.Response, more: str = "") -> http.Response { r.with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "no-referrer").with_header("X-Frame-Options", "DENY").with_header("Content-Security-Policy", "$ONLY$more").with_header("Cross-Origin-Resource-Policy", "same-origin").with_header("X-Robots-Tag", "noindex, nofollow, noarchive").with_header("Cache-Control", "private, no-store") }
+fn refused(n: No) -> http.Response { safe(http.Response.json(n.status, Error { error: n.why.clone() })) }
+/// Signing out leads on to Keycloak's page, which a browser only follows if the page that the button is on says so.
+fn page(s: Site, text: str, status: u16 = 200) -> http.Response { safe(http.Response.text(status, text.clone()).with_content_type("text/html; charset=utf-8"), " ${origin_of(s.door.issuer)}") }
 
 fn type_of(file: str) -> str { let f = file.lower(); if f.ends_with(".png") { "image/png" } else if f.ends_with(".jpg") || f.ends_with(".jpeg") { "image/jpeg" } else if f.ends_with(".mov") { "video/quicktime" } else { "video/mp4" } }
 
@@ -84,22 +91,25 @@ fn file_answer(at: str, file: str, range: Option<str>) -> http.Response needs { 
 fn read_json<T: std.Json>(body: [u8]) -> T fails { No } { std.json.decode_bytes<T>(body) catch { e => fail no(400, "this can't be understood: $e") } }
 
 /// Somebody with a key.
-fn with_key(s: Site, method: http.Method, parts: Vec<str>, query: str, body: [u8], range: Option<str>, who: Caller) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+fn with_key(s: Site, method: http.Method, parts: Vec<str>, query: str, body: [u8], range: Option<str>, who: Caller) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Doorman } fails { No } {
     let n = parts.len()
     if n == 0 {
         let all = garden.core.AllPosts { name: who.name.clone(), agent: who.agent, site: s.name.clone(), home: s.home.clone(), posts: s.posts() }
-        for p in s.previews() { all.previews.push(shown(s, p, who)) }
-        return answer(http.Response.json(200, all))
+        for p in s.previews(who) { all.previews.push(shown(s, p, who)) }
+        for e in all.posts { if e.owner != "" && e.owner == who.person { all.mine.push(e.id.clone()) } }
+        return safe(http.Response.json(200, all))
     }
-    if parts[0] == "sign-out" && n == 1 && method is .Post { if who.agent { fail no(403, "only a person signs out") }; s.sign_out(who)?; return answer(http.Response.empty(204)) }
+    if parts[0] == "sign-out" && n == 1 && method is .Post { if who.agent { fail no(403, "only a person signs out") }; let _ = s.sign_out(who)?; return safe(http.Response.empty(204)) }
     if parts[0] == "previews" {
-        if n == 1 { if !(method is .Post) { fail no(405, "POST begins a preview") }; let b = read_json<Begin>(body)?; return answer(http.Response.json(200, shown(s, s.begin(b.entry, b.names, who)?, who))) }
+        if n == 1 { if !(method is .Post) { fail no(405, "POST begins a preview") }; let b = read_json<Begin>(body)?; return safe(http.Response.json(200, shown(s, s.begin(b.entry, b.names, who)?, who))) }
         let id = parts[1].clone()
+        // Whoever else asks hears that it isn't there.
+        let _ = s.preview_of(id, who)?
         if n == 2 {
             match method {
-                .Get => return answer(http.Response.json(200, shown(s, s.preview(id)?, who)))
-                .Post => return answer(http.Response.json(200, shown(s, s.change(id, read_json<garden.core.PostChange>(body)?, who)?, who)))
-                .Delete => { s.drop(id)?; return answer(http.Response.empty(204)) }
+                .Get => return safe(http.Response.json(200, shown(s, s.preview(id)?, who)))
+                .Post => return safe(http.Response.json(200, shown(s, s.change(id, read_json<garden.core.PostChange>(body)?, who)?, who)))
+                .Delete => { s.drop(id)?; return safe(http.Response.empty(204)) }
                 _ => fail no(405, "GET, POST or DELETE")
             }
         }
@@ -107,104 +117,174 @@ fn with_key(s: Site, method: http.Method, parts: Vec<str>, query: str, body: [u8
             let _ = s.preview(id)?
             let ticket = secret()?
             let visits = s.visits()
-            visits.push(Visit { sum: sum("ticket $ticket"), device: who.device.clone(), preview: id.clone(), until: seconds() + SOON })
+            visits.push(Visit { sum: sum("ticket $ticket"), login: who.login.clone(), preview: id.clone(), until: seconds() + SOON })
             s.keep_visits(visits)?
-            return answer(http.Response.json(200, Address { address: "${s.home}/posts/open/$ticket" }))
+            return safe(http.Response.json(200, Address { address: "${s.home}/posts/open/$ticket" }))
         }
-        if n == 3 && parts[2] == "publish" && method is .Post { return answer(http.Response.json(200, s.publish(id, read_json<Seen>(body)?.version, who)?)) }
+        if n == 3 && parts[2] == "publish" && method is .Post { return safe(http.Response.json(200, s.publish(id, read_json<Seen>(body)?.version, who)?)) }
         if n == 3 {
             let file = parts[2].clone()
             match method {
-                .Get => { if !garden.core.among(s.preview(id)?.entry.files(), file) { fail no(404, "there is no such file") }; return file_answer("${s.folder}/previews/$id/$file", file, range)?.with_header("Cache-Control", "no-store") }
+                .Get => { if !garden.core.among(s.preview(id)?.entry.files(), file) { fail no(404, "there is no such file") }; return file_answer("${s.folder}/previews/$id/$file", file, range)? }
                 .Put => {
                     let (part, of): (u64, u64) = (0, 0)
                     for (k, v) in http.Form.parse(query) { if k == "part" { part = std.num.parse_u64(v) ?? 0 }; if k == "of" { of = std.num.parse_u64(v) ?? 0 } }
                     s.take(id, file, part, of, body)?
-                    return answer(http.Response.empty(204))
+                    return safe(http.Response.empty(204))
                 }
-                .Post => return answer(http.Response.json(200, shown(s, s.took(id, file, read_json<Lines>(body)?.lines)?, who)))
+                .Post => return safe(http.Response.json(200, shown(s, s.took(id, file, read_json<Lines>(body)?.lines)?, who)))
                 _ => fail no(405, "GET, PUT or POST")
             }
         }
     }
     if parts[0] == "posts" {
-        if n == 3 && parts[2] == "correct" && method is .Post { return answer(http.Response.json(200, shown(s, s.correct(parts[1], who)?, who))) }
-        if n == 2 && method is .Delete { if who.agent { fail no(403, "only a person can take a post down") }; s.take_down(parts[1])?; return answer(http.Response.empty(204)) }
+        if n == 3 && parts[2] == "correct" && method is .Post { return safe(http.Response.json(200, shown(s, s.correct(parts[1], who)?, who))) }
+        if n == 2 && method is .Delete { if who.agent { fail no(403, "only a person can take a post down") }; let _ = s.post_of(parts[1], who)?; s.take_down(parts[1])?; return safe(http.Response.empty(204)) }
     }
     fail no(404, "no such address")
 }
 
-/// Who a browser's cookie belongs to, for one preview.
-fn visiting(s: Site, cookie: str, id: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+/// Whether a browser's cookie lets it see this preview.
+fn visiting(s: Site, cookie: str, id: str) -> bool needs { std.sys.Fs, std.sys.Clock, Doorman } fails { No } {
     let had = http.Cookie.get(cookie, "garden_preview") ?? return false
     let k = sum("visit $had")
-    for v in s.visits() { if v.sum == k && v.preview == id { return s.still_in(v.device) } }
+    for v in s.visits() { if v.sum == k && v.preview == id { return s.still_in(v.login)? } }
     false
 }
 
+fn Site.secure(s: Site) -> bool { s.home.starts_with("https://") }
+/// A name that a browser takes only over https, for the whole site and from this host alone.
+fn Site.cookie(s: Site) -> str { if s.secure() { "__Host-garden" } else { "garden" } }
+fn Site.way_cookie(s: Site) -> str { if s.secure() { "__Secure-garden-way" } else { "garden-way" } }
+fn Site.baked(s: Site, name: str, value: str, path: str, age: u64) -> str fails { No } { http.Cookie.format(name, value, http.CookieOptions { secure: s.secure(), same_site: .Lax, path: path.clone(), max_age: .Some(age) }) ?? fail no(500, "the cookie can't be made") }
+fn on(move r: http.Response, to: str) -> http.Response { r.with_header("Location", to) }
+
+/// Where somebody may be sent on to after signing in: a page of the posts, and nowhere else.
+pub fn way_back(to: str) -> str {
+    if to != "/posts" && !to.starts_with("/posts/") && !to.starts_with("/posts?") || to.len() > 600 || to.contains("..") || to.contains("//") || to.starts_with("/posts/sign") || to.starts_with("/posts/api") { return "/posts" }
+    for i in 0..to.len() { let b = to.byte(i); if b <= 32 || b >= 127 || b == 92 || b == 34 || b == 60 || b == 62 { return "/posts" } }
+    to.clone()
+}
+/// An address's `?a=b`, by name.
+fn asked(query: str, name: str) -> str { for (k, v) in http.Form.parse(query) { if k == name { return v.clone() } }; "" }
+
+/// The pages for signing in and out.
+fn at_the_door(s: Site, what: str, method: http.Method, query: str, cookie: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Doorman } fails { No } {
+    let back = "${s.home}/posts/signed-in"
+    if what == "sign-out" {
+        if !(method is .Post) { return on(safe(http.Response.empty(303)), "/posts") }
+        let gone = s.baked(s.cookie(), "", "/", 0)?
+        // Without asking Keycloak first: somebody who leaves can always leave.
+        let l = s.login_of(http.Cookie.get(cookie, s.cookie()) ?? "", true)? ?? return on(safe(http.Response.empty(303)), "/posts").with_header("Set-Cookie", gone)
+        let token = s.sign_out(Caller { person: l.person, name: "", login: l.id })?
+        // Keycloak remembers the browser too, and would let it in again without a word.
+        let form: Vec<(str, str)> = [("client_id", s.door.client.clone()), ("post_logout_redirect_uri", "${s.home}/posts")]
+        if token != "" { form.push(("id_token_hint", token)) }
+        return on(safe(http.Response.empty(303)), "${s.door.issuer}/protocol/openid-connect/logout?${form_of(form)}").with_header("Set-Cookie", gone)
+    }
+    if method is .Head { return safe(http.Response.empty(405)) }
+    if what == "sign-in" {
+        let to = way_back(asked(query, "to"))
+        if s.caller(http.Cookie.get(cookie, s.cookie()) ?? "", true)? is .Some(_) { return on(safe(http.Response.empty(303)), to) }
+        // What began here comes back with the same browser, or counts for nothing: nobody can sign somebody else in.
+        let (state, nonce, verifier) = (secret()?, secret()?, secret()?)
+        let kept = s.baked(s.way_cookie(), "$state.$nonce.$verifier.${std.enc.base64_str(std.bytes.of_str(to).view_of(), .UrlNoPad)}", "/posts/signed-in", ON_THE_WAY)?
+        return on(safe(http.Response.empty(303)), page_to_enter(s.door, back, state, nonce, verifier)).with_header("Set-Cookie", kept)
+    }
+    let had = (http.Cookie.get(cookie, s.way_cookie()) ?? "").split(".")
+    if had.len() != 4 || had[0].len() != 64 || asked(query, "state") != had[0] { return page(s, garden.core.sign_in_page(s.frame, "/posts", "That took too long, or began in another browser. Sign in again."), 400) }
+    let to = way_back(std.text.from_utf8_lossy((std.enc.base64_decode_vec(had[3], .UrlNoPad) catch { _ => [] }).view_of()))
+    let code = asked(query, "code")
+    if code == "" { return page(s, garden.core.sign_in_page(s.frame, in_form(to), "You weren't signed in."), 403) }
+    match Doorman.entered(code, had[2], back) {
+        .Away(why) => fail no(503, why)
+        .Out => page(s, garden.core.sign_in_page(s.frame, in_form(to), "You weren't signed in. Try it again."), 403)
+        .In(x) => {
+            if x.nonce != had[1] { return page(s, garden.core.sign_in_page(s.frame, in_form(to), "You weren't signed in. Try it again."), 403) }
+            let (mine, _, _) = s.let_in(x, "") catch { No { status, why } => { if status == 403 { Doorman.leave(x.refresh); return page(s, garden.core.told_page(s.frame, "You can't come in", "${garden.core.capital(why)}."), 403) }; fail no(status, why) } }
+            on(safe(http.Response.empty(303)), to).with_header("Set-Cookie", s.baked(s.cookie(), mine, "/", MONTH.to_u64())?)
+        }
+    }
+}
+/// `https://login.example.com` of an address there.
+fn origin_of(url: str) -> str { let from = (url.find("://") ?? return url.clone()) + 3; "${url[..from]}${url[from..from + (url[from..].find("/") ?? url.len() - from)]}" }
+
 /// One request. `headers` are its key, its cookies and the part of a file it asks for.
-pub fn Site.answer(s: Site, method: http.Method, path: str, query: str, body: [u8], headers: (Option<str>, Option<str>, Option<str>)) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub fn Site.answer(s: Site, method: http.Method, path: str, query: str, body: [u8], headers: (Option<str>, Option<str>, Option<str>)) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Doorman } {
     let (key, cookie, range) = headers
     let parts: Vec<str> = []
     for p in path.split("/") { if p != "" { parts.push(p.clone()) } }
-    if parts.is_empty() || parts[0] != "posts" { return page(garden.core.nothing_here(s.name), 404) }
     let n = parts.len()
-    if n > 1 && parts[1] == "api" {
+    if n > 1 && parts[0] == "posts" && parts[1] == "api" {
         return try {
             if n == 3 && parts[2] == "sign-in" {
-                if !(method is .Post) { fail no(405, "POST") }
-                let b = read_json<SignIn>(body)?
-                let (mine, agents, name) = s.sign_in(b.code, b.device)?
-                answer(http.Response.json(200, garden.core.PostKeys { key: mine, agent: agents, name, site: s.name.clone() }))
+                match method {
+                    .Get => safe(http.Response.json(200, s.door))
+                    .Post => {
+                        let b = read_json<SignIn>(body)?
+                        let name = if b.device.trim() == "" { "A device" } else { b.device.trim() }
+                        // Keycloak answers this site's name only for a login that was given to this site.
+                        match Doorman.again(b.login) {
+                            .Away(why) => fail no(503, why)
+                            .Out => fail no(403, "Keycloak doesn't know this login: sign in again")
+                            .In(x) => { let (mine, agents, who) = s.let_in(x, name)?; safe(http.Response.json(200, garden.core.PostKeys { key: mine, agent: agents, name: who, site: s.name.clone() })) }
+                        }
+                    }
+                    _ => fail no(405, "GET or POST")
+                }
             } else {
-                let who = s.caller(key ?? "") ?? fail no(401, "you aren't signed in here, or may no longer publish")
+                let who = s.caller(key ?? "", false)? ?? fail no(401, "you aren't signed in here any more: sign in again in Garden, under Settings, Posts")
                 let rest: Vec<str> = []
                 for i in 2..n { rest.push(parts[i].clone()) }
                 with_key(s, method, rest, query, body, range, who)?
             }
         } catch { No { status, why } => refused(no(status, why)) }
     }
-    if !(method is .Get) && !(method is .Head) { return answer(http.Response.empty(405)) }
-    if n == 1 {
-        let number: u64 = 1
-        for (k, v) in http.Form.parse(query) { if k == "page" { number = std.num.parse_u64(v) ?? 1 } }
-        return page(garden.core.posts_page(s.posts(), s.name, s.home, number))
-    }
-    if n == 2 && parts[1] == "style.css" { return safe(http.Response.text(200, "${garden.core.STYLE}${garden.core.POST_STYLE}").with_content_type("text/css; charset=utf-8")).with_header("Cache-Control", "public, max-age=300") }
+    try { for_browser(s, method, parts, if query == "" { path.clone() } else { "$path?$query" }, query, cookie ?? "", range)? } catch { No { status, why } => page(s, garden.core.told_page(s.frame, if status == 404 { "There is nothing here" } else { "That didn't work" }, if status == 404 { "It was never published, or was taken down." } else { "${garden.core.capital(why)}. Try it again in a moment." }), status) }
+}
+
+fn for_browser(s: Site, method: http.Method, parts: Vec<str>, whole: str, query: str, cookie: str, range: Option<str>) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Doorman } fails { No } {
+    let n = parts.len()
+    if n == 0 || parts[0] != "posts" { fail no(404, "") }
+    let what = if n == 2 { parts[1].clone() } else { "" }
+    let door = what == "sign-in" || what == "signed-in" || what == "sign-out"
+    if !(method is .Get) && !(method is .Head) && !(what == "sign-out" && method is .Post) { return safe(http.Response.empty(405)) }
+    // These two have a proof of their own, so that Garden's buttons open a preview without signing in once more.
     if n == 3 && parts[1] == "open" {
         // A link that is only looked at, as messengers do, doesn't use it up.
-        if method is .Get {
-            let k = sum("ticket ${parts[2]}")
-            let visits = s.visits()
-            for i in 0..visits.len() {
-                if visits[i].sum != k { continue }
-                let had = secret() catch { No { .. } => return answer(http.Response.empty(500)) }
-                let id = visits[i].preview.clone()
-                visits[i].sum = sum("visit $had")
-                visits[i].until = seconds() + VISIT
-                s.keep_visits(visits) catch { No { .. } => return answer(http.Response.empty(500)) }
-                let cookie_text = http.Cookie.format("garden_preview", had, http.CookieOptions { secure: s.home.starts_with("https://"), same_site: .Lax, path: "/posts/preview/$id", max_age: .Some(VISIT.to_u64()) }) ?? ""
-                return answer(http.Response.empty(303).with_header("Location", "/posts/preview/$id").with_header("Set-Cookie", cookie_text))
-            }
+        if !(method is .Get) { fail no(404, "") }
+        let k = sum("ticket ${parts[2]}")
+        let visits = s.visits()
+        for i in 0..visits.len() {
+            if visits[i].sum != k { continue }
+            let had = secret()?
+            let id = visits[i].preview.clone()
+            visits[i].sum = sum("visit $had")
+            visits[i].until = seconds() + VISIT
+            s.keep_visits(visits)?
+            return on(safe(http.Response.empty(303)), "/posts/preview/$id").with_header("Set-Cookie", s.baked("garden_preview", had, "/posts/preview/$id", VISIT.to_u64())?)
         }
-        return private_page(garden.core.nothing_here(s.name), 404)
+        fail no(404, "")
     }
-    if parts[1] == "preview" {
-        if n < 3 || n > 4 || !visiting(s, cookie ?? "", parts[2]) { return private_page(garden.core.nothing_here(s.name), 404) }
-        return try {
-            let p = s.preview(parts[2])?
-            if n == 3 { private_page(p.page(s.name, s.known())) } else if garden.core.among(p.entry.files(), parts[3]) { file_answer("${s.folder}/previews/${p.id}/${parts[3]}", parts[3], range)?.with_header("Cache-Control", "no-store").with_header("X-Robots-Tag", "noindex, nofollow, noarchive") } else { fail no(404, "") }
-        } catch { No { .. } => private_page(garden.core.nothing_here(s.name), 404) }
+    if n > 1 && parts[1] == "preview" {
+        if n < 3 || n > 4 || !visiting(s, cookie, parts[2])? { fail no(404, "") }
+        let p = s.preview(parts[2])?
+        if n == 3 { return page(s, p.page(s.frame, s.known())) }
+        if !garden.core.among(p.entry.files(), parts[3]) { fail no(404, "") }
+        return file_answer("${s.folder}/previews/${p.id}/${parts[3]}", parts[3], range)?
     }
-    if n > 3 { return page(garden.core.nothing_here(s.name), 404) }
-    try {
-        let e = s.post(parts[1])?
-        if n == 2 { page(e.post_page(s.name, s.home)) } else if garden.core.among(e.files(), parts[2]) { file_answer("${s.folder}/posts/${e.id}/${parts[2]}", parts[2], range)?.with_header("Cache-Control", "public, max-age=300") } else { fail no(404, "") }
-    } catch { No { .. } => page(garden.core.nothing_here(s.name), 404) }
+    if door { return at_the_door(s, what, method, query, cookie)? }
+    let me = s.caller(http.Cookie.get(cookie, s.cookie()) ?? "", true)? ?? return if n > 2 { safe(http.Response.empty(401)) } else { page(s, garden.core.sign_in_page(s.frame, in_form(way_back(whole))), 401) }
+    if n == 1 { return page(s, garden.core.posts_page(s.posts(), s.frame, me.name, std.num.parse_u64(asked(query, "page")) ?? 1, asked(query, "show"))) }
+    if n > 3 { fail no(404, "") }
+    let e = s.post(parts[1]) catch { No { .. } => return page(s, garden.core.told_page(s.frame, "There is nothing here", "It was never published, or was taken down.", me.name), 404) }
+    if n == 2 { return page(s, e.post_page(s.frame, me.name)) }
+    if !garden.core.among(e.files(), parts[2]) { fail no(404, "") }
+    file_answer("${s.folder}/posts/${e.id}/${parts[2]}", parts[2], range)?
 }
 
 /// The same for `http`, which finds its addresses in a table: every depth an address here can have.
-pub layer PostsApp(move s: Site): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub layer PostsApp(move s: Site): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Doorman } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         let at = "/posts"
         for i in 0..6u64 { for m in [http.Method.Get, .Post, .Put, .Delete] { b.add(m, at, i.to_u32() * 4 + match m { .Get => 0, .Post => 1, .Put => 2, _ => 3 })? }; at = "$at/{p$i}" }
@@ -218,13 +298,13 @@ pub layer PostsApp(move s: Site): http.App needs { std.sys.Fs, std.sys.Clock, st
     }
 }
 
-/// Serves until it is stopped. `inside` only listens for this machine, for a web server in front of it.
-pub fn serve(s: Site, port: u16, inside: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } fails { No } {
+/// Serves until it is stopped. `login` is where this server reaches Keycloak, if that is elsewhere than for everybody. `inside` only listens for this machine, for a web server in front of it.
+pub fn serve(s: Site, port: u16, inside: bool, login: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } fails { No } {
     s.mend()
     let addr = if inside { http.LOOPBACK } else { http.ANY_ADDR }
     let l = http.listen_on(addr, port) catch { e => fail no(500, "can't listen on port $port: $e") }
     defer std.sys.Net.close_quiet(move l)
-    provide { PostsApp(s.clone()) } {
+    provide { Keycloak(s.door, login) } { provide { PostsApp(s.clone()) } {
         http.serve_on(l, http.ServeOptions { addr, config: http.Config { max_body: PART + 1_000_000, idle_ms: 120_000, write_ms: 900_000 } }, |_: u64| -> http.TickAction { .Continue }) catch { _ => fail no(500, "the server stopped") }
-    }
+    } }
 }

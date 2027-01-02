@@ -48,8 +48,9 @@ pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
     std.sys.Fs.remove("$db.plans.json") ?? ()
     forget_drafts(db)
     forget_agreed(db)
-    // Pictures and texts of tickets that somebody was about to publish: each draft is a folder, named by its code.
-    for e in std.sys.Fs.list(site_drafts(db)) ?? [] { if e.name.starts_with("making-") || e.name.len() == 12 && garden.core.is_plain(e.name, "") { std.sys.Fs.remove_tree("${site_drafts(db)}/${e.name}") ?? () } }
+    // Pictures and texts of tickets that somebody was about to publish, from a Garden that still wrote a site of files: each
+    // draft is a folder, named by its code.
+    for e in std.sys.Fs.list("$db.site-drafts") ?? [] { if e.name.starts_with("making-") || e.name.len() == 12 && garden.core.is_plain(e.name, "") { std.sys.Fs.remove_tree("$db.site-drafts/${e.name}") ?? () } }
     let folder = files_folder(db)
     for e in std.sys.Fs.list(folder) ?? [] {
         let name = e.name[..e.name.find(".") ?? e.name.len()].clone()
@@ -57,10 +58,6 @@ pub fn wipe(db: str) needs { std.sys.Fs, std.sys.Clock } {
         if name.len() == 64 && garden.core.is_plain(name, "") || name.starts_with("web-") && name.len() == 36 && garden.core.is_plain(name[4..], "") { std.sys.Fs.remove("$folder/${e.name}") ?? () }
     }
 }
-
-/// Where drafts for a site of results are: beside the database, as their pictures are its team's, and never in the site's own
-/// folder, which may be uploaded as it is.
-pub fn site_drafts(db: str) -> str { "$db.site-drafts" }
 
 /// Where this device keeps what it chose to show. It is nobody else's business, so it isn't synced.
 fn view_file(db: str) -> str { "$db.view.json" }
@@ -284,7 +281,7 @@ fn act_now(path: str, kind: u32, what: str, about: Named) -> Done needs { std.sy
 // an iPhone has half a megabyte of it. `.None` goes on to ask the server.
 
 fn do_it(mut b: garden.records.Book, path: str, kind: u32, what: str, about: Named) -> Done needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.core.Invalid, garden.records.Error } {
-    let news = if kind == garden.app.TICK && what.starts_with("settings/posts") && kept_posts(path) is .Some(_) { try { look_at_posts(path, 4000)? } catch { _ => false } } else { false }
+    let news = if kind == garden.app.TICK && what.starts_with("settings/posts") { try { if waits_for_posts(path) { finish_posts(path, about.name)? } else if kept_posts(path) is .Some(_) { look_at_posts(path, 4000)? } else { false } } catch { _ => waits_for_posts(path) || posts_here(path).trouble != "" } } else { false }
     if begins(mut b, path, kind, what)? is .Some(x) { return x }
     if ends_sign_in(mut b, path, kind, about)? is .Some(x) { return x }
     let done = ask_server(mut b, path, kind, what)?

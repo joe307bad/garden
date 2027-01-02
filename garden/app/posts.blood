@@ -1,8 +1,8 @@
-/// The Posts page of Settings: results that are made into posts on a public site. Each starts as a preview, which only people
-/// who may publish there can see, with everything that may be private marked. A screen has one field, so each text has a page.
+/// The Posts page of Settings: results and releases that are made into posts on a site, which everybody with an account there
+/// reads. Each starts as a preview, which only whoever makes it can see, with everything that may be private marked. A screen has one field, so each text has a page.
 ///
 ///   settings/posts                 the site, what is being prepared, and what is published
-///   settings/posts/new/OF          before a preview is made of a ticket's or a use case's result
+///   settings/posts/new/OF          before a preview is made of a ticket's or a use case's result, or of a release
 ///   settings/posts/p/ID            a preview, with /m/MARK to decide about a mark, /t/PLACE to change a text,
 ///                                  /f/FILE to leave a picture or video out, and /drop
 ///   settings/posts/o/ID            a post, with /down
@@ -32,6 +32,7 @@ fn post_pages(m: Model) -> Vec<str> {
     let out: Vec<str> = []
     for t in m.board.tickets { out.push("/new/${t.id}") }
     for x in m.spots { if x.case is .Some(_) { out.push("/new/${m.board.path_of(x)}") } }
+    for r in m.releases { if r.out != "" { out.push("/new/release:${r.released}") } }
     for p in m.posts.all.previews {
         let at = "/p/${p.preview.id}"
         out.push(at.clone())
@@ -40,9 +41,12 @@ fn post_pages(m: Model) -> Vec<str> {
         for (place, _, _) in post_texts(p.preview.entry) { out.push("$at/t/$place") }
         for f in p.preview.entry.files() { out.push("$at/f/$f") }
     }
-    for e in m.posts.all.posts { out.push("/o/${e.id}"); out.push("/o/${e.id}/down") }
+    for e in m.posts.all.posts { out.push("/o/${e.id}"); if is_mine(m, e) { out.push("/o/${e.id}/down") } }
     out
 }
+
+/// Whether whoever is signed in here published it: only then can it be changed here.
+fn is_mine(m: Model, e: garden.core.Entry) -> bool { garden.core.among(m.posts.all.mine, e.id) }
 
 fn posts_title(m: Model) -> str {
     let p = m.sub.split("/")
@@ -53,12 +57,13 @@ fn posts_title(m: Model) -> str {
     match last { "m" => "A Mark", "t" => "Change a Text", "f" => garden.core.stem(p[4]), "drop" => "Throw Away the Preview", "down" => "Take Down $name", _ => titled(name) }
 }
 /// Whether something can be typed on the page that is showing.
-pub fn Model.posts_form(m: Model) -> bool { m.view == SETTINGS && m.settings == POSTS_PAGE && (m.sub.contains("/t/") || m.sub == "" && m.posts.home == "") }
+pub fn Model.posts_form(m: Model) -> bool { m.view == SETTINGS && m.settings == POSTS_PAGE && (m.sub.contains("/t/") || m.sub == "" && m.posts.home == "" && m.posts.waits == "") }
 /// What a look at the server asks the posts' site for too.
 pub fn Model.posts_open(m: Model) -> bool { m.view == SETTINGS && m.settings == POSTS_PAGE }
 
 /// What is being made into a post, by its name, and whether there is anything to show.
 fn to_promote(m: Model, of: str) -> Option<(str, bool)> {
+    for r in m.releases { if of == "release:${r.released}" { return .Some(("${app_name(m, r.of)} ${r.version}", r.out != "")) } }
     if m.board.ticket(of) is .Some(i) {
         if m.board.tickets[i].id != of { return .None }
         for t in garden.core.own_tests(m.board.tickets[i], m.tests, []) { if t.last is .Some(_) { return .Some((m.board.tickets[i].name.clone(), true)) } }
@@ -71,7 +76,7 @@ fn to_promote(m: Model, of: str) -> Option<(str, bool)> {
     .None
 }
 /// The way to a post from a ticket's page, or a use case's.
-fn promote_link(of: str) -> plasma.View { .Link { title: "Promote to Post", note: "Makes a preview of this result; nothing is published yet", symbol: .Document, color: .Accent, spoken: .Decorative, message: to_posts("/new/$of") } }
+fn promote_link(of: str) -> plasma.View { .Link { title: "Promote to Post", note: if of.starts_with("release:") { "Makes a preview of this release; nothing is published yet" } else { "Makes a preview of this result; nothing is published yet" }, symbol: .Document, color: .Accent, spoken: .Decorative, message: to_posts("/new/$of") } }
 
 fn posts_page(m: Model, mut s: plasma.Screen) -> Teams {
     let t = Teams {}
@@ -86,17 +91,30 @@ fn posts_page(m: Model, mut s: plasma.Screen) -> Teams {
     match p[1] {
         "new" => new_post(m, m.sub["/new/".len()..], mut t, mut s)
         "p" => if m.posts.preview(p[2]) is .Some(i) { a_preview(m, m.posts.all.previews[i], if p.len() > 3 { p[3] } else { "" }, if p.len() > 4 { p[4] } else { "" }, mut t, mut s) }
-        _ => if m.posts.post(p[2]) is .Some(i) { a_post(m, m.posts.all.posts[i], p.len() > 3, mut t, mut s) }
+        _ => if m.posts.post(p[2]) is .Some(i) { a_post(m, m.posts.all.posts[i], p.len() > 3 && is_mine(m, m.posts.all.posts[i]), mut t, mut s) }
     }
     t
 }
 
+/// The site that is offered to somebody who hasn't signed in at one.
+const POSTS_HOME: str = "https://garden.joebad.com"
 fn join_site(m: Model, mut t: Teams, mut s: plasma.Screen) {
-    s.body.push(form(m, mut t, "Sign In to Publish", "The line you were given", "", "https://garden.example.com/posts#…", "Whoever runs the site prints it with `garden posts allow`. It works once, for a day. The site is apart from your team's server, and learns nothing of it.", "Sign In", Deed { verb: "post-join", at: "" }))
+    if m.posts.waits != "" {
+        let at = m.posts.waits.find("user_code=") ?? m.posts.waits.len()
+        let items: Vec<plasma.View> = [plasma.text("Sign in on the page in your browser", .Headline)]
+        if at < m.posts.waits.len() { items.push(plasma.text(m.posts.waits[at + 10..].clone(), .Title2)); items.push(plasma.note("The page shows the same code.")) }
+        items.push(plasma.note("This page goes on by itself once you have signed in there."))
+        refused(m, mut items)
+        items.push(.Row { space: .Regular, items: [t.press("Open the Page Again", Deed { verb: "post-page", at: "" }), t.press("Stop Waiting", Deed { verb: "post-give-up", at: "" })] })
+        s.body.push(.Group { title: "Signing in", items })
+        return
+    }
+    if m.posts.trouble != "" { s.body.push(.Text { text: titled(m.posts.trouble), style: .Callout, color: .Bad }) }
+    s.body.push(form(m, mut t, "Results and Releases", "The site's address", POSTS_HOME, POSTS_HOME, "Results and releases that people publish are on one site, for everybody who can sign in there. You sign in with your Garden account, on a page in your browser.", "Sign In", Deed { verb: "post-join", at: "" }))
 }
 
 fn all_posts(m: Model, mut t: Teams, mut s: plasma.Screen) {
-    let here: Vec<plasma.View> = [plasma.text(if m.posts.all.site == "" { m.posts.home } else { m.posts.all.site }, .Headline), plasma.note("${m.posts.home}/posts · you publish as ${m.posts.all.name}")]
+    let here: Vec<plasma.View> = [plasma.text(if m.posts.all.site == "" { m.posts.home } else { m.posts.all.site }, .Headline), plasma.note("${m.posts.home}/posts · signed in as ${m.posts.all.name}")]
     if m.posts.trouble != "" { here.push(.Text { text: titled(m.posts.trouble), style: .Callout, color: .Bad }) }
     refused(m, mut here)
     let look = t.press("Look Again", Deed { verb: "post-look", at: "" })
@@ -107,10 +125,10 @@ fn all_posts(m: Model, mut t: Teams, mut s: plasma.Screen) {
         let n = p.marks.len()
         items.push(.Link { title: titled(p.preview.entry.title), note: "${if !p.preview.ready { "Its pictures are still on their way" } else if n > 0 { "${count(n, "mark", "marks")} to decide about" } else if p.preview.reviewed != p.preview.version { "To look through" } else { "Ready to publish" }} · by ${p.preview.by}", symbol: if n > 0 { .Warning } else { .Document }, color: if n > 0 { .Caution } else { .Secondary }, spoken: .Decorative, message: to_posts("/p/${p.preview.id}") })
     }
-    if items.is_empty() { items.push(plasma.note("None. “Promote to Post” on a ticket or a use case makes one.")) }
+    if items.is_empty() { items.push(plasma.note("None. “Promote to Post” on a ticket, a use case or a release that is out makes one.")) }
     s.body.push(.Group { title: "Previews", items })
     let out: Vec<plasma.View> = []
-    for e in m.posts.all.posts { out.push(.Link { title: titled(e.title), note: "Published by ${e.by} on ${day_of(e.posted)}${if e.corrected == "" { "" } else { ", corrected on ${day_of(e.corrected)}" }}", symbol: .Check, color: .Good, spoken: .Decorative, message: to_posts("/o/${e.id}") }) }
+    for e in m.posts.all.posts { out.push(.Link { title: titled(e.title), note: "${if e.kind == "release" { "Release" } else { "Result" }} · published by ${e.by} on ${day_of(e.posted)}${if e.corrected == "" { "" } else { ", corrected on ${day_of(e.corrected)}" }}", symbol: .Check, color: .Good, spoken: .Decorative, message: to_posts("/o/${e.id}") }) }
     if out.is_empty() { out.push(plasma.note("Nothing is published yet")) }
     s.body.push(.Group { title: "Published", items: out })
 }
@@ -120,12 +138,12 @@ fn new_post(m: Model, of: str, mut t: Teams, mut s: plasma.Screen) {
     let (name, shows) = to_promote(m, of) ?? return
     let items: Vec<plasma.View> = [plasma.text(name, .Headline)]
     if m.posts.home == "" {
-        items.push(plasma.note("This device isn't signed in at a site with posts yet."))
-        items.push(.Link { title: "Sign In to Publish", note: "With the line you were given", symbol: .People, color: .Accent, spoken: .Decorative, message: to_posts("") })
+        items.push(plasma.note("Nobody is signed in on this device at the site for results and releases."))
+        items.push(.Link { title: "Sign In", note: "With your Garden account", symbol: .People, color: .Accent, spoken: .Decorative, message: to_posts("") })
     } else if !shows {
         items.push(plasma.note("It has no results yet, so there is nothing to show. Once its tests have run, it can become a post."))
     } else {
-        items.push(plasma.text("Garden sends its text, its tests, and their pictures and videos to ${m.posts.home}, as a preview that only people who may publish there can see. Nothing is published.", .Body))
+        items.push(plasma.text("Garden sends its text, its tests, and their pictures and videos to ${m.posts.home}, as a preview that only you can see. Nothing is published.", .Body))
         items.push(plasma.note("It marks IP addresses, names of machines, e-mail addresses, home folders, passwords and keys, also in the pictures. You decide about each mark before the post can be published."))
         refused(m, mut items)
         items.push(t.press("Make the Preview", Deed { verb: "post-promote", at: of.clone() }))
@@ -161,7 +179,7 @@ fn a_preview(m: Model, x: garden.core.PreviewShown, part: str, which: str, mut t
     }
     let n = x.marks.len()
     let items: Vec<plasma.View> = [plasma.text(if !p.ready { "Its pictures are still on their way" } else if n > 0 { "${count(n, "mark", "marks")} to decide about" } else if p.reviewed != p.version { "Nothing is marked any more" } else { "Ready to publish" }, .Headline)]
-    items.push(plasma.note(if p.corrects == "" { "Only people who may publish can open it. Nothing of it is public." } else { "It corrects the post that is published, which stays as it is until you publish this." }))
+    items.push(plasma.note(if p.corrects == "" { "Only you can open it. Nothing of it is published." } else { "It corrects the post that is published, which stays as it is until you publish this." }))
     if p.entry.media().any(|f: garden.core.Media| -> bool { f.is_video() }) { items.push(plasma.note("In videos Garden reads two pictures of each second. What is there for less than that, only you can see.")) }
     refused(m, mut items)
     items.push(t.press("Open the Preview", Deed { verb: "post-open", at: at.clone() }))
@@ -218,7 +236,7 @@ fn a_mark(m: Model, p: garden.core.Preview, k: garden.core.Mark, mut t: Teams, m
         for (place, name, text) in post_texts(p.entry) { if text.contains(k.text) { items.push(.Link { title: "Change the Text", note: name.clone(), symbol: .Document, color: .Accent, spoken: .Decorative, message: to_posts("/p/${p.id}/t/$place") }) } }
     }
     items.push(t.press("It Is Fine", Deed { verb: "post-fine", at: at.clone(), who: k.id.clone() }))
-    items.push(plasma.note("It stays in the post, for everybody to read."))
+    items.push(plasma.note("It stays in the post, for everybody who can sign in there."))
     s.body.push(.Group { title: "Mark", items })
 }
 
@@ -231,9 +249,10 @@ fn a_post(m: Model, e: garden.core.Entry, down: bool, mut t: Teams, mut s: plasm
         s.body.push(.Group { title: "Take it down?", items })
         return
     }
-    let items: Vec<plasma.View> = [plasma.text(titled(e.title), .Headline), plasma.note("Published by ${e.by} on ${day_of(e.posted)}${if e.corrected == "" { "" } else { ", corrected on ${day_of(e.corrected)}" }}"), plasma.note("${m.posts.home}/posts/${e.id}")]
+    let items: Vec<plasma.View> = [plasma.text(titled(e.title), .Headline), plasma.note("${if e.kind == "release" { "Release" } else { "Result" }} · published by ${e.by} on ${day_of(e.posted)}${if e.corrected == "" { "" } else { ", corrected on ${day_of(e.corrected)}" }}"), plasma.note("${m.posts.home}/posts/${e.id}")]
     refused(m, mut items)
     items.push(t.press("Open the Post", Deed { verb: "post-see", at: e.id.clone() }))
+    if !is_mine(m, e) { items.push(plasma.note("It is ${if e.by == "" { "somebody else" } else { e.by.clone() }}'s, so only they can correct it or take it down.")); s.body.push(.Group { title: "Post", items }); return }
     items.push(t.press("Correct It", Deed { verb: "post-correct", at: e.id.clone() }))
     items.push(plasma.note("Makes a preview to change. The post stays as it is until you publish that."))
     items.push(.Link { title: "Take Down", note: "With its pictures and videos", symbol: .Trash, color: .Bad, spoken: .Decorative, message: to_posts("$sub/down") })
@@ -247,17 +266,17 @@ fn some_posts() -> garden.core.PostsHere {
     let out = e.clone()
     out.by = "Joe"
     out.posted = "2027-01-01T10:00:00Z"
-    garden.core.PostsHere { home: "https://posts.example.com", all: garden.core.AllPosts { name: "Joe", site: "Posts", posts: [out], previews: [garden.core.PreviewShown { preview: p.clone(), marks: p.marks([]) }, garden.core.PreviewShown { preview: clean }] } }
+    garden.core.PostsHere { home: "https://posts.example.com", all: garden.core.AllPosts { name: "Joe", site: "Posts", mine: ["go"], posts: [out, garden.core.Entry { id: "hers", kind: "release", title: "Shop 1.0.0", by: "Ann", posted: "2027-01-01T09:00:00Z" }], previews: [garden.core.PreviewShown { preview: p.clone(), marks: p.marks([]) }, garden.core.PreviewShown { preview: clean }] } }
 }
 
 test "the Posts pages lead to every preview, mark, text and post, and each passes the audit" {
     let (g, tests) = sample()
     let m = Model.new(g, tests)
     m.go(POSTS_ROOT)
-    assert body(m).contains("Sign In to Publish") && m.posts_form() && m.deed(0) == "post-join\n\n"
+    assert body(m).contains("with your Garden account") && m.posts_form() && m.deed(0) == "post-join\n\n"
     m.posts = some_posts()
     let all = body(m)
-    for x in ["3 marks to decide about", "To look through", "Published by Joe on 2027-01-01", "you publish as Joe"] { assert all.contains(x) }
+    for x in ["3 marks to decide about", "To look through", "Result · published by Joe on 2027-01-01", "Release · published by Ann", "signed in as Joe"] { assert all.contains(x) }
     assert !m.posts_form()
     for sub in post_pages(m) {
         let x = m.clone()
@@ -271,6 +290,13 @@ test "the Posts pages lead to every preview, mark, text and post, and each passe
         assert page_of(m, "track/${t.id}").contains("Promote to Post") == shows
         assert page_of(m, "$POSTS_ROOT/new/${t.id}").contains(if shows { "Make the Preview" } else { "no results yet" })
     } }
+    // What somebody else published can be opened here, and nothing more.
+    let (mine, hers) = (page_of(m, "$POSTS_ROOT/o/go"), page_of(m, "$POSTS_ROOT/o/hers"))
+    assert mine.contains("Correct It") && mine.contains("Take Down") && hers.contains("Open the Post") && !hers.contains("Correct It") && !hers.contains("Take Down")
+    // While somebody signs in, the page says so, and has no line to type.
+    let w = m.clone()
+    w.posts = garden.core.PostsHere { waits: "https://login.example.com/realms/garden/device?user_code=ABCD-EFGH" }
+    assert body(w).contains("ABCD-EFGH") && !w.posts_form() && plasma.audit(draw(w)).is_empty()
     // One that is gone leads to all of them.
     let y = m.clone()
     y.go("$POSTS_ROOT/p/nobody")

@@ -48,8 +48,9 @@ GROUPS = [
     ('server', ''),
     ('organizations', 'A first sign-in|A device changes'),
     ('posts', 'Each mark|looks as the post will'),
-    ('posts', 'becomes a preview|Only people who were|deployed again'),
+    ('posts', 'becomes a preview|Only people who are|deployed again'),
     ('posts', 'What may be private|A person publishes|A refresh'),
+    ('posts', 'from the (Mac|iPhone) app|A release that is out|their own posts'),
     ('editor', ''),
     ('speed', ''),
     ('organizations', ''),
@@ -65,7 +66,7 @@ GROUPS = [
 # keeps several processors busy while it starts.
 IPHONES = 4
 PHONES, MACHINES = threading.Semaphore(IPHONES), threading.Semaphore(2)
-PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches|^site .*phone'
+PHONE_TESTS = r'^(apps|editor|iphone|team|attachments|where|working|posts|benchmarks|releases)|^speed .*iPhone|apps connect|agent does|Teams page|iPhone app reaches'
 # Those that need Garden for Linux.
 LINUX_TESTS = r'^(server|systems) |deployed again'
 NEEDS = [(PHONES, PHONE_TESTS),

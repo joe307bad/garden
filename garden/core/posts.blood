@@ -1,4 +1,4 @@
-/// Posts: a result that somebody promotes. First it is a preview, which only people who may publish can see, with what may
+/// Posts: a result that somebody promotes. First it is a preview, which only whoever made it can see, with what may
 /// be private marked in its text and in what was read in its pictures and videos. What is published is an `Entry`, as it was
 /// last looked through, and nothing else of the preview.
 namespace garden.core
@@ -22,7 +22,7 @@ pub struct Fine { pub mark: str, pub by: str, pub at: str }
 /// `version` counts what was changed. `reviewed` is the version that was last looked through as a whole.
 @derive(Eq, Show, std.Json)
 pub struct Preview {
-    pub id: str, pub entry: Entry, pub made: str = "", pub by: str = "", pub version: u64 = 1, pub ready: bool = false
+    pub id: str, pub entry: Entry, pub made: str = "", pub by: str = "", pub owner: str = "", pub version: u64 = 1, pub ready: bool = false
     /// The pictures and videos that are still to come, and those that nobody could read.
     pub awaits: Vec<str> = [], pub unread: Vec<str> = [], pub sounds: Vec<str> = [], pub readings: Vec<Reading> = [], pub findings: Vec<Finding> = [], pub fine: Vec<Fine> = []
     /// What the team's machines are called. Never published.
@@ -45,16 +45,22 @@ pub struct PostChange {
 /// A preview with its open marks, and what keeps whoever asks from publishing it.
 @derive(Eq, Show, std.Json)
 pub struct PreviewShown { pub preview: Preview, pub marks: Vec<Mark> = [], pub blocked: str = "" }
-/// Everything that a posts site shows somebody who may publish there.
+/// Everything that a posts site shows somebody: all posts, their own previews, and which of the posts they can correct.
 @derive(Eq, Show, std.Json)
-pub struct AllPosts { pub name: str, pub agent: bool = false, pub site: str = "", pub home: str = "", pub previews: Vec<PreviewShown> = [], pub posts: Vec<Entry> = [] }
-/// What a device gets for the code that lets somebody in.
+pub struct AllPosts { pub name: str, pub agent: bool = false, pub site: str = "", pub home: str = "", pub previews: Vec<PreviewShown> = [], pub posts: Vec<Entry> = [], pub mine: Vec<str> = [] }
+/// Where people sign in for a site: Keycloak's address, and the name by which it knows the site.
+@derive(Eq, Show, std.Json)
+pub struct Door { pub issuer: str, pub client: str }
+/// A device that waits for somebody to sign in on a page in the browser.
+@derive(Eq, Show, std.Json)
+pub struct Waiting { pub home: str, pub door: Door, pub code: str, pub secret: str, pub page: str, pub until: i64, pub next: i64 = 0, pub pause: i64 = 5, pub trouble: str = "" }
+/// What a device gets once somebody signed in on it.
 @derive(Eq, Show, std.Json)
 pub struct PostKeys { pub key: str, pub agent: str, pub name: str, pub site: str = "" }
 
 /// What this device knows of the site: where it is, who is signed in, and what it held when it was last asked.
 @derive(Eq, Show, std.Json)
-pub struct PostsHere { pub home: str = "", pub all: AllPosts = AllPosts { name: "" }, pub trouble: str = "" }
+pub struct PostsHere { pub home: str = "", pub all: AllPosts = AllPosts { name: "" }, pub trouble: str = "", pub waits: str = "" }
 pub fn PostsHere.preview(h: PostsHere, id: str) -> Option<u64> { for i in 0..h.all.previews.len() { if h.all.previews[i].preview.id == id { return .Some(i) } }; .None }
 pub fn PostsHere.post(h: PostsHere, id: str) -> Option<u64> { for i in 0..h.all.posts.len() { if h.all.posts[i].id == id { return .Some(i) } }; .None }
 
@@ -237,6 +243,22 @@ pub fn case_result(a: App, path: str, tests: Vec<Test>) -> (Entry, Vec<(str, Fil
     result_of(Ticket { id: post_id(path), app: a.id.clone(), name, cases: [path.clone()], head }, a.name, mine)?
 }
 
+/// What a release shows once it is out: its version, what is new, where to get it, and how its tests went.
+pub fn entry_of(r: Release, app: str) -> Entry fails { Invalid } {
+    if r.out == "" { fail bad(r.version, "isn't out yet: record that first, on its page") }
+    let e = Entry { id: release_id(r.of, r.version), kind: "release", app: app.clone(), title: "$app ${r.version}", about: r.about.clone(), version: r.version.clone(), commit: r.commit.clone() }
+    for i in 0..r.links.len() { let n: u64 = i + 1; e.downloads.push(Download { name: if r.links.len() == 1 { "$app ${r.version}" } else { "$app ${r.version}, $n" }, address: r.links[i].clone() }) }
+    let said: Vec<str> = ["${r.tickets.len()} ${if r.tickets.len() == 1 { "ticket" } else { "tickets" }}"]
+    if r.report is .Some(p) {
+        said.push("${p.passed} of ${p.total} ${if p.total == 1 { "test" } else { "tests" }} passed")
+        let (fine, of): (u64, u64) = (0, 0)
+        for x in p.gauges { if x.value is .Some(_) { of += 1; if x.fine() { fine += 1 } } }
+        if of > 0 { said.push("$fine of $of ${if of == 1 { "benchmark" } else { "benchmarks" }} in range") }
+    }
+    e.summary = joined(said, " · ")
+    e
+}
+
 fn a_preview() -> Preview {
     let e = Entry { id: "card", app: "Shop", title: "Pay by card", about: "It ran at 203.0.113.7 in /Users/ada/shop.", tests: [Shown { name: "A card is taken", passed: true, media: [Media { file: "picture-1.png", what: "The till" }, Media { file: "video-1.mp4", what: "The whole test" }] }] }
     Preview {
@@ -319,4 +341,13 @@ test "one picture that two tests have shows the words of both, and each can be c
     assert p.marks([]).len() == 1
     let out = e.with_text("what-picture-1_2", "At the shop")?
     assert (Preview { id: "p", entry: out.clone() }).marks([]).is_empty() && out.tests[1].media[0].what == "At the shop" && out.tests[1].media[1].what == "Open it"
+}
+
+test "a release that is out shows its version, its notes, its downloads and how its tests went, and nobody's name" {
+    let r = Release { released: "shop/1.0.0", of: "shop", version: "1.0.0", about: "A card pays.", tickets: ["a", "b"], commit: "abcdef1234", by: "ada", out_by: "ada", links: ["https://example.com/shop"], report: .Some(Report { total: 2, passed: 2 }) }
+    assert (match try entry_of(r, "Shop") { .Ok(_) => "", .Err(x) => x.why.clone() }).contains("isn't out yet")
+    r.out = "2027-01-02T10:00:00Z"
+    let e = entry_of(r, "Shop")?
+    e.check()?
+    assert e.id == "shop-1-0-0" && e.title == "Shop 1.0.0" && e.score() == "2 tickets · 2 of 2 tests passed" && e.downloads == [Download { name: "Shop 1.0.0", address: "https://example.com/shop" }] && !std.json.encode(e).contains("ada")
 }

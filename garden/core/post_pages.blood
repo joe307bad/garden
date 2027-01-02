@@ -1,22 +1,27 @@
-/// The pages of posts: the timeline, a post, and a preview, which is the post with what may be private marked in it. They need
-/// no script. The server writes them when somebody asks, so each is as new as the last post.
+/// The pages of posts: the list, a post, and a preview, which is the post with what may be private marked in it. They need no
+/// script of their own. The server writes them when somebody asks, so each is as new as the last post, into a page that the
+/// site's build wrote (`site/main.blood`): header, style sheet and the light and dark button are the site's own.
 namespace garden.core
 
-/// How many posts a page of the timeline has.
+/// How many posts a page of the list has.
 pub const A_PAGE: u64 = 20
 
-/// What posts and previews look like besides `STYLE`.
-pub const POST_STYLE: str = """
-.preview { max-width: 52rem; margin: 1.25rem auto 0; padding: .75rem 1.25rem; border: 2px dashed var(--bad); border-radius: .5rem }
-.preview p { margin: .25rem 0 }
-mark { background: #ffd60a; color: #1c1c1e; padding: 0 .15em; border-radius: .2em; outline: 2px solid var(--bad) }
-.spot { position: relative; display: block }
-.spot svg { position: absolute; inset: 0; width: 100%; height: 100% }
-.spot rect { fill: #ffd60a33; stroke: #b3261e; stroke-width: 3; vector-effect: non-scaling-stroke }
-.decide { border-top: 2px solid var(--line); margin-top: 3rem }
-.pages { display: flex; gap: 1.5rem }
-.pages a { padding: .5rem 0 }
-"""
+/// The site's empty page, with marks where a title, who is signed in and the rest go.
+@derive(Eq, Show)
+pub struct Frame { pub html: str }
+pub const FRAME_TITLE: str = "@@title@@"
+pub const FRAME_WHO: str = "@@who@@"
+pub const FRAME_MAIN: str = "@@main@@"
+/// Whether a file is such a page: each mark is there, and only the title more than once.
+pub fn Frame.usable(f: Frame) -> bool { f.html.contains(FRAME_TITLE) && f.html.split(FRAME_WHO).len() == 2 && f.html.split(FRAME_MAIN).len() == 2 && (f.html.find(FRAME_WHO) ?? 0) < (f.html.find(FRAME_MAIN) ?? 0) }
+/// Cut apart first and then filled, so a mark that somebody wrote in a post stays what they wrote.
+fn Frame.filled(f: Frame, title: str, who: str, main: str) -> str {
+    let (a, b) = (f.html.find(FRAME_WHO) ?? f.html.len(), f.html.find(FRAME_MAIN) ?? f.html.len())
+    if b < a { return "" }
+    let name = escaped(title)
+    let (top, middle, end) = (f.html[..a].clone().replace(FRAME_TITLE, name), f.html[a + FRAME_WHO.len()..b].clone().replace(FRAME_TITLE, name), f.html[b + FRAME_MAIN.len()..].clone().replace(FRAME_TITLE, name))
+    "$top${if who == "" { "" } else { "<form class=\"top__me\" method=\"post\" action=\"/posts/sign-out\"><span>${escaped(who)}</span> <button type=\"submit\">Sign out</button></form>" }}$middle$main$end"
+}
 
 /// A text in an entry, as it stands in a page's HTML, is only ever marked between tags: an address stays what it is.
 fn marked(html: str, found: Vec<Mark>) -> str {
@@ -40,65 +45,67 @@ fn marked(html: str, found: Vec<Mark>) -> str {
     out
 }
 
-/// Only where a file is, so no address in a page leads anywhere else.
-fn by_line(e: Entry) -> str { if e.by == "" { time_of(e.posted) } else { "Published by ${escaped(e.by)} on ${time_of(e.posted)}" } }
+fn by_line(e: Entry) -> str { "${time_of(e.posted)}${if e.by == "" { "" } else { " · by ${escaped(e.by)}" }}" }
 
 fn first_picture(e: Entry) -> str { for m in e.media() { if !m.is_video() { return m.file.clone() } }; "" }
 
-fn bar(site: str) -> str { "<nav><a href=\"/posts\">${escaped(site)}</a></nav>\n" }
+/// A published post, for `who`.
+pub fn Entry.post_page(e: Entry, f: Frame, who: str) -> str { f.filled(e.title, who, e.main(by_line(e), "/posts/${e.id}/", [])) }
 
-/// A published post. `home` is where the site is, such as `https://garden.example.com`.
-pub fn Entry.post_page(e: Entry, site: str, home: str) -> str {
-    let at = "$home/posts/${e.id}"
-    let first = first_picture(e)
-    let more = "<meta property=\"og:type\" content=\"article\">\n<meta property=\"og:url\" content=\"${escaped(at)}\">\n<link rel=\"canonical\" href=\"${escaped(at)}\">\n${if first == "" { "" } else { "<meta property=\"og:image\" content=\"${escaped("$at/$first")}\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n" }}"
-    page(e.title, first_words(e.about), "/posts/", "${bar(site)}${e.main(by_line(e), "/posts/${e.id}/", [])}", more, site)
-}
-
-/// The timeline, newest first, a page at a time, the first being 1.
-pub fn posts_page(all: Vec<Entry>, site: str, home: str, number: u64) -> str {
-    let list = in_order(all)
+/// The list, newest first, a page at a time, the first being 1. `show` is `result`, `release` or anything else for all.
+pub fn posts_page(all: Vec<Entry>, f: Frame, who: str, number: u64, show: str) -> str {
+    let only = if show == "result" || show == "release" { show.clone() } else { "" }
+    let list: Vec<Entry> = []
+    for e in in_order(all) { if only == "" || e.kind == only { list.push(e.clone()) } }
     let of = std.num.max(1, (list.len() + A_PAGE - 1) / A_PAGE)
     let n = std.num.min(std.num.max(1, number), of)
-    let body = "<nav><a href=\"/\">Garden</a></nav>\n<main>\n<h1>${escaped(site)}</h1>\n"
-    body.push(if list.is_empty() { "<p>Nothing is published yet.</p>\n" } else { "<ol class=\"timeline\" reversed>\n" })
+    let body = "<h1>Results and releases</h1>\n<p class=\"lede\">What was finished and what went out, with the tests that prove it. Newest first.</p>\n<nav class=\"filters\" aria-label=\"Show\">"
+    for (kind, words) in [("", "All"), ("result", "Results"), ("release", "Releases")] { body.push("<a href=\"/posts${if kind == "" { "" } else { "?show=$kind" }}\"${if kind == only { " aria-current=\"true\"" } else { "" }}>$words</a>") }
+    body.push("<a class=\"publish\" href=\"/docs/posts/\">How to publish</a></nav>\n")
+    if list.is_empty() { body.push("<p>${if only == "" { "Nothing is published yet." } else if only == "release" { "No release is published yet." } else { "No result is published yet." }}</p>\n") }
     for i in (n - 1) * A_PAGE..std.num.min(list.len(), n * A_PAGE) {
         let e = list[i].clone()
         let first = first_picture(e)
-        body.push("<li id=\"${e.id}\">\n<p class=\"kind\">${kind_name(e)}${if e.app == "" { "" } else { " · ${escaped(e.app)}" }} · ${by_line(e)}</p>\n<h2><a href=\"/posts/${e.id}\">${escaped(e.title)}</a></h2>\n")
+        body.push("<article class=\"entry${if first == "" { "" } else { " entry--shot" }}\" id=\"${e.id}\">\n<p class=\"byline\">${kind_sign(e)}${if e.app == "" { "" } else { "${escaped(e.app)} · " }}${by_line(e)}</p>\n<h2><a href=\"/posts/${e.id}\">${escaped(e.title)}</a></h2>\n")
         if first_words(e.about) != "" { body.push("<p>${escaped(first_words(e.about))}</p>\n") }
-        if e.score() != "" { body.push("<p class=\"note\">${e.score()}.</p>\n") }
-        if first != "" { body.push("<a class=\"first\" href=\"/posts/${e.id}\" tabindex=\"-1\" aria-hidden=\"true\"><img loading=\"lazy\" src=\"/posts/${e.id}/$first\" alt=\"\"></a>\n") }
-        body.push("</li>\n")
+        if e.score() != "" { body.push("<p class=\"${if e.all_passed() { "score" } else { "score score--not" }}\">${escaped(e.score())}</p>\n") }
+        if first != "" { body.push("<a class=\"entry__shot\" href=\"/posts/${e.id}\" tabindex=\"-1\" aria-hidden=\"true\"><img loading=\"lazy\" src=\"/posts/${e.id}/$first\" alt=\"\"></a>\n") }
+        body.push("</article>\n")
     }
-    if !list.is_empty() { body.push("</ol>\n") }
-    if of > 1 { body.push("<p class=\"pages\">${if n > 1 { "<a href=\"/posts?page=${n - 1}\">Newer</a>" } else { "" }}${if n < of { "<a href=\"/posts?page=${n + 1}\">Older</a>" } else { "" }}</p>\n") }
-    body.push("</main>\n")
-    page("$site${if n > 1 { ", page $n" } else { "" }}", "What people show of their work, the newest first.", "/posts/", body, "<meta property=\"og:url\" content=\"${escaped("$home/posts")}\">\n")
+    if of > 1 {
+        let more = if only == "" { "" } else { "&amp;show=$only" }
+        body.push("<p class=\"pages\">${if n > 1 { "<a href=\"/posts?page=${n - 1}$more\">Newer</a>" } else { "" }}${if n < of { "<a href=\"/posts?page=${n + 1}$more\">Older</a>" } else { "" }}</p>\n")
+    }
+    f.filled("Results and releases", who, body)
 }
 
+/// What somebody sees who isn't signed in, at whatever address: whether there is anything isn't said. `to` is where they
+/// wanted to go, as it stands in an address.
+pub fn sign_in_page(f: Frame, to: str, why: str = "") -> str {
+    f.filled("Sign in", "", "<h1>Sign in to see results</h1>\n<p class=\"lede\">Results and releases are for people with a Garden account. You sign in on the page where you sign in to Garden.</p>\n${if why == "" { "" } else { "<p class=\"trouble\" role=\"alert\">${escaped(why)}</p>\n" }}<p><a class=\"button\" href=\"/posts/sign-in?to=${escaped(to)}\">Sign in</a></p>\n")
+}
+/// What somebody is told who can't go on.
+pub fn told_page(f: Frame, title: str, what: str, who: str = "") -> str { f.filled(title, who, "<h1>${escaped(title)}</h1>\n<p>${escaped(what)}</p>\n<p><a href=\"/posts\">All results and releases</a></p>\n") }
+
 /// The post as it will look, with every open mark in its text and on its pictures, and a list of them below it.
-pub fn Preview.page(p: Preview, site: str, known: Vec<str>) -> str {
+pub fn Preview.page(p: Preview, f: Frame, known: Vec<str>) -> str {
     let open = p.marks(known)
     let at = "/posts/preview/${p.id}/"
     let over: Vec<(str, str)> = []
-    for f in p.entry.files() {
+    for x in p.entry.files() {
         let drawn: str = ""
-        for m in open { if m.file == f && m.in_picture() && !(Media { file: f.clone() }).is_video() { drawn.push("<rect x=\"${m.x}\" y=\"${m.y}\" width=\"${m.w}\" height=\"${m.h}\"/>") } }
-        if drawn != "" { over.push((f.clone(), "<svg viewBox=\"0 0 10000 10000\" preserveAspectRatio=\"none\" aria-hidden=\"true\">$drawn</svg>")) }
+        for m in open { if m.file == x && m.in_picture() && !(Media { file: x.clone() }).is_video() { drawn.push("<rect x=\"${m.x}\" y=\"${m.y}\" width=\"${m.w}\" height=\"${m.h}\"/>") } }
+        if drawn != "" { over.push((x.clone(), "<svg viewBox=\"0 0 10000 10000\" preserveAspectRatio=\"none\" aria-hidden=\"true\">$drawn</svg>")) }
     }
-    let body = "<aside class=\"preview\">\n<p><strong>Preview. Nothing is published yet.</strong></p>\n<p>${if open.is_empty() { "Nothing in it is marked. Look at every picture and video yourself before you publish it." } else { "${open.len()} ${if open.len() == 1 { "mark has" } else { "marks have" }} to be decided in Garden before it can be published." }}</p>\n</aside>\n${bar(site)}"
+    let body = "<aside class=\"preview\">\n<p><strong>Preview. Nothing is published yet.</strong></p>\n<p>${if open.is_empty() { "Nothing in it is marked. Look at every picture and video yourself before you publish it." } else { "${open.len()} ${if open.len() == 1 { "mark has" } else { "marks have" }} to be decided in Garden before it can be published." }}</p>\n</aside>\n"
     body.push(marked(p.entry.main("Not published yet", at, over), open))
     if !open.is_empty() {
-        body.push("<section class=\"decide\">\n<main>\n<h2>To decide</h2>\n<ol>\n")
+        body.push("<section class=\"decide\">\n<h2>To decide</h2>\n<ol>\n")
         for m in open { body.push("<li><strong>${escaped(m.words())}</strong> ${escaped(m.place)}${if m.by == "" { "" } else { ", found by ${escaped(m.by)}" }}</li>\n") }
-        body.push("</ol>\n</main>\n</section>\n")
+        body.push("</ol>\n</section>\n")
     }
-    page("Preview: ${p.entry.title}", "A preview that isn't published.", "/posts/", body, "<meta name=\"robots\" content=\"noindex, nofollow\">\n")
+    f.filled("Preview: ${p.entry.title}", "", body)
 }
-
-/// What a page says to somebody who asks for something that isn't there, or that they may not see.
-pub fn nothing_here(site: str) -> str { page("Not here · $site", "", "/posts/", "${bar(site)}<main>\n<h1>There is nothing here</h1>\n<p>It was never published, or was taken down. <a href=\"/posts\">All posts</a></p>\n</main>\n") }
 
 /// A page without what a preview adds to it: what is left must be the post.
 fn without_marks(html: str) -> str {
@@ -106,39 +113,43 @@ fn without_marks(html: str) -> str {
     while true { let a = out.find("<svg") ?? break; let b = out.find("</svg>") ?? break; out = "${out[..a]}${out[b + 6..]}" }
     out
 }
-
-fn inner(html: str) -> str { let a = html.find("<h1>") ?? 0; html[a..html.find("</main>") ?? 0].clone() }
+const A_FRAME: str = "<title>@@title@@ · Garden</title><nav>@@who@@</nav><main>@@main@@</main>"
+fn a_frame() -> Frame { Frame { html: A_FRAME.clone() } }
+fn inner(html: str) -> str { let a = html.find("<h1>") ?? 0; html[a..html.find("</ul>\n</main>") ?? html.find("</ul>\n<section") ?? 0].clone() }
 
 test "a preview is the post with marks in it, and nothing else differs" {
     let p = a_preview()
     p.entry.about = "See [the log](https://build.example.com/log) at 203.0.113.7."
-    let shown = p.page("Posts", [])
+    let shown = p.page(a_frame(), [])
     assert shown.contains("<a class=\"spot\" href") && shown.contains("<mark>203.0.113.7</mark>") && shown.contains("<rect x=\"7000\" y=\"500\" width=\"2000\" height=\"300\"/>")
     // A link stays one, though its host is marked below.
     assert shown.contains("<a href=\"https://build.example.com/log\">") && shown.contains("Host name build.example.com")
-    p.entry.by = "Joe"
+    let post = p.entry.post_page(a_frame(), "joe")
+    assert inner(shown) != "" && without_marks(inner(shown)).replace("/posts/preview/p/", "/posts/card/").replace("Not published yet", time_of("")) == inner(post)
+    p.entry.by = "joe"
     p.entry.posted = "2027-01-01T10:00:00Z"
-    assert without_marks(inner(shown)).replace("/posts/preview/p/", "/posts/card/") == inner(p.entry.post_page("Posts", "https://x.example"))
-    assert p.entry.post_page("Posts", "https://x.example").contains("Published by Joe on <time datetime=\"2027-01-01T10:00:00Z\">1 January 2027</time>")
-    assert p.entry.post_page("Posts", "https://x.example").contains("og:image\" content=\"https://x.example/posts/card/picture-1.png\"")
+    assert p.entry.post_page(a_frame(), "ann").contains("<time datetime=\"2027-01-01T10:00:00Z\">1 January 2027</time> · by joe") && p.entry.post_page(a_frame(), "ann").contains("<span>ann</span>")
 }
 
-test "what people write stays text in every page, also where it is marked" {
+test "what people write stays text in every page, also where it is marked or is a mark of the frame" {
     let p = a_preview()
     p.entry.title = "<script>alert(1)</script> 203.0.113.7\" onload=\"x"
-    p.entry.about = "<img src=x onerror=alert(1)> and [x](javascript:alert(1))"
+    p.entry.about = "<img src=x onerror=alert(1)> and [x](javascript:alert(1)) @@who@@ @@main@@"
     p.entry.tests[0].name = "\"><b>"
     p.entry.by = "<i>Joe</i>"
     p.findings = [Finding { id: "f", says: "<u>look</u>", text: "<script>", by: "<b>" }]
-    for html in [p.page("Posts", []), p.entry.post_page("Posts", "https://x.example"), posts_page([p.entry.clone()], "Posts", "https://x.example", 1)] {
+    for html in [p.page(a_frame(), []), p.entry.post_page(a_frame(), "<i>"), posts_page([p.entry.clone()], a_frame(), "<i>", 1, ""), sign_in_page(a_frame(), "\"><b>", "<b>"), told_page(a_frame(), "<b>", "<i>")] {
         for bad in ["<script", "<img src=x", "href=\"javascript", "onload=\"x", "<b>", "<i>", "<u>"] { assert !html.contains(bad) }
     }
+    assert p.entry.post_page(a_frame(), "joe").contains("@@who@@ @@main@@") && a_frame().usable() && !(Frame { html: "@@main@@ @@who@@ @@title@@" }).usable() && !(Frame { html: "" }).usable()
 }
 
-test "the timeline has the newest first, in pages" {
+test "the list has the newest first, in pages, and can show one kind alone" {
     let all: Vec<Entry> = []
-    for i in 10..35 { let n: u64 = i; all.push(Entry { id: "post-$n", title: "Number $n", posted: "2027-01-01T10:${n}:00Z" }) }
-    let (one, two) = (posts_page(all, "Posts", "", 1), posts_page(all, "Posts", "", 2))
+    for i in 10..35 { let n: u64 = i; all.push(Entry { id: "post-$n", kind: if n == 20 { "release" } else { "result" }, title: "Number $n", posted: "2027-01-01T10:${n}:00Z" }) }
+    let (one, two) = (posts_page(all, a_frame(), "joe", 1, ""), posts_page(all, a_frame(), "joe", 2, ""))
     assert one.contains("Number 34") && !one.contains("Number 14<") && one.contains("page=2") && two.contains("Number 14<") && !two.contains("Older")
-    assert (one.find("Number 34") ?? 0) < (one.find("Number 33") ?? 0) && posts_page([], "Posts", "", 9).contains("Nothing is published")
+    assert (one.find("Number 34") ?? 0) < (one.find("Number 33") ?? 0) && posts_page([], a_frame(), "joe", 9, "").contains("Nothing is published")
+    let out = posts_page(all, a_frame(), "joe", 1, "release")
+    assert out.contains("Number 20") && !out.contains("Number 21") && out.contains("href=\"/posts?show=release\" aria-current") && posts_page(all, a_frame(), "joe", 1, "result").contains("page=2&amp;show=result")
 }

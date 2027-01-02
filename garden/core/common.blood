@@ -41,3 +41,6 @@ pub fn last_line(text: str) -> str { let last: str = ""; for l in text.split("\n
 fn need(v: toml.Value, key: str, at: str) -> str fails { Invalid } {
     match v.get_str(key) { .Some(s) => s, .None => fail Invalid { at: at.clone(), why: "needs a string `$key`" } }
 }
+
+/// The same with a capital letter at its start, for a sentence.
+pub fn capital(text: str) -> str { if text == "" || text.byte(0) >= 128 { text.clone() } else { "${text[..1].upper()}${text[1..]}" } }

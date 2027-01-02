@@ -1,16 +1,36 @@
 namespace garden.posts
 
-fn a_site(name: str) -> Site needs { std.sys.Fs } { let s = Site { folder: "target/posts-tests/$name", name: "Posts", home: "https://posts.example.com" }; std.sys.Fs.remove_tree(s.folder) ?? (); s }
+fn a_site(name: str) -> Site needs { std.sys.Fs } {
+    let s = Site { folder: "target/posts-tests/$name", name: "Posts", home: "https://posts.example.com", door: garden.core.Door { issuer: "https://login.example.com/realms/garden", client: "garden-posts" }, frame: garden.core.Frame { html: "<title>@@title@@</title>@@who@@<main>@@main@@</main>" } }
+    std.sys.Fs.remove_tree(s.folder) ?? ()
+    std.sys.Fs.make_dir_all("${s.folder}/keycloak") ?? ()
+    s
+}
+/// A Keycloak where somebody's login is their name. Who is in `out` is let in no more, and with `away` it doesn't answer.
+layer Made(folder: str): Doorman needs { std.sys.Fs } {
+    fn entered(code: str, verifier: str, back: str) -> Said { if std.sys.Fs.exists("$folder/away") ?? false { .Away("it is away") } else { let i = code.find(".") ?? return .Out
+        .In(Somebody { sub: "s-${code[..i]}", name: code[..i].clone(), refresh: code[..i].clone(), token: "t", nonce: code[i + 1..].clone() }) } }
+    fn again(refresh: str) -> Said { if std.sys.Fs.exists("$folder/away") ?? false { .Away("it is away") } else if refresh == "" || (std.sys.Fs.exists("$folder/out-$refresh") ?? false) { .Out } else { .In(Somebody { sub: "s-$refresh", name: refresh.clone(), refresh: refresh.clone() }) } }
+    fn leave(refresh: str) { std.sys.write_text("$folder/left-$refresh", "") ?? () }
+}
 fn ask(s: Site, method: http.Method, path: str, key: str = "", body: str = "", cookie: str = "", range: str = "") -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let q = path.find("?") ?? path.len()
     let bytes = std.bytes.of_str(body)
-    s.answer(method, path[..q].clone(), if q < path.len() { path[q + 1..].clone() } else { "" }, bytes.view_of(), (if key == "" { .None } else { .Some(key.clone()) }, if cookie == "" { .None } else { .Some(cookie.clone()) }, if range == "" { .None } else { .Some(range.clone()) }))
+    provide { Made("${s.folder}/keycloak") } { s.answer(method, path[..q].clone(), if q < path.len() { path[q + 1..].clone() } else { "" }, bytes.view_of(), (if key == "" { .None } else { .Some(key.clone()) }, if cookie == "" { .None } else { .Some(cookie.clone()) }, if range == "" { .None } else { .Some(range.clone()) })) }
 }
+/// As if Keycloak had been asked about everybody a while ago.
+fn later(s: Site) needs { std.sys.Fs, std.sys.Clock } fails { No } { let all = s.logins()?; for l in mut all { l.checked = 0 }; s.keep_logins(all)? }
+fn baked_in(r: http.Response) -> str { let c = r.header("Set-Cookie") ?? ""; c[..c.find(";") ?? 0].clone() }
+/// Somebody signs in with a browser, wanting to go to `to`. Answers their cookie and where they came out.
+fn browser(s: Site, name: str, to: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let r = ask(s, .Get, "/posts/sign-in?to=$to")
+    let (way, at) = (baked_in(r), after(r.header("Location") ?? "", "?"))
+    let b = ask(s, .Get, "/posts/signed-in?state=${asked(at, "state")}&code=$name.${asked(at, "nonce")}", "", "", way)
+    (baked_in(b), (b.header("Location") ?? "").clone())
+}
+fn after(text: str, mark: str) -> str { text[(text.find(mark) ?? 0) + 1..].clone() }
 fn text_of(r: http.Response) -> str { std.text.from_utf8_lossy(r.body.as_bytes()) }
-fn keys_for(s: Site, name: str) -> garden.core.PostKeys needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No, std.json.Bad } {
-    let code = s.allow(name)?
-    std.json.decode<garden.core.PostKeys>(text_of(ask(s, .Post, "/posts/api/sign-in", "", "{\"code\":\"$code\",\"device\":\"Mac\"}")))?
-}
+fn keys_for(s: Site, name: str) -> garden.core.PostKeys needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No, std.json.Bad } { std.json.decode<garden.core.PostKeys>(text_of(ask(s, .Post, "/posts/api/sign-in", "", "{\"login\":\"$name\",\"device\":\"Mac\"}")))? }
 fn a_picture() -> Vec<u8> fails { image.Error } { let i = image.Image { w: 40, h: 20, pixels: [] }; for n in 0..3200u64 { i.pixels.push(if n % 4 == 3 { 255 } else { (n % 7 * 30).to_u8() }) }; image.png_encode(i)? }
 const ENTRY: str = "{\"id\":\"card\",\"app\":\"Shop\",\"title\":\"Pay by card\",\"about\":\"It ran at 203.0.113.7.\",\"tests\":[{\"name\":\"A card is taken\",\"passed\":true,\"media\":[{\"file\":\"picture-1.png\",\"what\":\"The till\"}]}]}"
 /// A preview that is all there, with an address in its text and one in its picture.
@@ -20,55 +40,113 @@ fn a_preview(s: Site, key: str) -> garden.core.PreviewShown needs { std.sys.Fs, 
     std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, "/posts/api/previews/${p.preview.id}/picture-1.png", key, "{\"lines\":[{\"file\":\"\",\"text\":\"198.51.100.23\",\"x\":1000,\"y\":1000,\"w\":3000,\"h\":2000}]}")))?
 }
 
-test "a stranger reads what is published and can do nothing else" {
+test "whoever isn't signed in reads nothing and can do nothing, and isn't told whether anything is there" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("stranger")
-        let joe = keys_for(s, "Joe")?
+        let joe = keys_for(s, "joe")?
+        assert text_of(ask(s, .Post, "${ready(s, joe.key)?}/publish", joe.key, "{\"version\":3}")).contains("\"id\":\"card\"")
         let p = a_preview(s, joe.key)?.preview
         let id = p.id.clone()
-        for (method, path) in [(http.Method.Get, "/posts/api"), (.Post, "/posts/api/previews"), (.Get, "/posts/api/previews/$id"), (.Get, "/posts/api/previews/$id/picture-1.png"), (.Post, "/posts/api/previews/$id"), (.Post, "/posts/api/previews/$id/publish"), (.Delete, "/posts/api/previews/$id"), (.Delete, "/posts/api/posts/card")] {
+        for (method, path) in [(http.Method.Get, "/posts/api"), (.Post, "/posts/api/previews"), (.Get, "/posts/api/previews/$id"), (.Get, "/posts/api/previews/$id/picture-1.png"), (.Post, "/posts/api/previews/$id"), (.Post, "/posts/api/previews/$id/publish"), (.Delete, "/posts/api/previews/$id"), (.Delete, "/posts/api/posts/card"), (.Post, "/posts/api/posts/card/correct")] {
             for key in ["", "0123", sum("x")] { assert ask(s, method, path, key, "{\"version\":1}").status == 401 }
         }
-        // That a preview is there is no secret that slips out: every answer is the same.
-        for path in ["/posts/preview/$id", "/posts/preview/nobody", "/posts/preview/$id/picture-1.png", "/posts/open/$id"] { let r = ask(s, .Get, path); assert r.status == 404 && !text_of(r).contains("card") && (r.header("X-Robots-Tag") ?? "").contains("noindex") }
-        assert !text_of(ask(s, .Get, "/posts")).contains("card") && ask(s, .Get, "/posts/card").status == 404
-        // Nothing leads out of the folders.
-        for path in ["/posts/../people.json", "/posts/..%2fpeople.json", "/posts/card/../../people.json", "/posts/.new-card", "/posts/card/entry.json"] { assert ask(s, .Get, path).status == 404 }
-        assert ask(s, .Post, "/posts").status == 405 && ask(s, .Post, "/posts/api/sign-in", "", "{\"code\":\"guess\"}").status == 403
-        assert (ask(s, .Get, "/posts").header("Content-Security-Policy") ?? "").contains("default-src 'none'")
+        let (here, gone) = (ask(s, .Get, "/posts/card"), ask(s, .Get, "/posts/nobody"))
+        assert here.status == 401 && gone.status == 401 && text_of(here).replace("card", "") == text_of(gone).replace("nobody", "") && text_of(here).contains("href=\"/posts/sign-in?to=%2Fposts%2Fcard\"")
+        assert ask(s, .Get, "/posts").status == 401 && !text_of(ask(s, .Get, "/posts")).contains("Pay by card")
+        for path in ["/posts/card/picture-1.png", "/posts/card/picture-9.png", "/posts/nobody/picture-1.png"] { let r = ask(s, .Get, path); assert r.status == 401 && text_of(r) == "" }
+        for path in ["/posts/preview/$id", "/posts/preview/nobody", "/posts/preview/$id/picture-1.png", "/posts/open/$id"] { let r = ask(s, .Get, path); assert r.status == 404 && !text_of(r).contains("card") }
+        let (cookie, _) = browser(s, "ann", "/posts")
+        // Nothing leads out of the folders, also for somebody who is signed in.
+        for path in ["/posts/../people.json", "/posts/..%2fpeople.json", "/posts/card/../../people.json", "/posts/.new-card", "/posts/card/entry.json"] { assert ask(s, .Get, path, "", "", cookie).status == 404 }
+        let r = ask(s, .Get, "/posts/card/picture-1.png", "", "", cookie)
+        assert r.status == 200 && (r.header("Cache-Control") ?? "") == "private, no-store" && ask(s, .Get, "/posts/card", "", "", cookie).status == 200
+        assert ask(s, .Post, "/posts").status == 405 && ask(s, .Post, "/posts/api/sign-in", "", "{\"login\":\"\"}").status == 403
+        assert (ask(s, .Get, "/posts").header("Content-Security-Policy") ?? "").contains("form-action 'self' https://login.example.com")
+        // A key isn't a cookie, nor the other way round.
+        assert ask(s, .Get, "/posts", "", "", "__Host-garden=${joe.key}").status == 401 && ask(s, .Get, "/posts/api", after(cookie, "=")).status == 401
     }
 }
 
-test "a code works once, its keys are kept only as sums, and somebody taken off the list can do nothing at once" {
+test "signing in leads back to the page that was wanted, counts only in the browser where it began, and leads nowhere else" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let s = a_site("door")
+        let (cookie, to) = browser(s, "joe", "%2Fposts%2Fcard%3Fa%3Db")
+        assert to == "/posts/card?a=b" && cookie.starts_with("__Host-garden=") && text_of(ask(s, .Get, "/posts", "", "", cookie)).contains("<span>joe</span>")
+        let first = ask(s, .Get, "/posts/sign-in")
+        let at = after(first.header("Location") ?? "", "?")
+        for x in ["HttpOnly", "Secure", "SameSite=Lax"] { assert (first.header("Set-Cookie") ?? "").contains(x) }
+        assert (first.header("Location") ?? "").starts_with("https://login.example.com/realms/garden/protocol/openid-connect/auth?") && asked(at, "code_challenge_method") == "S256" && asked(at, "redirect_uri") == "https://posts.example.com/posts/signed-in"
+        // Somebody else's answer, in another browser or with another question, signs nobody in.
+        let answer = "/posts/signed-in?state=${asked(at, "state")}&code=eve.${asked(at, "nonce")}"
+        assert ask(s, .Get, answer).status == 400 && ask(s, .Get, answer, "", "", baked_in(ask(s, .Get, "/posts/sign-in"))).status == 400
+        assert ask(s, .Get, "/posts/signed-in?state=${asked(at, "state")}&code=eve.other", "", "", baked_in(first)).status == 403
+        assert ask(s, .Get, "/posts/signed-in?state=${asked(at, "state")}&error=access_denied", "", "", baked_in(first)).status == 403
+        for x in ["https://evil.example", "//evil.example", "/posts//evil.example", "/posts/../docs", "/posts\\evil", "/posts/sign-out", "/posts/x\r\ny", "/postsx", ""] { assert way_back(x) == "/posts" }
+        assert way_back("/posts?page=2&show=release") == "/posts?page=2&show=release"
+        let kept = "${std.sys.Fs.read_text("${s.folder}/logins.json")?}${std.sys.Fs.read_text("${s.folder}/people.json")?}"
+        assert !kept.contains(after(cookie, "="))
+        // Out here, and at Keycloak.
+        let r = ask(s, .Post, "/posts/sign-out", "", "", cookie)
+        assert r.status == 303 && (r.header("Location") ?? "").contains("/logout?client_id=garden-posts&post_logout_redirect_uri=https%3A%2F%2Fposts.example.com%2Fposts&id_token_hint=t") && ask(s, .Get, "/posts", "", "", cookie).status == 401 && (std.sys.Fs.exists("${s.folder}/keycloak/left-joe") ?? false)
+        assert ask(s, .Get, "/posts/sign-out", "", "", cookie).status == 303
+    }
+}
+
+test "whoever isn't let in any more has no access at once, by Keycloak or by the site's owner" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("people")
-        let code = s.allow("Joe")?
-        let (mine, agents, name) = s.sign_in(code.upper(), "Mac")?
-        assert name == "Joe" && ask(s, .Post, "/posts/api/sign-in", "", "{\"code\":\"$code\"}").status == 403
-        let kept = std.sys.Fs.read_text("${s.folder}/people.json")?
-        assert !kept.contains(mine) && !kept.contains(agents) && !kept.contains(code.replace("-", ""))
-        assert ask(s, .Get, "/posts/api", mine).status == 200 && text_of(ask(s, .Get, "/posts/api", agents)).contains("\"agent\":true")
-        let p = a_preview(s, mine)?.preview
-        let to = std.json.decode<Address>(text_of(ask(s, .Post, "/posts/api/previews/${p.id}/open", mine)))?.address
-        let path = to[25..].clone()
+        let (joe, ann) = (keys_for(s, "joe")?, keys_for(s, "ann")?)
+        let (cookie, _) = browser(s, "joe", "/posts")
+        let p = a_preview(s, joe.key)?.preview
+        let to = after(std.json.decode<Address>(text_of(ask(s, .Post, "/posts/api/previews/${p.id}/open", joe.key)))?.address[9..].clone(), "/")
         // Only looked at, it isn't used up.
-        assert ask(s, .Head, path).status == 404
-        let r = ask(s, .Get, path)
-        let cookie = r.header("Set-Cookie") ?? ""
-        assert r.status == 303 && cookie.contains("HttpOnly") && cookie.contains("Secure") && ask(s, .Get, path).status == 404
-        let had = cookie[..cookie.find(";") ?? 0].clone()
-        assert text_of(ask(s, .Get, "/posts/preview/${p.id}", "", "", had)).contains("<mark>203.0.113.7</mark>") && ask(s, .Get, "/posts/preview/${p.id}/picture-1.png", "", "", had).status == 200
-        let q = a_preview(s, mine)?.preview
-        assert ask(s, .Get, "/posts/preview/${q.id}", "", "", had).status == 404
-        s.forbid("Joe")?
-        assert ask(s, .Get, "/posts/api", mine).status == 401 && ask(s, .Get, "/posts/preview/${p.id}", "", "", had).status == 404
+        assert ask(s, .Head, "/$to").status == 404
+        let r = ask(s, .Get, "/$to")
+        let visit = baked_in(r)
+        assert r.status == 303 && (r.header("Set-Cookie") ?? "").contains("HttpOnly") && ask(s, .Get, "/$to").status == 404
+        assert text_of(ask(s, .Get, "/posts/preview/${p.id}", "", "", visit)).contains("<mark>203.0.113.7</mark>") && ask(s, .Get, "/posts/preview/${p.id}/picture-1.png", "", "", visit).status == 200
+        assert ask(s, .Get, "/posts/preview/${a_preview(s, joe.key)?.preview.id}", "", "", visit).status == 404
+        // Nobody is let in while nobody can say whether they may.
+        later(s)?
+        std.sys.write_text("${s.folder}/keycloak/away", "") ?? ()
+        assert ask(s, .Get, "/posts", "", "", cookie).status == 503 && ask(s, .Get, "/posts/api", joe.key).status == 503 && ask(s, .Get, "/posts/preview/${p.id}", "", "", visit).status == 503
+        std.sys.Fs.remove("${s.folder}/keycloak/away") ?? ()
+        assert ask(s, .Get, "/posts", "", "", cookie).status == 200 && text_of(ask(s, .Get, "/posts/api", joe.agent)).contains("\"agent\":true")
+        later(s)?
+        std.sys.write_text("${s.folder}/keycloak/out-joe", "") ?? ()
+        assert ask(s, .Get, "/posts", "", "", cookie).status == 401 && ask(s, .Get, "/posts/api", joe.key).status == 401 && ask(s, .Get, "/posts/api", joe.agent).status == 401 && ask(s, .Get, "/posts/preview/${p.id}", "", "", visit).status == 404
+        s.stop("ann")?
+        assert ask(s, .Get, "/posts/api", ann.key).status == 401 && ask(s, .Post, "/posts/api/sign-in", "", "{\"login\":\"ann\"}").status == 403 && browser(s, "ann", "/posts").1 == ""
+        s.resume("ann")?
+        assert ask(s, .Post, "/posts/api/sign-in", "", "{\"login\":\"ann\"}").status == 200
+    }
+}
+
+test "a preview and a post are their maker's alone, and two people never share an address" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
+        let s = a_site("theirs")
+        let (joe, ann) = (keys_for(s, "joe")?, keys_for(s, "ann")?)
+        let at = ready(s, joe.key)?
+        let id = after(at[15..].clone(), "/")
+        for (method, path) in [(http.Method.Get, "/posts/api/previews/$id"), (.Get, "/posts/api/previews/$id/picture-1.png"), (.Post, "/posts/api/previews/$id"), (.Post, "/posts/api/previews/$id/open"), (.Post, "/posts/api/previews/$id/publish"), (.Delete, "/posts/api/previews/$id")] { assert ask(s, method, path, ann.key, "{\"version\":1,\"do\":\"review\"}").status == 404 }
+        assert !text_of(ask(s, .Get, "/posts/api", ann.key)).contains(id)
+        assert ask(s, .Post, "/posts/api/previews/$id/publish", joe.key, "{\"version\":3}").status == 200
+        assert ask(s, .Delete, "/posts/api/posts/card", ann.key).status == 403 && ask(s, .Post, "/posts/api/posts/card/correct", ann.key).status == 403 && ask(s, .Delete, "/posts/api/posts/card", joe.agent).status == 403
+        let all = std.json.decode<garden.core.AllPosts>(text_of(ask(s, .Get, "/posts/api", ann.key)))?
+        assert all.posts.len() == 1 && all.mine.is_empty() && std.json.decode<garden.core.AllPosts>(text_of(ask(s, .Get, "/posts/api", joe.key)))?.mine == ["card"]
+        // Ann has a ticket of the same name.
+        let hers = after(ready(s, ann.key)?[15..].clone(), "/")
+        assert s.preview(hers)?.entry.id.starts_with("card-") && s.preview(hers)?.corrects == ""
+        assert ask(s, .Post, "/posts/api/previews/$hers/publish", ann.key, "{\"version\":3}").status == 200 && s.posts().len() == 2 && s.post("card")?.by == "joe"
+        assert ask(s, .Delete, "/posts/api/posts/card", joe.key).status == 204 && s.posts().len() == 1
     }
 }
 
 test "a post is published only once everything is decided and looked through, and its files have nothing that was covered" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("publish")
-        let joe = keys_for(s, "Joe")?
+        let joe = keys_for(s, "joe")?
+        let (seen, _) = browser(s, "ann", "/posts")
         let x = a_preview(s, joe.key)?
         let (at, id) = ("/posts/api/previews/${x.preview.id}", x.preview.id.clone())
         assert x.marks.len() == 2 && ask(s, .Post, "$at/publish", joe.key, "{\"version\":1}").status == 409
@@ -81,35 +159,35 @@ test "a post is published only once everything is decided and looked through, an
         x = std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, at, joe.agent, "{\"do\":\"cover\",\"version\":2,\"mark\":\"${x.marks[0].id}\"}")))?
         assert x.marks.is_empty() && x.blocked.contains("nobody has looked") && std.sys.Fs.read("${s.folder}/previews/$id/picture-1.png")? != before
         x = std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, at, joe.agent, "{\"do\":\"review\",\"version\":3,\"findings\":[{\"id\":\"\",\"says\":\"A name\",\"text\":\"till\"}]}")))?
-        assert x.marks.len() == 1 && x.marks[0].by == "Joe's agent" && ask(s, .Post, "$at/publish", joe.key, "{\"version\":3}").status == 409
+        assert x.marks.len() == 1 && x.marks[0].by == "joe's agent" && ask(s, .Post, "$at/publish", joe.key, "{\"version\":3}").status == 409
         x = std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, at, joe.key, "{\"do\":\"fine\",\"version\":3,\"mark\":\"${x.marks[0].id}\"}")))?
         assert ask(s, .Post, "$at/publish", joe.agent, "{\"version\":3}").status == 403 && ask(s, .Post, at, joe.agent, "{\"do\":\"allow\",\"version\":3}").status == 403
         assert ask(s, .Post, at, joe.key, "{\"do\":\"allow\",\"version\":3}").status == 200
         let covered_now = std.sys.Fs.read("${s.folder}/previews/$id/picture-1.png")?
         assert ask(s, .Post, "$at/publish", joe.agent, "{\"version\":3}").status == 200
-        let html = text_of(ask(s, .Get, "/posts/card"))
-        assert html.contains("It ran at [hidden].") && !html.contains("203.0.113.7") && !html.contains("<mark>") && html.contains("Published by Joe&#39;s agent on")
-        let picture = ask(s, .Get, "/posts/card/picture-1.png")
+        let html = text_of(ask(s, .Get, "/posts/card", "", "", seen))
+        assert html.contains("It ran at [hidden].") && !html.contains("203.0.113.7") && !html.contains("<mark>") && html.contains("by joe&#39;s agent")
+        let picture = ask(s, .Get, "/posts/card/picture-1.png", "", "", seen)
         assert picture.body.as_bytes() == covered_now.view_of() && picture.content_type == "image/png"
-        assert ask(s, .Get, "/posts/card/picture-1.png", "", "", "", "bytes=0-9").body.len() == 10 && ask(s, .Get, "/posts/card/picture-1.png", "", "", "", "bytes=999999-").status == 416
-        assert text_of(ask(s, .Get, "/posts")).contains("Pay by card") && ask(s, .Get, at, joe.key).status == 404
+        assert ask(s, .Get, "/posts/card/picture-1.png", "", "", seen, "bytes=0-9").body.len() == 10 && ask(s, .Get, "/posts/card/picture-1.png", "", "", seen, "bytes=999999-").status == 416
+        assert text_of(ask(s, .Get, "/posts", "", "", seen)).contains("Pay by card") && ask(s, .Get, at, joe.key).status == 404
         // A correction keeps its place and its address, and what was left out of it goes.
         let y = std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, "/posts/api/posts/card/correct", joe.key)))?
         let to = "/posts/api/previews/${y.preview.id}"
         assert y.marks.is_empty()
         assert ask(s, .Post, to, joe.key, "{\"do\":\"leave\",\"version\":1,\"file\":\"picture-1.png\"}").status == 200
-        assert ask(s, .Post, to, joe.key, "{\"do\":\"review\",\"version\":2}").status == 200 && ask(s, .Get, "/posts/card/picture-1.png").status == 200
+        assert ask(s, .Post, to, joe.key, "{\"do\":\"review\",\"version\":2}").status == 200 && ask(s, .Get, "/posts/card/picture-1.png", "", "", seen).status == 200
         assert ask(s, .Post, "$to/publish", joe.key, "{\"version\":2}").status == 200
-        assert ask(s, .Get, "/posts/card/picture-1.png").status == 404 && text_of(ask(s, .Get, "/posts/card")).contains("Corrected on")
+        assert ask(s, .Get, "/posts/card/picture-1.png", "", "", seen).status == 404 && text_of(ask(s, .Get, "/posts/card", "", "", seen)).contains("corrected on")
         assert ask(s, .Delete, "/posts/api/posts/card", joe.agent).status == 403 && ask(s, .Delete, "/posts/api/posts/card", joe.key).status == 204
-        assert ask(s, .Get, "/posts/card").status == 404 && !(std.sys.Fs.exists("${s.folder}/kept/card.json") ?? true)
+        assert ask(s, .Get, "/posts/card", "", "", seen).status == 404 && !(std.sys.Fs.exists("${s.folder}/kept/card.json") ?? true)
     }
 }
 
 test "a file comes in parts, and only one that the preview waits for" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("parts")
-        let joe = keys_for(s, "Joe")?
+        let joe = keys_for(s, "joe")?
         let p = std.json.decode<garden.core.PreviewShown>(text_of(ask(s, .Post, "/posts/api/previews", joe.key, "{\"entry\":$ENTRY}")))?
         let at = "/posts/api/previews/${p.preview.id}"
         assert ask(s, .Put, "$at/other.png?part=0&of=1", joe.key, "x").status == 409 && ask(s, .Put, "$at/picture-1.png?part=1&of=2", joe.key, "x").status == 409
@@ -127,7 +205,8 @@ fn said(s: Site, path: str, key: str, body: str) -> garden.core.PreviewShown nee
 test "an agent can't change what it was allowed to publish, nor be rid of a mark by covering a corner of it" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("leave")
-        let joe = keys_for(s, "Joe")?
+        let (seen, _) = browser(s, "ann", "/posts")
+        let joe = keys_for(s, "joe")?
         let x = a_preview(s, joe.key)?
         let at = "/posts/api/previews/${x.preview.id}"
         // The address in the picture is from 1000 to 4000 across and 1000 to 3000 down.
@@ -137,10 +216,10 @@ test "an agent can't change what it was allowed to publish, nor be rid of a mark
         x = said(s, at, joe.agent, "{\"do\":\"hide\",\"version\":3,\"mark\":\"${x.marks[0].id}\"}")?
         x = said(s, at, joe.key, "{\"do\":\"review\",\"version\":4}")?
         x = said(s, at, joe.key, "{\"do\":\"allow\",\"version\":4}")?
-        assert x.preview.allowed_by == "Joe"
+        assert x.preview.allowed_by == "joe"
         x = said(s, at, joe.agent, "{\"do\":\"text\",\"version\":4,\"place\":\"about\",\"text\":\"Something else\"}")?
         x = said(s, at, joe.agent, "{\"do\":\"review\",\"version\":5}")?
-        assert x.preview.allowed_by == "" && ask(s, .Post, "$at/publish", joe.agent, "{\"version\":5}").status == 403 && ask(s, .Get, "/posts/card").status == 404
+        assert x.preview.allowed_by == "" && ask(s, .Post, "$at/publish", joe.agent, "{\"version\":5}").status == 403 && ask(s, .Get, "/posts/card", "", "", seen).status == 404
     }
 }
 
@@ -153,17 +232,21 @@ fn ready(s: Site, key: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Ra
     at
 }
 
-test "what somebody else published in the meantime is never replaced" {
+test "what stands at an address is replaced only by a correction of that very post" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live } {
         let s = a_site("meantime")
-        let (joe, ann) = (keys_for(s, "Joe")?, keys_for(s, "Ann")?)
-        let (mine, hers) = (ready(s, joe.key)?, ready(s, ann.key)?)
-        assert ask(s, .Post, "$hers/publish", ann.key, "{\"version\":3}").status == 200
-        assert ask(s, .Post, "$mine/publish", joe.key, "{\"version\":3}").status == 409 && text_of(ask(s, .Get, "/posts/card")).contains("Published by Ann on")
+        let (joe, ann) = (keys_for(s, "joe")?, keys_for(s, "ann")?)
+        let (seen, _) = browser(s, "ann", "/posts")
+        // Both began before anything was there. Each gets a place.
+        let (mine, hers, again) = (ready(s, joe.key)?, ready(s, ann.key)?, ready(s, ann.key)?)
+        assert ask(s, .Post, "$hers/publish", ann.key, "{\"version\":3}").status == 200 && ask(s, .Post, "$mine/publish", joe.key, "{\"version\":3}").status == 200
+        assert s.posts().len() == 2 && text_of(ask(s, .Get, "/posts/card", "", "", seen)).contains("by ann")
+        // Her own second one began before the first was there, so it isn't a correction of it.
+        assert ask(s, .Post, "$again/publish", ann.key, "{\"version\":3}").status == 409
         // Nor does an old correction bring back what was taken down.
-        let y = said(s, "/posts/api/posts/card/correct", joe.key, "")?
+        let y = said(s, "/posts/api/posts/card/correct", ann.key, "")?
         let to = "/posts/api/previews/${y.preview.id}"
-        let _ = said(s, to, joe.key, "{\"do\":\"review\",\"version\":1}")?
-        assert ask(s, .Delete, "/posts/api/posts/card", ann.key).status == 204 && ask(s, .Post, "$to/publish", joe.key, "{\"version\":1}").status == 409 && ask(s, .Get, "/posts/card").status == 404
+        let _ = said(s, to, ann.key, "{\"do\":\"review\",\"version\":1}")?
+        assert ask(s, .Delete, "/posts/api/posts/card", ann.key).status == 204 && ask(s, .Post, "$to/publish", ann.key, "{\"version\":1}").status == 409 && ask(s, .Get, "/posts/card", "", "", seen).status == 404
     }
 }

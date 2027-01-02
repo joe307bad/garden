@@ -1,12 +1,14 @@
-"""Robot keywords for posts: .garden/plans/p83r8-post-results.md. A small shop with results, a posts server of its own on this
-Mac, people who press buttons in both apps, and agents with the real `garden mcp`. All that looks private is made up."""
-import base64, json, os, re, shutil, subprocess, tempfile, time, urllib.error, urllib.request
+"""Robot keywords for posts: .garden/plans/p83r8-post-results.md and y82a2-posts-on-garden-site.md. A small shop with results
+and a release, the site as `site/build.sh` makes it with a posts server behind it, a real Keycloak, people who press buttons in
+both apps and in Chrome, and agents with the real `garden mcp`. All that looks private is made up."""
+import base64, contextlib, functools, http.cookiejar, http.server, json, os, re, shutil, signal, sqlite3, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 
 from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 import device, screen, servers
+from browsing import Chrome
 from origins import Session
 
 DEED, PLACE = 47, 46  # garden/app/screens.blood
@@ -31,11 +33,72 @@ def words_in(path):
     return screen.run('swift', os.path.join(screen.HERE, 'words.swift'), path)
 
 
+class Front(http.server.ThreadingHTTPServer):
+    """Stands for the web server before a site: its files, and /posts from the posts server. With a `cookie` each page is asked
+    for as by somebody whose browser has that one."""
+    daemon_threads, allow_reuse_address = True, True
+
+    def __init__(self, folder, port=0):
+        self.behind, self.cookie, self.seen = None, '', []
+        front = self
+
+        class Answer(http.server.SimpleHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *_):
+                pass
+
+            def pass_on(self):
+                n = int(self.headers.get('Content-Length') or 0)
+                h = {k: v for k, v in self.headers.items() if k.lower() not in ('host', 'connection')}
+                if front.cookie:
+                    h['Cookie'] = front.cookie
+                r = urllib.request.Request('http://127.0.0.1:%d%s' % (front.behind, self.path), method=self.command, headers=h, data=self.rfile.read(n) if n or self.command in ('POST', 'PUT') else None)
+                try:
+                    a = urllib.request.build_opener(Stay).open(r, timeout=60)
+                except urllib.error.HTTPError as e:
+                    a = e
+                except OSError:
+                    return self.send_error(503)
+                with a:
+                    said = a.read()
+                    self.send_response(a.status)
+                    for k, v in a.headers.items():
+                        if k.lower() not in ('transfer-encoding', 'connection', 'content-length', 'server', 'date'):
+                            self.send_header(k, v)
+                    self.send_header('Content-Length', a.headers.get('Content-Length') or str(len(said)))
+                    self.end_headers()
+                    if self.command != 'HEAD':
+                        self.wfile.write(said)
+
+            def do_GET(self):
+                front.seen.append(self.path)
+                if re.match(r'/posts([/?]|$)', self.path):
+                    return self.pass_on()
+                super().do_GET() if self.command == 'GET' else super().do_HEAD()
+
+            do_HEAD = do_GET
+
+            def do_POST(self):
+                self.pass_on()
+
+            do_PUT = do_DELETE = do_POST
+
+        super().__init__(('127.0.0.1', port), functools.partial(Answer, directory=folder))
+        self.url = 'http://127.0.0.1:%d' % self.server_port
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
 @library(scope='SUITE')
 class posting:
     def __init__(self):
-        self.work = self.server = self.agent = self.port = None
-        self.devices = []
+        self.work = self.server = self.agent = self.port = self.front = self.signed = self.keycloak = self.chrome = None
+        self.devices, self.cookies = [], {}
 
     # --- the shop and the server
 
@@ -67,7 +130,7 @@ class posting:
         with open(os.path.join(self.shop, 'tests', 'shop.robot'), 'w') as f:
             f.write('*** Test Cases ***\nA card is taken\n    [Tags]    case:shop/sell/pay\n    Log    <img src="%s">    html=yes\n'
                     'The shelf is listed\n    [Tags]    case:shop/sell/list\n    Log    <img src="%s">    html=yes\n' % (till, shelf))
-        self._git('init', '-q', '.'), self._git('add', '.'), self._git('commit', '-qm', 'one')
+        self._git('init', '-q', '-b', 'main', '.'), self._git('add', '.'), self._git('commit', '-qm', 'one')
         a = Session(self.shop, self.db, 'joes-secret-mac')
         a.call('save_app', id='shop', name='The Shop', tests={'folder': 'tests'})
         a.call('save_scenario', app='shop', id='sell', name='Sell', cases=[{'id': 'pay', 'name': 'Somebody pays'}, {'id': 'list', 'name': 'The shelf is listed'}])
@@ -95,22 +158,85 @@ class posting:
         self.tickets = {t: re.search(r'\((\w+-%s)\)' % t, said)[1] for t in ('card', 'shelf')}
 
     @keyword
+    def add_a_release(self):
+        """A kiosk beside the shop, whose one merged ticket is in a release that was tested in a real run and is out."""
+        os.makedirs(os.path.join(self.shop, 'kiosk'))
+        with open(os.path.join(self.shop, 'kiosk', 'kiosk.robot'), 'w') as f:
+            f.write('*** Test Cases ***\nA card pays for the basket\n    [Tags]    case:kiosk/pay/card\n    Log    paid\n')
+        self._git('add', '.'), self._git('commit', '-qm', 'The kiosk opens')
+        a = Session(self.shop, self.db, 'joes-secret-mac')
+        a.call('save_app', id='kiosk', name='The Kiosk', tests={'folder': 'kiosk'})
+        a.call('save_scenario', app='kiosk', id='pay', name='Pay', cases=[{'id': 'card', 'name': 'A card pays for the basket'}])
+        t = re.search(r'Saved (\S+)', a.call('save_ticket', id='basket', name='A card pays for the basket', app='kiosk', criteria=['It pays'], cases=['kiosk/pay/card'], branch='main'))[1]
+        # As the Merged button in the app notes it, which has tests of its own.
+        with sqlite3.connect(self.db) as db:
+            db.execute("update tickets set ticket = json_set(ticket, '$.merged', strftime('%Y-%m-%dT%H:%M:%SZ')) where id = ?", (t,))
+            assert db.total_changes == 1, t
+        a.call('save_release', app='kiosk', version='1.0.0', agent='Claude', about='A card pays for the basket, and every payment has a **receipt**.')
+        said = a.call('start_run', app='kiosk', agent='Claude', release='1.0.0')
+        command = next(l for l in said.splitlines() if ' robot ' in l).strip()
+        subprocess.run(['sh', '-c', command], env=a.env, capture_output=True, text=True, timeout=120)
+        a.call('add_evidence', output=os.path.join(re.search(r"--outputdir '([^']*)'", said)[1], 'output.xml'))
+        a.call('end_run')
+        logger.info(a.call('release_out', app='kiosk', version='1.0.0', agent='Claude', links=['https://example.com/kiosk-1.0.0']))
+        a.end()
+
+    @keyword
+    def start_the_site(self, folder):
+        """The site's files as its build writes them, and a Keycloak that knows it, with Joe, Ann and Eve in it."""
+        self.site = folder
+        self.front, self.signed = Front(folder), Front(folder)
+        self.url, self.port = self.front.url, servers.free_port()
+        at = os.path.join(self.work, 'keycloak')
+        os.makedirs(at, exist_ok=True)
+        self.keycloak = servers.Keycloak(at)
+        self.keycloak.ready()
+        self.keycloak.admin('POST', '/clients', json.loads(self._run('posts', 'client', '--address', self.url)))
+        for name in ('joe', 'ann', 'eve'):
+            self.keycloak.person(name)
+
+    @keyword
     def serve_posts(self, name):
         """A server with nothing in it. Joe's device and his agent are signed in there."""
         self.stop_posts()
         self.data = os.path.join(self.work, 'site-' + name)
         shutil.rmtree(self.data, ignore_errors=True)
         shutil.rmtree(self.db + '.posts', ignore_errors=True)
-        self.port = servers.free_port()
-        self.url = 'http://127.0.0.1:%d' % self.port
+        self.cookies = {}
         self._serve()
-        self.line = self._run('posts', 'allow', 'Joe', '--data', self.data, '--address', self.url)
-        self._run('posts', 'join', self.line)
+        self.sign_this_machine_in('joe')
+        self.signed.cookie = self.cookie_of('joe')
         self.agent = Session(self.shop, self.db, 'joes-secret-mac')
 
     def _serve(self):
-        self.server = subprocess.Popen(['garden', 'posts', 'serve', '--data', self.data, '--address', self.url, '--port', str(self.port), '--inside', '--name', 'The shop, as it grows'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        servers.until('the posts server', lambda: self.get('/posts')[0] == 200)
+        self.front.behind = self.signed.behind = self.port
+        self.server = subprocess.Popen(['garden', 'posts', 'serve', '--data', self.data, '--address', self.url, '--login', self.keycloak.issuer, '--frame', os.path.join(self.site, 'posts', 'frame.html'), '--port', str(self.port), '--inside'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        servers.until('the posts server', lambda: self.get('/posts', who='')[0] == 401)
+
+    def sign_this_machine_in(self, name, db=None, machine='joes-secret-mac'):
+        """With `garden posts sign-in`, and a browser on the page that it prints."""
+        p = subprocess.Popen(['garden', 'posts', 'sign-in', self.url], env=dict(os.environ, GARDEN_DB=db or self.db, GARDEN_MACHINE=machine), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said = ''
+        for line in p.stdout:
+            said += line
+            page = re.search(r'https?://\S+user_code=\S+', line)
+            if page:
+                servers.sign_in_page(page[0], name, name)
+        assert p.wait(60) == 0 and 'Signed in at %s as %s.' % (self.url, name) in said, said
+        return said
+
+    def cookie_of(self, name):
+        """What a browser has once somebody signed in on the site: gone through Keycloak's own pages."""
+        if name not in self.cookies:
+            jar = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(secure_protocols=('https', 'http')))
+            o = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+            import html
+            page = servers.fetch(self.url + '/posts/sign-in?to=/posts', opener=o)
+            to = html.unescape(re.search(r'action="([^"]*)"', page)[1])
+            page = servers.fetch(to, urllib.parse.urlencode({'username': name, 'password': name}).encode(), opener=o)
+            assert '<span>%s</span>' % name in page, page[:600]
+            self.cookies[name] = next('%s=%s' % (c.name, c.value) for c in jar if c.name == 'garden')
+        return self.cookies[name]
 
     @keyword
     def stop_posts(self):
@@ -119,7 +245,9 @@ class posting:
         if self.server:
             self.server.kill()
             self.server.wait()
-        self.agent = self.server = None
+        if self.chrome:
+            self.chrome.close()
+        self.agent = self.server = self.chrome = None
         for d in self.devices:
             d.stop()
 
@@ -129,18 +257,19 @@ class posting:
         for d in self.devices:
             d.close()
         self.devices = []
+        if self.keycloak:
+            self.keycloak.stop()
 
-    def get(self, path, key='', cookie='', method='GET', body=None, **more):
-        """Asks the server, as a browser or anything else would. The number, the headers and the bytes."""
+    def get(self, path, key='', cookie='', method='GET', body=None, who='joe', **more):
+        """Asks the server, as a browser or anything else would: one where `who` is signed in, unless it has a key or a cookie of
+        its own. The number, the headers and the bytes."""
         h = {k.replace('_', '-'): v for k, v in more.items()}
+        cookie = cookie or (self.cookie_of(who) if who and not key and path.startswith('/posts') else '')
         if key:
             h['Authorization'] = 'Bearer ' + key
         if cookie:
             h['Cookie'] = cookie
         r = urllib.request.Request(path if path.startswith('http') else self.url + path, method=method, headers=h, data=json.dumps(body).encode() if body is not None else None)
-        class Stay(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *_):
-                return None
         try:
             with urllib.request.build_opener(Stay).open(r, timeout=20) as a:
                 return a.status, a.headers, a.read()
@@ -176,7 +305,7 @@ class posting:
 
     def _nothing_is_public(self):
         status, _, text = self.get('/posts')
-        assert status == 200 and b'href="/posts/' not in text.replace(b'href="/posts/style.css"', b''), text
+        assert status == 200 and b'Nothing is published yet' in text, text
         assert not os.path.isdir(self.data + '/posts') or os.listdir(self.data + '/posts') == []
 
     def _made(self, of='card', **more):
@@ -424,7 +553,7 @@ class posting:
             assert w.encode() not in public, w
         for f in ('video-1.mp4',):
             assert self.get('/posts/%s/%s' % (e['id'], f))[0] == 404
-        seen = self._chrome('%s/posts/%s' % (self.url, e['id']), 'posts-solved-published', height=1500)
+        seen = self._chrome('%s/posts/%s' % (self.signed.url, e['id']), 'posts-solved-published', height=1500)
         assert '[hidden]' in seen and IN_TEXT['IP address'] not in seen, seen
 
     @keyword
@@ -435,7 +564,7 @@ class posting:
         self._press(mac, '/p/' + id, 'post-ask', '%s 1' % id)
         servers.until('the question', lambda: self._preview(id)['preview']['asked'])
         said = self.agent.call('status')
-        assert 'Joe asks an agent to review' in said and id in said, said[-600:]
+        assert 'joe asks an agent to review' in said and id in said, said[-600:]
         self.agent.asked += 1
         self.agent._say('tools/call', id=self.agent.asked, params={'name': 'show_post', 'arguments': {'preview': id}})
         content = json.loads(next(self.agent.p.stdout))['result']['content']
@@ -450,9 +579,9 @@ class posting:
         n = len(self._preview(id)['marks'])
         said = self.agent.call('review_post', preview=id, version=1, findings=[{'says': 'The price of cards is a secret until spring', 'text': 'Pay by card'}, {'says': 'This is the real till', 'file': 'picture-1.png', 'x': 0, 'y': 0, 'w': 9000, 'h': 1500}])
         marks = self._preview(id)['marks']
-        assert len(marks) == n + 2 and [m['by'] for m in marks[-2:]] == ["Joe's agent"] * 2 and not self._preview(id)['preview']['asked'], marks
+        assert len(marks) == n + 2 and [m['by'] for m in marks[-2:]] == ["joe's agent"] * 2 and not self._preview(id)['preview']['asked'], marks
         self._open(mac, '/p/%s/m/%s' % (id, marks[-2]['id']))
-        self._shot(mac, 'posts-review-finding', 'The price of cards is a secret until spring', "found by Joe's agent", 'Hide It')
+        self._shot(mac, 'posts-review-finding', 'The price of cards is a secret until spring', "found by joe's agent", 'Hide It')
         phone = self._device('phone')
         self._open(phone, '/p/' + id)
         self._shot(phone, 'posts-review-iphone', '%d marks to decide about' % (n + 2))
@@ -495,10 +624,10 @@ class posting:
         first, second = self._clean('shelf'), self._clean('card')
         mac = self._device('mac')
         self._open(mac, '/p/' + first)
-        self._shot(mac, 'posts-publish-before', 'Ready to publish', 'Publish', 'Joe looked through it')
+        self._shot(mac, 'posts-publish-before', 'Ready to publish', 'Publish', 'joe looked through it')
         self._press(mac, '/p/' + first, 'post-publish', '%s %d' % (first, self._preview(first)['preview']['version']))
         servers.until('the post', lambda: len(self._all()['posts']) == 1)
-        self._shot(mac, 'posts-publish-after', 'Published by Joe on', 'Open the Post', 'Take Down')
+        self._shot(mac, 'posts-publish-after', 'Published by joe on', 'Open the Post', 'Take Down')
         v = self._preview(second)['preview']['version']
         ask = lambda: self.agent.call('publish_post', preview=second, version=v)
         try:
@@ -523,27 +652,24 @@ class posting:
         assert '/posts/' in ask()
         posts = self._all()['posts']
         day = time.strftime('%Y-%m-%d', time.gmtime())
-        assert [(p['by'], p['posted'][:10]) for p in posts] == [("Joe's agent", day), ('Joe', day)], posts
+        assert [(p['by'], p['posted'][:10]) for p in posts] == [("joe's agent", day), ('joe', day)], posts
         # What was allowed was that post alone.
         third = self._clean('shelf', title='Another')
         self._publish(third, agent=True, want=403)
-        seen = self._chrome(self.url + '/posts', 'posts-who-and-when')
-        assert "Joe's agent" in seen.replace('’', "'"), seen
+        seen = self._chrome(self.signed.url + '/posts', 'posts-who-and-when')
+        assert "joe's agent" in seen.replace('’', "'"), seen
 
     @keyword
-    def the_site_is_readable_without_scripts(self):
+    def posts_are_readable_without_scripts(self):
         id = self._clean('card')
         e = self._publish(id)
-        seen = self._chrome('%s/posts/%s' % (self.url, e['id']), 'posts-no-scripts', height=1800, scripts=False)
-        for w in ('People can pay by card', 'A new button, Pay by card', 'A card is taken', 'Published by Joe'):
+        seen = self._chrome('%s/posts/%s' % (self.signed.url, e['id']), 'posts-no-scripts', height=1800, scripts=False)
+        for w in ('People can pay by card', 'A new button, Pay by card', 'A card is taken', 'by joe'):
             assert w in seen, seen
+        # The one script is the site's own, for light and dark.
         status, head, text = self.get('/posts/' + e['id'])
-        text = text.decode()
-        assert '<script' not in text and status == 200
-        meta = dict(re.findall(r'<meta (?:property|name)="([^"]+)" content="([^"]*)"', text))
-        assert meta['og:title'] == 'People can pay by card' and meta['og:site_name'] == 'The shop, as it grows' and meta['og:image'] == '%s/posts/%s/picture-1.png' % (self.url, e['id']) and meta['og:url'] == '%s/posts/%s' % (self.url, e['id']), meta
-        status, head, image = self.get(meta['og:image'])
-        assert status == 200 and head['Content-Type'] == 'image/png' and image[:4] == b'\x89PNG'
+        scripts = re.findall(r'<script[^>]*>', text.decode())
+        assert status == 200 and len(scripts) == 1 and re.search(r'src="/assets/theme[^"]*[.]js"', scripts[0]), scripts
         # A video can be looked at from any moment, as Safari wants it.
         status, head, part = self.get('/posts/%s/video-1.mp4' % e['id'], Range='bytes=100-199')
         assert status == 206 and len(part) == 100 and head['Content-Range'].startswith('bytes 100-199/'), head
@@ -552,32 +678,23 @@ class posting:
         # What somebody writes stays words, whatever it looks like.
         id = self._clean('shelf', title='<script>alert(1)</script>', about='<img src=x onerror=alert(1)> [click](javascript:alert(1))')
         text = self.get('/posts/' + self._publish(id)['id'])[2].decode()
-        assert '<script' not in text and '<img src=x' not in text and 'href="javascript' not in text, text
+        assert text.count('<script') == 1 and '<script>alert' not in text and '<img src=x' not in text and 'href="javascript' not in text, text
 
     @keyword
     def a_refresh_shows_the_newest_of_everybody(self):
         self._publish(self._clean('shelf'))
-        one = self._chrome(self.url + '/posts', 'posts-newest-1')
+        one = self._chrome(self.signed.url + '/posts', 'posts-newest-1')
         assert 'People can pay' not in one
-        # Ann publishes too, from a device of her own.
-        ann = os.path.join(self.work, 'ann', 'garden.db')
-        shutil.rmtree(os.path.dirname(ann), ignore_errors=True)
-        shutil.copytree(os.path.dirname(self.db), os.path.dirname(ann), ignore=shutil.ignore_patterns('*.posts', 'robot', 'runs'))
-        self._run('posts', 'join', self._run('posts', 'allow', 'Ann', '--data', self.data), db=ann)
-        hers = Session(self.shop, ann, 'anns-mac')
-        joe, self.agent, mine, self.db = self.agent, hers, self.db, ann
-        try:
+        # Ann publishes too, from a device of their own.
+        with self.at_anns():
             self._publish(self._clean('card'))
-        finally:
-            hers.end()
-            self.agent, self.db = joe, mine
         # The same page, asked for again: nothing was built and nothing was started anew.
         text = self.get('/posts')[2].decode()
-        posts = text.split('<li id=')[1:]
-        assert [('People can pay by card' in p, 'by Ann' in p, 'by Joe' in p) for p in posts] == [(True, True, False), (False, False, True)], text
-        seen = self._chrome(self.url + '/posts', 'posts-newest-2')
+        posts = text.split('<article ')[1:]
+        assert [('People can pay by card' in p, 'by ann' in p, 'by joe' in p) for p in posts] == [(True, True, False), (False, False, True)], text
+        seen = self._chrome(self.signed.url + '/posts', 'posts-newest-2')
         assert seen.index('People can pay by card') < seen.index('See what is on the shelf'), seen
-        assert 'no-cache' in self.get('/posts')[1]['Cache-Control']
+        assert 'no-store' in self.get('/posts')[1]['Cache-Control']
 
     @keyword
     def a_post_is_corrected_and_taken_down(self):
@@ -585,7 +702,7 @@ class posting:
         e = self._publish(self._clean('card'))
         at, mac = '/posts/' + e['id'], self._device('mac')
         self._open(mac, '/o/' + e['id'])
-        self._shot(mac, 'posts-correct-mac', 'Correct It', 'Take Down', 'Published by Joe')
+        self._shot(mac, 'posts-correct-mac', 'Correct It', 'Take Down', 'Published by joe')
         self._press(mac, '/o/' + e['id'], 'post-correct', e['id'])
         id = servers.until('the correction', lambda: [p for p in self._all()['previews'] if p['preview']['corrects'] == e['id']])[0]['preview']['id']
         assert self._preview(id)['marks'] == [], 'what was decided before is asked again'
@@ -606,31 +723,403 @@ class posting:
         left = [os.path.join(d, f) for d, _, files in os.walk(self.data) for f in files if e['id'] in d or e['id'] in f]
         assert left == [], left
 
+    @contextlib.contextmanager
+    def at_anns(self):
+        """Ann's own machine, signed in there, for as long as this lasts."""
+        db = os.path.join(self.work, 'ann', 'garden.db')
+        if not os.path.exists(db + '.posts/site.json') or self._keys(db)['home'] != self.url or self.get('/posts/api', self._keys(db)['key'])[0] != 200:
+            shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+            shutil.copytree(os.path.dirname(self.db), os.path.dirname(db), ignore=shutil.ignore_patterns('*.posts', 'robot', 'runs'))
+            self.sign_this_machine_in('ann', db, 'anns-mac')
+        mine, self.db, joe, self.agent = self.db, db, self.agent, Session(self.shop, db, 'anns-mac')
+        try:
+            yield self._keys()
+        finally:
+            self.agent.end()
+            self.db, self.agent = mine, joe
+
     @keyword
-    def only_who_was_let_in_publishes(self):
-        """A code works once. Somebody who was taken off the list, or never was on it, is refused by the server itself."""
-        said = self._run('posts', 'join', self.line, db=os.path.join(self.work, 'eve.db'), ok=False)
-        assert "isn't known here, was used" in said, said
+    def only_who_is_let_in_publishes(self):
+        """Without a login, with one that was made up, and with that of somebody whom the site's owner stopped, the server
+        itself refuses."""
+        said = self._run('posts', 'list', db=os.path.join(self.work, 'eve.db'), ok=False)
         id = self._clean('shelf')
-        for key in ('', 'eve' * 20):
+        for key in ('', 'eve' * 20, 'e' * 64):
             for path, body in (('previews/%s/publish' % id, {'version': 1}), ('previews', {'entry': {'id': 'eve', 'title': 'Hello'}}), ('previews/' + id, {'do': 'allow', 'version': 1}), ('posts/x/correct', {})):
-                assert self.get('/posts/api/' + path, key, method='POST', body=body)[0] == 401, path
-        had = self._keys()
+                assert self.get('/posts/api/' + path, key, method='POST', body=body, who='')[0] == 401, path
+        # A login that Keycloak didn't give to this site is none.
+        assert self.get('/posts/api/sign-in', method='POST', body={'login': 'made up', 'device': 'eves-mac'}, who='')[0] == 403
+        had, cookie = self._keys(), self.cookie_of('joe')
         people = self._run('posts', 'people', '--data', self.data)
-        kept = open(self.data + '/people.json').read()
-        assert had['key'] not in kept and had['agent'] not in kept, 'the server keeps the keys themselves'
+        for f in ('people.json', 'logins.json'):
+            kept = open(os.path.join(self.data, f)).read()
+            assert not [k for k in (had['key'], had['agent'], cookie.split('=')[1]) if k in kept], 'the server keeps the keys themselves'
+            assert oct(os.stat(os.path.join(self.data, f)).st_mode)[-2:] == '00', f
         assert oct(os.stat(self.db + '.posts').st_mode)[-3:] == '700'
         # An app that was open all along, with the preview ready on its screen.
         mac = self._device('mac')
         self._run('posts', 'list', db=mac.db)
-        gone = self._run('posts', 'remove', 'Joe', '--data', self.data)
+        gone = self._run('posts', 'stop', 'joe', '--data', self.data)
         for k in ('key', 'agent'):
             assert self.get('/posts/api', had[k])[0] == 401
             assert self.get('/posts/api/previews/%s/publish' % id, had[k], method='POST', body={'version': 1})[0] == 401
-        self._nothing_is_public()
+        assert self.get('/posts', cookie=cookie)[0] == 401
+        assert b'Nothing is published yet' in self.get('/posts', who='ann')[2]
         mac.start(ROOT + '/p/' + id, '%d %d %d' % (mac.least, DEED, mark_of('post-publish\n%s 1\n' % id)))
-        self._shot(mac, 'posts-people-refused', 'may no longer publish')
-        servers.picture('Who may publish', [('garden posts people', people), ('garden posts remove Joe', gone), ('The same code again: garden posts join', said)], 'posts-people')
+        self._shot(mac, 'posts-people-refused', 'signed in here any more')
+        assert b'Nothing is published yet' in self.get('/posts', who='ann')[2]
+        # Keycloak still knows them. The site doesn't let them in until its owner does.
+        self.cookies.pop('joe')
+        try:
+            self.sign_this_machine_in('joe', os.path.join(self.work, 'again.db'))
+        except AssertionError as e:
+            again = str(e)
+        else:
+            raise AssertionError('somebody who was stopped signed in again')
+        assert 'stopped' in again, again
+        self._run('posts', 'resume', 'joe', '--data', self.data)
+        self.sign_this_machine_in('joe')
+        self._publish(id)
+        servers.picture('Who may publish', [('garden posts people', people), ('garden posts stop joe', gone), ('Signing in again', again.strip().splitlines()[-1]), ('Who never signed in', said)], 'posts-people')
+
+    @keyword
+    def nothing_can_be_read_without_signing_in(self):
+        """Every address of the posts, and of what isn't there, gives a stranger the same page; the rest of the site stays open."""
+        e = self._publish(self._clean('card'))
+        id = self._made('shelf')
+        at = '/posts/' + e['id']
+        inside = [('/posts', b'People can pay by card'), (at, b'A card is taken'), (at + '/picture-1.png', b'PNG'), (at + '/video-1.mp4', b'ftyp')]
+        for path, has in inside:
+            status, head, text = self.get(path)
+            assert status == 200 and has in text and head['Cache-Control'] == 'private, no-store', path
+        pages = ['/posts', '/posts?page=2', '/posts?show=release', at, '/posts/nothing', '/posts/frame.html', '/posts/' + 'a' * 300]
+        files = [at + '/picture-1.png', at + '/video-1.mp4', at + '/entry.json', '/posts/nothing/picture-1.png', at + '/../' + e['id'] + '/picture-1.png', at + '/%2e%2e/people.json']
+        for cookie in ('', 'garden=' + 'a' * 64, '__Host-garden=' + self.cookie_of('joe').split('=')[1], 'garden_preview=' + 'b' * 64):
+            looks = set()
+            for path in pages + files:
+                for method in ('GET', 'HEAD'):
+                    status, head, text = self.get(path, cookie=cookie, method=method, who='')
+                    assert status in (401, 404) and not [w for w in (b'card', b'shelf', b'joe', b'PNG', b'ftyp') if w in re.sub(rb'to=[^"]*', b'', text)], (path, status, text[-500:])
+                    if method == 'GET' and path in pages:
+                        looks.add((status, re.sub(rb'to=[^"]*', b'', text)))
+            assert len(looks) == 1, 'an address says whether something is there'
+        assert self.get('/posts/preview/' + id)[0] == 404, 'a preview can be read without the visit that Garden begins'
+        assert self.get('/posts/api', who='')[0] == 401
+        for path in ('/', '/docs/', '/docs/posts/', '/blog/'):
+            status, _, text = self.get(path, who='')
+            assert status == 200 and b'People can pay' not in text, path
+        self.chrome = Chrome()
+        self.chrome.go(self.url + at)
+        assert 'Sign in to see results' in self.chrome.words() and 'card' not in self.chrome.words()
+        self._seen('posts-closed')
+
+    def _seen(self, name, whole=True):
+        self.chrome.shot(os.path.join(BuiltIn().get_variable_value('${OUTPUT DIR}'), name + '.png'), whole)
+        logger.info('<img src="%s.png" width="%d">' % (name, 300 if self.chrome.width < 600 else 900), html=True)
+
+    def _enter(self, name):
+        """Keycloak's own page, as somebody fills it in."""
+        servers.until('Keycloak\'s page', lambda: self.chrome.js('!!document.querySelector("#username")'))
+        assert self.chrome.where().startswith(self.keycloak.base), self.chrome.where()
+        self.chrome.type('#username', name), self.chrome.type('#password', name)
+        self.chrome.press('#kc-login')
+
+    def _at(self, path, *words):
+        def there():
+            c = self.chrome.ready()
+            return c.where() == self.url + path and all(w in c.words() for w in words)
+        servers.until('%s with %s' % (path, words), there)
+
+    @keyword
+    def somebody_signs_in_and_out_on_the_site(self):
+        """In Chrome: to the post that they wanted, and out again, here and at Keycloak. And whoever isn't let in any more."""
+        e = self._publish(self._clean('card'))
+        at = '/posts/' + e['id']
+        self.chrome = c = Chrome()
+        c.go(self.url + at).press('Sign in')
+        self._enter('ann')
+        self._at(at, 'People can pay by card', 'ann')
+        self._seen('posts-signed-in')
+        mine = {x['name']: x for x in c.ask('Network.getCookies')['cookies']}['garden']
+        assert mine['httpOnly'] and mine['sameSite'] == 'Lax' and mine['value'] not in open(self.data + '/logins.json').read(), mine
+        c.press('Results')
+        self._at('/posts', 'Results and releases', 'People can pay by card')
+        c.press('Sign out')
+        self._at('/posts', 'Sign in to see results')
+        assert self.get(at, cookie='garden=' + mine['value'], who='')[0] == 401, 'the old cookie still lets somebody in'
+        # Keycloak forgot the browser too: it asks again.
+        c.press('Sign in')
+        self._enter('eve')
+        self._at('/posts', 'People can pay by card', 'eve')
+        # Where somebody is led on to after signing in is a page of the posts, whatever the address says.
+        for bad in ('https://evil.example', '//evil.example', '/docs/', '/posts/../docs/', '/posts/sign-out'):
+            _, head, _ = self.get('/posts/sign-in?to=' + urllib.parse.quote(bad, safe=''), who='eve')
+            assert head['Location'] == '/posts', (bad, head['Location'])
+        # A sign-in that began in another browser isn't taken.
+        status, head, _ = self.get('/posts/sign-in?to=/posts', who='')
+        state = urllib.parse.parse_qs(urllib.parse.urlsplit(head['Location']).query)['state'][0]
+        assert status == 303 and self.get('/posts/signed-in?state=%s&code=x' % state, who='')[0] == 400
+        # Somebody takes Eve's account away in Keycloak.
+        user = json.loads(self.keycloak.admin('GET', '/users?username=eve&exact=true'))[0]
+        self.keycloak.admin('PUT', '/users/' + user['id'], dict(user, enabled=False))
+        try:
+            servers.until('Eve to be out', lambda: 'Sign in to see results' in c.go(self.url + at).words(), seconds=10)
+            self._seen('posts-not-any-more')
+            c.press('Sign in')
+            servers.until('Keycloak\'s page', lambda: c.ready().where().startswith(self.keycloak.base))
+        finally:
+            self.keycloak.admin('PUT', '/users/' + user['id'], dict(user, enabled=True))
+        # While Keycloak can't be asked, nobody is let in, and nobody is signed out.
+        joe = self.cookie_of('joe')
+        servers.until('Joe to be in', lambda: self.get('/posts')[0] == 200)
+        os.killpg(self.keycloak.p.pid, signal.SIGSTOP)
+        try:
+            time.sleep(6)
+            status, _, text = self.get('/posts', cookie=joe)
+            assert status == 503 and b'People can pay' not in text, (status, text)
+        finally:
+            os.killpg(self.keycloak.p.pid, signal.SIGCONT)
+        servers.until('Joe to be in again', lambda: self.get('/posts', cookie=joe)[0] == 200)
+
+    @keyword
+    def somebody_signs_in_and_publishes_from(self, kind):
+        """In the app, with the page that it opens in a browser, and then a post from there: no code, and nothing that the
+        site's owner has to do."""
+        name = 'ann' if kind == 'mac' else 'eve'
+        d = self._device(kind)
+        shutil.rmtree(d.db + '.posts', ignore_errors=True)
+        d.start(ROOT)
+        self._shot(d, 'posts-%s-sign-in-1' % kind, 'Results and Releases', 'Sign In')
+        d.start(ROOT, '%d %d %d' % (d.least + 1500, DEED, mark_of('post-join\n\n')), self.url)
+        waits = d.db + '.posts/waiting.json'
+        page = json.loads(servers.until('the page to sign in on', lambda: open(waits).read(), 60))['page']
+        self._shot(d, 'posts-%s-sign-in-2' % kind, 'Sign in on the page', 'Stop Waiting')
+        assert page.startswith(self.keycloak.base), page
+        servers.sign_in_page(page, name, name)
+        servers.until('the app being signed in', lambda: os.path.exists(d.db + '.posts/site.json') and not os.path.exists(waits), 60)
+        if kind == 'phone':  # somebody comes back from Safari
+            d.start(ROOT)
+        self._shot(d, 'posts-%s-sign-in-3' % kind, 'signed in as ' + name, 'Previews')
+        mine, self.db = self.db, d.db
+        try:
+            of = self.tickets['shelf']
+            d.start('track/' + of, '%d %d %d' % (d.least + 1500, PLACE, mark_of('%s/new/%s' % (ROOT, of))) + ', %d %d %d' % (d.least + 1500, DEED, mark_of('post-promote\n%s\n' % of)))
+            id = servers.until('the preview', lambda: [p for p in self._all()['previews'] if p['preview']['ready']], 90)[0]['preview']['id']
+            for m in self._preview(id)['marks']:
+                self._do(id, 'fine', mark=m['id'])
+            self._press(d, '/p/' + id, 'post-review', '%s %d' % (id, self._preview(id)['preview']['version']))
+            servers.until('that it was looked through', lambda: self._preview(id)['preview']['reviewed'])
+            self._press(d, '/p/' + id, 'post-publish', '%s %d' % (id, self._preview(id)['preview']['version']))
+            servers.until('the post', lambda: [p for p in self._all()['posts'] if p['by'] == name], 60)
+            self._shot(d, 'posts-%s-sign-in-4' % kind, 'Published by %s on' % name)
+        finally:
+            self.db = mine
+        assert ('by ' + name).encode() in self.get('/posts')[2]
+        d.stop()
+
+    @keyword
+    def results_and_releases_are_one_list(self):
+        """Newest first, each with who, when, which application and which of the two it is. Somebody else's new one is there
+        when the page is asked for again."""
+        self._publish(self._clean('card'))
+        self.chrome = c = Chrome()
+        c.go(self.signed.url + '/posts')
+        assert 'Kiosk' not in c.words()
+        with self.at_anns():
+            self._publish(self._clean('release:kiosk/1.0.0'))
+        self._publish(self._clean('shelf'))
+        c.go(self.signed.url + '/posts')
+        day = '%d %s' % (time.gmtime().tm_mday, time.strftime('%B %Y', time.gmtime()))
+        seen = json.loads(c.js('JSON.stringify([...document.querySelectorAll("article")].map(a => a.innerText))'))
+        logger.info('\n\n'.join(seen))
+        for text, words in zip(seen, (('Result', 'The Shop', 'by joe', 'See what is on the shelf'), ('Release', 'The Kiosk', 'by ann', '1.0.0'), ('Result', 'The Shop', 'by joe', 'People can pay by card'))):
+            assert not [w for w in words + (day,) if w.lower() not in text.lower()], (words, day, text)
+        assert len(seen) == 3
+        self._seen('posts-list-computer')
+        for show, has, lacks in (('Releases', 'The Kiosk', 'People can pay'), ('Results', 'People can pay', 'The Kiosk')):
+            c.press('.filters a[href$="%s"]' % show.lower()[:-1]), c.ready()
+            assert has in c.words() and lacks not in c.words() and c.js('document.querySelector(".filters [aria-current]").innerText') == show, c.words()
+        c.like(390, 844)
+        c.go(self.signed.url + '/posts')
+        self._seen('posts-list-phone')
+
+    @keyword
+    def posts_look_like_the_site(self):
+        """The list, a result and a release beside a page of the docs: the same header with the same links, the same letters and
+        colours from the same file, in light and in dark, as wide as a phone, a tablet and a computer."""
+        result, release = self._publish(self._clean('card')), self._publish(self._clean('release:kiosk/1.0.0'))
+        pages = ['/posts', '/posts/' + result['id'], '/posts/' + release['id']]
+        self.chrome = c = Chrome()
+        look = """(() => {
+          const s = (q, ...ps) => { const e = document.querySelector(q); if (!e) return q + ' is missing'; const g = getComputedStyle(e); return ps.map(p => p + ' ' + g[p]).join('; ') };
+          const box = q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' ') };
+          return JSON.stringify({
+            files: [...document.querySelectorAll('link[rel=stylesheet], script[src]')].map(e => e.getAttribute('href') || e.getAttribute('src')),
+            links: [...document.querySelectorAll('header nav a')].map(e => e.innerText + ' ' + e.getAttribute('href')).slice(0, 4),
+            body: s('body', 'fontFamily', 'fontSize', 'color', 'backgroundColor', 'lineHeight'), header: s('header', 'backgroundColor', 'color', 'fontFamily', 'position', 'height'), link: s('header nav a', 'color', 'fontSize', 'fontWeight'),
+            h1: s('h1', 'fontFamily', 'color', 'fontWeight'), brand: box('.brand'), button: s('.theme', 'color', 'width', 'height'), footer: s('footer', 'color', 'fontSize', 'backgroundColor')}) })()"""
+        for width in (390, 820, 1280):
+            for dark in (False, True):
+                c.like(width, 900, dark)
+                want = json.loads(c.go(self.signed.url + '/docs/').js(look))
+                for p in pages:
+                    got = json.loads(c.go(self.signed.url + p).js(look))
+                    if width == 390:  # with the name of who is signed in, a phone's header has a second line
+                        got.update({k: want[k] for k in ('header', 'brand')})
+                    assert got == want, (p, width, dark, {k: (got[k], want[k]) for k in want if got[k] != want[k]})
+                    wide = c.js('document.documentElement.scrollWidth')
+                    assert wide <= width, '%s is %d wide on %d' % (p, wide, width)
+                    assert c.js('[...document.images].every(i => i.naturalWidth > 0)'), 'a picture doesn\'t show: ' + p
+                    small = c.js('JSON.stringify([...document.querySelectorAll("main nav a, main .pages a, main h2 a, .downloads a")].filter(a => a.getBoundingClientRect().height < 24).map(a => a.innerText))')
+                    assert small == '[]', (p, small)
+                    if width != 820:
+                        self._seen('posts-look-%s-%s-%s' % (('list', 'result', 'release')[pages.index(p)], 'phone' if width == 390 else 'computer', 'dark' if dark else 'light'))
+        # The button for light and dark is the site's: what somebody chose on a page of the docs holds here too.
+        c.like(1280, 900, False)
+        c.go(self.signed.url + '/docs/').press('.theme')
+        light = c.js('getComputedStyle(document.body).backgroundColor')
+        c.go(self.signed.url + '/posts')
+        assert c.js('document.documentElement.dataset.theme') == 'dark' and c.js('getComputedStyle(document.body).backgroundColor') == light
+        c.press('.theme')
+        assert c.js('document.documentElement.dataset.theme') == 'light' and c.js('getComputedStyle(document.body).backgroundColor') != light
+        # A film plays, also where a browser asks for it in parts.
+        c.go(self.signed.url + pages[1])
+        c.js('(async () => { const v = document.querySelector("video"); v.muted = true; await v.play(); for (let n = 0; n < 50 && !(v.currentTime > 0.2); n++) await new Promise(r => setTimeout(r, 100)); if (!(v.currentTime > 0.2)) throw new Error("no film") })()')
+
+    @keyword
+    def a_release_is_posted_from(self, kind):
+        """From the page of a release that is out, with its version, its notes and its downloads, through the same preview."""
+        d = self._device(kind)
+        first = '%d %d %d' % (d.least + 1500, PLACE, mark_of('%s/new/release:kiosk/1.0.0' % ROOT))
+        page = 'releases/kiosk/1.0.0'
+        d.start(page)
+        self._shot(d, 'posts-release-%s-1' % kind, 'The Kiosk 1.0.0', 'Promote to Post')
+        before = len(self._all()['previews'])
+        d.start(page, first + ', %d %d %d' % (d.least + 1500, DEED, mark_of('post-promote\nrelease:kiosk/1.0.0\n')))
+        x = servers.until('the preview', lambda: len(self._all()['previews']) > before and self._all()['previews'][0]['preview']['ready'] and self._all()['previews'][0], 90)
+        self._shot(d, 'posts-release-%s-2' % kind, 'Kiosk', 'Open the Preview')
+        e, id = x['preview']['entry'], x['preview']['id']
+        logger.info(json.dumps(e, indent=1))
+        assert e['kind'] == 'release' and e['version'] == '1.0.0' and 'receipt' in e['about'] and '1 of 1 tests passed' in e['summary'] and [l['url'] for l in e['downloads']] == ['https://example.com/kiosk-1.0.0'], e
+        self._nothing_is_public()
+        self._publish(id, want=409)
+        self._do(id, 'review')
+        d.stop()
+        return id
+
+    @keyword
+    def the_release_can_be_read(self, id):
+        for m in self._preview(id)['marks']:
+            self._do(id, 'fine', mark=m['id'])
+        self._do(id, 'review')
+        e = self._publish(id)
+        seen = self._chrome('%s/posts/%s' % (self.signed.url, e['id']), 'posts-release-published')
+        for w in ('1.0.0', 'The Kiosk', 'receipt', 'by joe', 'Release'):
+            assert w in seen, seen
+        text = self.get('/posts/' + e['id'])[2].decode()
+        assert 'href="https://example.com/kiosk-1.0.0"' in text and '<strong>receipt</strong>' in text and '1 of 1 tests passed' in text, text
+
+    @keyword
+    def nothing_is_published_unchecked(self):
+        """A result and a release, each with something private in its text: refused while a mark is open, while nobody has looked
+        through it, and after a change."""
+        for of in ('card', 'release:kiosk/1.0.0'):
+            id = self._made(of, about='It ran at 203.0.113.7.')
+            marks = self._preview(id)['marks']
+            assert [m for m in marks if m['text'] == '203.0.113.7'], marks
+            self._publish(id, want=409), self._publish(id, agent=True, want=403)
+            mac = self._device('mac')
+            self._open(mac, '/p/' + id)
+            self._shot(mac, 'posts-unchecked-' + of.split(':')[0], 'to decide about', '203.0.113.7')
+            self._do(id, 'hide', mark=next(m for m in marks if m['text'] == '203.0.113.7')['id'])
+            for m in self._preview(id)['marks']:
+                self._do(id, 'fine', mark=m['id'])
+            said = self._publish(id, want=409)['error']
+            assert 'nobody has looked' in said, said
+            self._do(id, 'review')
+            self._do(id, 'text', place='title', text='Changed after that')
+            self._publish(id, want=409)
+            self._nothing_is_public()
+            self._do(id, 'review')
+            e = self._publish(id)
+            assert b'203.0.113.7' not in self.get('/posts/' + e['id'])[2]
+            self.get('/posts/api/posts/' + e['id'], self._keys()['key'], method='DELETE')
+
+    @keyword
+    def people_change_only_their_own(self):
+        """Ann, signed in like Joe, can read Joe's post and do nothing to it, nor see what Joe prepares. The site's owner can
+        take anything down and stop somebody."""
+        joes, more = self._publish(self._clean('card')), self._clean('shelf')
+        at = '/posts/' + joes['id']
+        text = self.get(at)[2]
+        with self.at_anns() as ann:
+            assert joes['id'] in [p['id'] for p in self._all()['posts']] and self._all()['mine'] == [] and self._all()['previews'] == [], self._all()
+            for k in ('key', 'agent'):
+                assert self.get('/posts/api/posts/%s/correct' % joes['id'], ann[k], method='POST', body={})[0] == 403
+                assert self.get('/posts/api/posts/' + joes['id'], ann[k], method='DELETE')[0] == 403
+                for path, method, body in (('', 'GET', None), ('', 'POST', {'do': 'review', 'version': 1}), ('', 'DELETE', None), ('/open', 'POST', {}), ('/publish', 'POST', {'version': 1}), ('/picture-1.png', 'GET', None)):
+                    assert self.get('/posts/api/previews/%s%s' % (more, path), ann[k], method=method, body=body)[0] == 404, (path, method)
+            # The same ticket from Ann is a post of Ann's own, beside Joe's.
+            anns = self._publish(self._clean('card', title='Cards, says Ann'))
+            assert anns['id'] != joes['id'] and self._all()['mine'] == [anns['id']]
+            mac = self._device('mac')
+            self._open(mac, '/o/' + joes['id'])
+            self._shot(mac, 'posts-not-ones-own', 'Published by joe', 'Open the Post')
+            words = words_in(os.path.join(BuiltIn().get_variable_value('${OUTPUT DIR}'), 'posts-not-ones-own.png'))
+            assert 'Take Down' not in words and 'Correct It' not in words, words
+            # A button pressed all the same is refused, and says so.
+            self._press(mac, '/o/' + joes['id'], 'post-down', joes['id'])
+            time.sleep(3)
+            # Their own they can correct and take down.
+            id = json.loads(self.get('/posts/api/posts/%s/correct' % anns['id'], ann['key'], method='POST', body={})[2])['preview']['id']
+            self._do(id, 'text', place='title', text='Cards, says Ann again'), self._do(id, 'review'), self._publish(id)
+            assert b'says Ann again' in self.get('/posts/' + anns['id'])[2]
+        assert self.get(at)[2] == text, 'somebody else changed it'
+        down = self._run('posts', 'down', anns['id'], '--data', self.data)
+        assert self.get('/posts/' + anns['id'])[0] == 404 and not os.path.exists(os.path.join(self.data, 'posts', anns['id']))
+        stop = self._run('posts', 'stop', 'ann', '--data', self.data)
+        for k in ('key', 'agent'):
+            assert self.get('/posts/api/previews', ann[k], method='POST', body={'entry': {'id': 'ann', 'title': 'Hello'}})[0] == 401
+        self._run('posts', 'resume', 'ann', '--data', self.data)
+        servers.picture('What the site\'s owner can do', [('garden posts down', down), ('garden posts stop ann', stop)], 'posts-owner')
+
+    @keyword
+    def garden_site_is_gone(self):
+        """What it could do is in the list: results and releases, corrected at their address and taken down. Its tests are those
+        of the posts."""
+        said = self._run('site', 'list', ok=False)
+        helps = self._run('help')
+        assert 'garden posts' in helps and 'garden site' not in helps, helps
+        docs = os.path.join(BuiltIn().get_variable_value('${ROOT}'), 'site', 'content')
+        for d, _, files in os.walk(docs):
+            for f in files:
+                with open(os.path.join(d, f)) as x:
+                    assert '`garden site' not in x.read(), f
+        assert self.get('/docs/results-site/', who='')[0] == 404 and self.get('/docs/posts/', who='')[0] == 200
+        self.chrome = Chrome()
+        self.chrome.go(self.url + '/docs/posts/')
+        self._seen('posts-docs')
+        logger.info(said)
+
+    @keyword
+    def what_a_deploy_needs_is_written_down(self):
+        """Every step and what it costs, for the person who decides. Nothing here deploys."""
+        root = BuiltIn().get_variable_value('${ROOT}')
+        read = lambda f: open(os.path.join(root, f)).read()
+        steps, fly = read('site/fly/results/README.md'), read('site/fly/results/fly.toml')
+        for w in ('garden posts client --address https://garden.joebad.com', 'POSTS_LOGIN', 'sh site/try.sh', 'sh site/deploy.sh', 'posts stop', 'a month', 'snapshot'):
+            assert w in steps, w
+        size, memory = re.search(r'initial_size = "(\w+)"', fly)[1], re.search(r'memory = "(\d+)mb"', fly)[1]
+        assert '1 GB' in steps and size == '1gb' and memory + ' MB' in steps, (size, memory)
+        # Until somebody fills in where people sign in, a deploy is the site alone: no disk, no link, no dollar more.
+        assert 'POSTS_LOGIN = ""' in fly and 'mounts' not in read('site/fly/fly.toml') and '256mb' in read('site/fly/fly.toml')
+        alone = os.path.join(self.work, 'site-alone')
+        screen.run('target/site-build', alone, cwd=root)
+        assert 'href="/posts"' not in open(alone + '/index.html').read() and 'href="/posts"' in open(self.site + '/index.html').read()
+        for d, _, files in os.walk(os.path.join(root, '.github')):
+            for f in files:
+                assert 'flyctl' not in read(os.path.join(d, f)), 'a workflow would deploy it'
+        servers.picture('Before results go online', [('site/fly/results/README.md', re.sub(r'(?m)^#+ ', '', steps)[:1800])], 'posts-deploy')
 
     @keyword
     def posts_outlive_the_server(self):
@@ -651,32 +1140,29 @@ class posting:
         assert len(self._all()['posts']) == 2
 
     @keyword
-    def the_site_is_deployed_again(self, repo, commit):
-        """The site of garden.joebad.com at a commit, in the image that Fly runs, on this Mac alone: every address it had gives
-        what it gave, and a post is there after a new image has taken the old one's place. Nothing is deployed anywhere."""
-        at, here = os.path.join(self.work, 'site-repo'), BuiltIn().get_variable_value('${ROOT}')
-        if not os.path.isdir(at):
-            screen.run('git', 'clone', '-q', repo, at, timeout=300)
-        screen.run('git', '-C', at, 'fetch', '-q', 'origin')
+    def the_site_is_deployed_again(self, before):
+        """The image that Fly would run, on this Mac alone: every address of the site at the commit `before` gives what it gave,
+        and a post is there after a new image has taken the old one's place. Nothing is deployed anywhere."""
+        here, at, old = BuiltIn().get_variable_value('${ROOT}'), os.path.join(self.work, 'site-repo'), os.path.join(self.work, 'site-before')
+        shutil.rmtree(at, ignore_errors=True)
+        screen.run('git', 'clone', '-q', here, at, timeout=300)
+        screen.run('git', '-C', at, 'checkout', '-q', before)
+        screen.run('sh', '-c', 'cd "$0" && blood pkg fetch && blood build site.main -o target/site-before && target/site-before "$1"', at, old, timeout=900)
+        had = sorted(os.path.relpath(os.path.join(d, f), old) for d, _, files in os.walk(old) for f in files if f.endswith('.html') and f != '404.html')
         cpu = 'aarch64' if os.uname().machine == 'arm64' else 'x86_64'
         screen.run('sh', os.path.join(here, 'garden', 'linux.sh'), cpu, timeout=1200)
-        linux = os.path.join(here, 'target', 'linux', 'garden-' + cpu)
-        try_ = os.path.join(at, 'site', 'try.sh')
-        old = os.path.join(self.work, 'site-before')
-        # The site as it was before it had posts: what it gave at every address.
-        screen.run('git', '-C', at, 'checkout', '-q', commit + '~1')
-        screen.run('sh', '-c', 'cd "$0" && blood pkg fetch && blood build site.main -o target/site-before && target/site-before "$1"', at, old, timeout=900)
-        before = sorted(os.path.relpath(os.path.join(d, f), old) for d, _, files in os.walk(old) for f in files if f.endswith('.html') and f != '404.html')
-        screen.run('git', '-C', at, 'checkout', '-q', commit)
-        port = servers.free_port()
+        linux, try_ = os.path.join(here, 'target', 'linux', 'garden-' + cpu), os.path.join(here, 'site', 'try.sh')
         self.stop_posts()
-        self.url = 'http://127.0.0.1:%d' % port
+        front, self.url = self.url, 'http://127.0.0.1:%d' % servers.free_port()
+        self.cookies = {}
+        port = self.url.rsplit(':', 1)[1]
         screen.run('sh', try_, 'done')
         try:
             screen.run('sh', try_, port, linux, timeout=900)
-            servers.until('the site', lambda: self.get('/posts')[0] == 200)
+            servers.until('the site', lambda: self.get('/posts', who='')[0] == 401, 60)
+            servers.until('its Keycloak', lambda: self.get('http://127.0.0.1:%d/realms/garden' % (int(port) + 1))[0] == 200, 180)
             shutil.rmtree(self.db + '.posts', ignore_errors=True)
-            self._run('posts', 'join', screen.run('docker', 'exec', 'garden-site-try', 'posts', 'allow', 'Joe').strip())
+            self.sign_this_machine_in('joe')
             self.agent = Session(self.shop, self.db, 'joes-secret-mac')
             e = self._publish(self._clean('card'))
             post = '/posts/' + e['id']
@@ -684,25 +1170,26 @@ class posting:
             image = screen.run('docker', 'inspect', '-f', '{{.Id}}', 'garden-site-try')
             screen.run('sh', try_, port, linux, timeout=900)
             assert screen.run('docker', 'inspect', '-f', '{{.Id}}', 'garden-site-try') != image
-            servers.until('the site after it', lambda: self.get('/posts')[0] == 200)
+            servers.until('the site after it', lambda: self.get('/posts')[0] == 200, 60)
             assert [self.get(a)[2] for a in ('/posts', post, post + '/picture-1.png', post + '/video-1.mp4')] == kept
-            now = os.path.join(at, 'target', 'site-dist')
-            assert len(before) > 15, before
-            for f in before:
+            now = os.path.join(here, 'target', 'site-dist')
+            assert len(had) > 15, had
+            for f in had:
                 route = '/' + re.sub('index.html$', '', f)
-                status, head, text = self.get(route)
+                status, head, text = self.get(route, who='')
                 assert status == 200 and text == open(os.path.join(now, f), 'rb').read(), route
                 assert "script-src 'self'" in head['Content-Security-Policy'] and "media-src" not in head['Content-Security-Policy'], route
                 # The words are those of before, with one link more above them.
-                words = lambda b: re.sub(r'\s+', ' ', re.sub('<[^>]*>', ' ', b.decode())).replace(' Posts GitHub', ' GitHub')
-                if route not in ('/docs/development/', '/docs/') and not route.startswith('/docs/'):
+                words = lambda b: re.sub(r'\s+', ' ', re.sub('<[^>]*>', ' ', b.decode())).replace(' Results GitHub', ' GitHub')
+                if not route.startswith('/docs/'):
                     assert words(text) == words(open(os.path.join(old, f), 'rb').read()), route
-            assert self.get('/nothing')[0] == 404
-            self._chrome(self.url + '/', 'posts-front-page', height=900)
-            self._chrome(self.url + post, 'posts-after-deploy', height=1400)
-            # Without its posts the rest of the site is as it was.
-            screen.run('docker', 'exec', 'garden-site-try', 'sh', '-c', 'rm /usr/local/bin/garden; pkill garden; true')
-            servers.until('the posts being away', lambda: self.get('/posts')[0] == 503)
-            assert self.get('/')[0] == 200 and self.get('/docs/')[0] == 200
+            assert self.get('/nothing')[0] == 404 and self.get('/posts/frame.html', who='')[0] == 401
+            said = screen.run('docker', 'exec', 'garden-site-try', 'posts', 'people')
+            assert 'joe: ' in said, said
+            self.chrome = Chrome()
+            self.chrome.go(self.url + post)
+            self._seen('posts-deployed-closed')
         finally:
+            self.stop_posts()
             screen.run('sh', try_, 'done')
+            self.url = front
