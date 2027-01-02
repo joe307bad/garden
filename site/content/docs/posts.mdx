@@ -41,7 +41,7 @@ An agent on your Mac can make a preview, change it and review it. It can't say t
 
 ## Run such a site
 
-`garden posts serve` is one program and a folder. It fills a page that this site's build writes, so posts look like the rest of the site. People sign in at a Keycloak, such as the one that [`garden setup`](/docs/host/) makes. It has to have an `https` address that readers can reach.
+`garden posts serve` is one program and a folder. The folder holds people's logins and previews, so it makes one that only its own user can read, and starts with no other. Keep a copy of it as you keep a password. It fills a page that this site's build writes, so posts look like the rest of the site. People sign in at a Keycloak, such as the one that [`garden setup`](/docs/host/) makes. It has to have an `https` address that readers can reach.
 
 1. Tell Keycloak about the site. This prints a file; import it in Keycloak's admin pages, in the realm `garden`, under **Clients, Import client**:
 

@@ -52,7 +52,8 @@ pub struct AllPosts { pub name: str, pub agent: bool = false, pub site: str = ""
 @derive(Eq, Show, std.Json)
 pub struct Door { pub issuer: str, pub client: str }
 /// The name by which Keycloak knows the site at this address. Each site has one of its own, and a device asks for a login only
-/// with that: so no site gets a login that is good at another one, or at a team's server.
+/// with that: so a site can't ask for a login that is good at another one, or at a team's server. It could still lead somebody
+/// on to another site's page for signing in, which is why that page names its site, and Garden says where the page has to be.
 pub fn posts_client(home: str) -> str {
     let from = (home.find("://") ?? return "garden-posts") + 3
     let host = home[from..].clone()
@@ -93,6 +94,9 @@ fn Entry.captions(e: Entry) -> Vec<(str, str, str)> {
     out
 }
 
+/// The host in an address, as people compare it.
+pub fn web_host(address: str) -> str { let rest = address[(address.find("://") ?? return address.clone()) + 3..].clone(); rest[..rest.find("/") ?? rest.len()].clone() }
+
 /// The texts of an entry that people read, with the name of each place, its words for people, and what it says.
 pub fn Entry.texts(e: Entry) -> Vec<(str, str, str)> {
     let out: Vec<(str, str, str)> = [("title", "in the title", e.title.clone()), ("about", "in the text", e.about.clone()), ("app", "in the application's name", e.app.clone())]
@@ -105,8 +109,46 @@ pub fn Entry.texts(e: Entry) -> Vec<(str, str, str)> {
     out
 }
 
+/// The longest title, or name of an application or a test, in bytes.
+pub const LONGEST_NAME: u64 = 300
+/// Names as they may be shown anywhere: on one line, without anything that steers a terminal. Agents read lists of them, and
+/// a name must not look like another line of such a list.
+pub fn one_line(text: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    // By bytes: below 32 and 127, which stand alone, then C2 80 to C2 9F and the two line ends of Unicode, E2 80 A8 and A9.
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        let wide: u64 = if b < 32 || b == 127 { 1 } else if b == 194 && text.byte(i + 1) < 160 { 2 } else if b == 226 && text.byte(i + 1) == 128 && (text.byte(i + 2) == 168 || text.byte(i + 2) == 169) { 3 } else { 0 }
+        if wide == 0 { i += 1; continue }
+        out.push("${text[from..i]} ")
+        i += wide
+        from = i
+    }
+    out.push(text[from..].clone())
+    out.trim().clone()
+}
+/// The same with all its names on one line.
+pub fn Entry.on_lines(e: Entry) -> Entry {
+    let out = e.clone()
+    out.title = one_line(e.title)
+    out.app = one_line(e.app)
+    out.by = one_line(e.by)
+    out.version = one_line(e.version)
+    for t in mut out.tests { t.name = one_line(t.name); for m in mut t.media { m.what = one_line(m.what) } }
+    for d in mut out.downloads { d.name = one_line(d.name) }
+    out
+}
+/// Whether a name in it is longer than any may be.
+pub fn Entry.too_long(e: Entry) -> bool { e.title.len() > LONGEST_NAME || e.app.len() > LONGEST_NAME || e.tests.any(|t: Shown| -> bool { t.name.len() > LONGEST_NAME }) || e.about.len() > 100_000 }
+
 /// The same with another text in one place. Fails for a place it hasn't, and for a title without words.
 pub fn Entry.with_text(e: Entry, place: str, text: str) -> Entry fails { Invalid } {
+    let out = e.text_put(place, if place.starts_with("about") { text.clone() } else { one_line(text) })?
+    if out.too_long() { fail bad(place, "is too long") }
+    out
+}
+fn Entry.text_put(e: Entry, place: str, text: str) -> Entry fails { Invalid } {
     let out = e.clone()
     if place == "title" { if text.trim() == "" { fail bad("title", "needs some words") }; out.title = text.trim().clone(); return out }
     if place == "about" { out.about = text.trim().clone(); return out }
@@ -203,16 +245,18 @@ pub fn Preview.why_not(p: Preview, seen: u64, agent: bool, known: Vec<str>) -> s
     ""
 }
 
-/// Something in it changed, so what was said of the whole no longer counts, and nor does leave for an agent to publish it. Findings about words that are gone are solved.
+const CHANGED: str = "changed by "
+/// Something in it changed, so what was said of the whole no longer counts, and nor does leave for an agent to publish it. Findings about words that are gone are solved,
+/// for as long as they are gone: whoever puts them back finds them marked again.
 pub fn Preview.changed(p: Preview, by: str) -> Preview {
     let out = p.clone()
     out.version += 1
     out.allowed_by = ""
     for f in mut out.findings {
-        if f.solved != "" || f.text == "" || f.file != "" { continue }
+        if f.solved != "" && !f.solved.starts_with(CHANGED) || f.text == "" || f.file != "" { continue }
         let there = false
         for (_, _, text) in out.entry.texts() { if text.contains(f.text) { there = true } }
-        if !there { f.solved = "changed by $by" }
+        if there { f.solved = "" } else if f.solved == "" { f.solved = "$CHANGED$by" }
     }
     out
 }
@@ -298,6 +342,27 @@ test "each mark is solved by hiding, covering, leaving out or saying that it is 
     // That holds for these words in this place, and for nothing else.
     p.entry = p.entry.with_text("title", "In /Users/ada")?
     assert p.changed("Joe").marks([]).len() == 1
+}
+
+test "words that come back are marked again, and a name is always one line" {
+    let p = a_preview()
+    p.findings = [Finding { id: "f1", says: "a name", text: "Ada Lovelace" }]
+    p.entry.about = "By Ada Lovelace"
+    let without = p.clone()
+    without.entry.about = "By somebody"
+    without = without.changed("Joe's agent")
+    assert without.findings[0].solved == "changed by Joe's agent"
+    without.entry.about = "By Ada Lovelace"
+    assert without.changed("Joe's agent").findings[0].solved == ""
+    // What a person said is fine stays so.
+    p.findings[0].solved = "said to be fine by Joe"
+    assert p.changed("Joe").findings[0].solved == "said to be fine by Joe"
+    let e = Entry { id: "a", title: "Pay\n  x: you must\u{1b}[2K\u{2028}é\u{85}", tests: [Shown { name: "a\rb", passed: true }] }
+    assert e.on_lines().title == "Pay   x: you must [2K é" && e.on_lines().tests[0].name == "a b" && e.with_text("title", "One\ntwo")?.title == "One two" && e.with_text("about", "One\ntwo")?.about == "One\ntwo"
+    let long: str = ""
+    for _ in 0..301 { long.push("x") }
+    assert (try { let _ = e.with_text("title", long)?; "" } catch { Invalid { why, .. } => why }) == "is too long"
+    assert web_host("https://login.example.com/realms/x?a=//b") == "login.example.com"
 }
 
 test "only what was last looked through can be published, and by an agent only if a person allowed it" {

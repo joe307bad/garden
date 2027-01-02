@@ -84,13 +84,13 @@ fn Site.address_for(s: Site, id: str, who: Caller) -> str needs { std.sys.Fs } f
 
 /// Begins a preview. Others of the same result stay until somebody throws them away.
 pub fn Site.begin(s: Site, e: garden.core.Entry, names: Vec<str>, who: Caller) -> garden.core.Preview needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
-    e.check() catch { x => fail no(422, "${x.at} ${x.why}") }
-    if e.about.len() > 100_000 || e.title.len() > 300 || e.tests.len() > 500 { fail no(413, "the post is too long") }
+    e.on_lines().check() catch { x => fail no(422, "${x.at} ${x.why}") }
+    if e.too_long() || e.tests.len() > 500 { fail no(413, "the post is too long") }
     if garden.core.among(["preview", "open", "api", "sign-in", "signed-in", "sign-out"], e.id) { fail no(422, "a post can't have the address ${e.id}") }
     let files = e.files()
     if files.len() > 300 { fail no(413, "the post has more than 300 pictures and videos") }
     for f in files { if !garden.core.can_be_posted(f) { fail no(422, "$f is neither a PNG or JPEG picture nor an MP4 or MOV video") } }
-    let entry = e.clone()
+    let entry = e.on_lines()
     // Two people may have a ticket of the same name: a post that is there is never anybody else's to replace.
     entry.id = s.address_for(e.id, who)?
     entry.by = ""

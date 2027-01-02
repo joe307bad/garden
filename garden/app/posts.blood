@@ -103,6 +103,7 @@ fn join_site(m: Model, mut t: Teams, mut s: plasma.Screen) {
         let at = m.posts.waits.find("user_code=") ?? m.posts.waits.len()
         let items: Vec<plasma.View> = [plasma.text("Sign in on the page in your browser", .Headline)]
         if at < m.posts.waits.len() { items.push(plasma.text(m.posts.waits[at + 10..].clone(), .Title2)); items.push(plasma.note("The page shows the same code.")) }
+        items.push(plasma.note("Sign in only on a page at ${garden.core.web_host(m.posts.waits)}. It says which site you let in."))
         items.push(plasma.note("This page goes on by itself once you have signed in there."))
         refused(m, mut items)
         items.push(.Row { space: .Regular, items: [t.press("Open the Page Again", Deed { verb: "post-page", at: "" }), t.press("Stop Waiting", Deed { verb: "post-give-up", at: "" })] })

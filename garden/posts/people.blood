@@ -2,7 +2,8 @@
 /// own for each, and for each place somebody signed in at what it needs to ask Keycloak whether they are still let in.
 ///
 ///   people.json   who has signed in once, and whom the site's owner stopped
-///   logins.json   where they are signed in: of a cookie or a key only its sum, so reading this lets nobody in here
+///   logins.json   where they are signed in: of a cookie or a key only its sum, but what Keycloak takes as their login as it is.
+///                 Whoever reads this file can sign in as them, so nobody else on the computer may, and a copy is a secret
 namespace garden.posts
 
 /// What Keycloak says of somebody. `refresh` is what to ask with the next time.
@@ -75,7 +76,7 @@ pub fn Site.let_in(s: Site, who: Somebody, device: str) -> (str, str, str) needs
     s.keep_people(all)?
     let (mine, agents) = (secret()?, if device == "" { "" } else { secret()? })
     let now = s.logins()?
-    now.push(Login { id: secret()?[..12].clone(), person: all[i].id.clone(), device: device[..std.num.min(80, device.len())].clone(), sum: sum(mine), agent: if agents == "" { "" } else { sum(agents) }, refresh: who.refresh.clone(), token: who.token.clone(), since: clock(), until: if device == "" { seconds() + MONTH } else { 0 }, checked: seconds() })
+    now.push(Login { id: secret()?[..12].clone(), person: all[i].id.clone(), device: garden.core.one_line(device[..std.num.min(80, device.len())]), sum: sum(mine), agent: if agents == "" { "" } else { sum(agents) }, refresh: who.refresh.clone(), token: who.token.clone(), since: clock(), until: if device == "" { seconds() + MONTH } else { 0 }, checked: seconds() })
     s.keep_logins(now)?
     (mine, agents, who.name.clone())
 }
