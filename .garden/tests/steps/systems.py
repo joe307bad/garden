@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import servers  # noqa: E402
@@ -84,6 +85,12 @@ def join(address, work):
         print(s.call('end_run', app='shop'))
         if r.returncode:
             raise AssertionError('the test failed')
+        # Something to show whoever works on it, which proves nothing.
+        print(s.call('save_ticket', id='till-' + SYSTEM, app='shop', name='The till on ' + SYSTEM))
+        said = s.call('add_attachment', ticket='till-' + SYSTEM, file=shot, note='As it looks on ' + SYSTEM)
+        print(said)
+        if 'Attached to' not in said:
+            raise AssertionError('the picture isn\'t attached')
         # What didn't get there with the result goes with `garden sync`, as Garden then says.
         for _ in range(8):
             sent = m.garden('sync', ok=False)
@@ -116,9 +123,9 @@ class systems:
         self.work = tempfile.mkdtemp(prefix='garden-systems-')
         self.keycloak = servers.Keycloak(self.work)
         self.keycloak.ready()
-        people = {'ann': os.urandom(9).hex(), 'bob': os.urandom(9).hex()}
+        people = {'ann': os.urandom(9).hex(), 'bob': os.urandom(9).hex(), 'eve': os.urandom(9).hex()}
         for name, password in people.items():
-            self.keycloak.person(name, 'home', password)
+            self.keycloak.person(name, 'away' if name == 'eve' else 'home', password)
         self.server = os.path.join(self.work, 'server')
         self.serving = servers.Server(self.server, self.keycloak.issuer, None, '--listen', '127.0.0.1', '--plain').start()
         self.address = self.serving.url
@@ -155,6 +162,7 @@ class systems:
         assert not failed, 'an agent failed; the log has what it said: %s' % failed
         self.viewer = servers.Machine(os.path.join(self.work, 'viewer'), 'viewer')
         self.viewer.login(self.address, 'ann', people['ann'])
+        self.people = people
 
         def both_there():
             """Each has handed in a result and its picture, and nobody is still at it."""
@@ -217,6 +225,50 @@ class systems:
             assert set(shots) & kept, 'the server has no %s: %s' % (shots, sorted(kept)[:20])
         assert "without Garden's listener" not in self.shown, self.shown
         servers.picture('An agent on Linux and one on a Mac each hand in a result with a screenshot', [('garden show shop/pay/card, on another machine', self.shown)], 'results')
+
+
+    @keyword
+    def both_attached_pictures_for_their_team_alone(self):
+        self.viewer.garden('sync')
+        told, ids = [], []
+        for x in ('mac', 'linux'):
+            said = self.viewer.agent(('show_ticket', {'ticket': 'till-' + x}))
+            found = re.search(r'(\S+/[0-9a-f]{12}): a picture.*\n\s+note: As it looks on ' + x, said)
+            assert found, said
+            ids.append(found.group(1))
+            told.append((x, found.group(0)))
+        s = self.viewer.session()
+        try:
+            for i in ids:
+                a = s.send('tools/call', {'name': 'show_attachment', 'arguments': {'attachment': i}})['result']['content']
+                assert [c for c in a if c['type'] == 'image'], a
+        finally:
+            s.close()
+        # Somebody of another team on the same server is told nothing of them, and doesn't get the file by its name either.
+        eve = servers.Machine(os.path.join(self.work, 'stranger'), 'stranger')
+        eve.login(self.address, 'eve', self.people['eve'])
+        eve.garden('sync')
+        import sqlite3
+        c = sqlite3.connect(eve.db)
+        assert not c.execute('select count(*) from tickets').fetchone()[0], 'a stranger has their tickets'
+        token = c.execute('select token from team where id = 1').fetchone()[0]
+        secret = c.execute('select secret from device').fetchone()[0]
+        c.close()
+        c = sqlite3.connect(self.viewer.db)
+        names = [json.loads(r[0])['file']['name'] for r in c.execute("select ticket from tickets where id like '%/%'")]
+        mine = c.execute('select token from team where id = 1').fetchone()[0], c.execute('select secret from device').fetchone()[0]
+        c.close()
+        assert len(names) == 2, names
+
+        def ask(who, name):
+            try:
+                servers.fetch(self.address + '/files/' + name, None, {'Authorization': 'Bearer ' + who[0], 'Garden-Device': who[1]})
+                return 200
+            except urllib.error.HTTPError as e:
+                return e.code
+        answers = [(ask(mine, n), ask((token, secret), n)) for n in names]
+        assert answers == [(200, 404)] * 2, answers
+        servers.picture('Agents on Linux and a Mac attach pictures, which only their team can see', told + [('Somebody of another team asks the server for them', '\n'.join('%s: %d' % (n, b) for n, (_, b) in zip(names, answers)))], 'attached-systems')
 
 
 if __name__ == '__main__':

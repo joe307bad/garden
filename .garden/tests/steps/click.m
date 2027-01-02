@@ -1,6 +1,8 @@
 // Clicks one of the main views in a Mac window's toolbar, for tests. Loaded into the copy of the app that
 // tests open, it waits for SIGUSR1, then puts a click on view $CLICK_VIEW, counted from 0, in the app's own
 // queue. AppKit hears a real click, while the pointer and the screen stay as they are for whoever works here.
+// With $GIVE it gives the window what is on the clipboard called $PLASMA_CLIPBOARD instead: `drop` as if it was dragged
+// there and let go, `paste` as the menu's Paste does.
 #import <AppKit/AppKit.h>
 
 static NSSegmentedControl *switchIn(NSView *v, NSView *page) {
@@ -10,7 +12,33 @@ static NSSegmentedControl *switchIn(NSView *v, NSView *page) {
     return nil;
 }
 
+// What AppKit tells a window about something dragged over it, as far as it is asked here.
+@interface Dragged : NSObject
+@property NSPasteboard *draggingPasteboard;
+@end
+@implementation Dragged
+@end
+
+static void give(const char *how) {
+    if (!strcmp(how, "paste")) {
+        fprintf(stderr, "give: paste %d\n", [NSApp sendAction:@selector(paste:) to:nil from:NSApp.mainMenu ?: NSApp]);
+        return;
+    }
+    Dragged *d = [Dragged new];
+    d.draggingPasteboard = [NSPasteboard pasteboardWithName:@(getenv("PLASMA_CLIPBOARD") ?: "")];
+    for (NSWindow *w in NSApp.windows) {
+        if (!w.toolbar) continue;
+        id<NSDraggingInfo> it = (id<NSDraggingInfo>)d;
+        // A window hands these on to its delegate.
+        id<NSDraggingDestination> to = (id<NSDraggingDestination>)([w respondsToSelector:@selector(performDragOperation:)] ? (id)w : (id)w.delegate);
+        BOOL takes = [to respondsToSelector:@selector(draggingEntered:)] && [to draggingEntered:it] != NSDragOperationNone;
+        fprintf(stderr, "give: drop %d\n", takes && [to performDragOperation:it]);
+        return;
+    }
+}
+
 static void click(void) {
+    if (getenv("GIVE")) { give(getenv("GIVE")); return; }
     int place = atoi(getenv("CLICK_VIEW") ?: "0");
     for (NSWindow *w in NSApp.windows) {
         NSSegmentedControl *c = w.toolbar ? switchIn(w.contentView.superview, w.contentView) : nil;

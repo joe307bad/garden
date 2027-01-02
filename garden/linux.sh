@@ -15,9 +15,10 @@ for a in "$@"; do
   docker run --rm --platform "linux/$p" alpine:3.22 sh -c 'apk add -q --no-progress gcc musl-dev >&2 && mkdir /l && cp /usr/lib/*.o /usr/lib/lib*.a /usr/lib/gcc/*/*/*.o /usr/lib/gcc/*/*/lib*.a /l/ && tar -C /l -cf - .' | tar -xf - -C "$lib"
 done
 docker build -q --platform linux/amd64 -t blood-toolchain toolchain >/dev/null
+# Git is set up from another folder: in a worktree, /src names a folder of git that this container doesn't have.
 docker run --rm --platform linux/amd64 -v "$PWD:/src" -v garden-linux-home:/tmp/home -e HOME=/tmp/home -e BLOOD_MUSL_SYSROOT=/src/target/musl blood-toolchain sh -euc '
   exec 9>/tmp/home/.turn; flock 9
-  git config --global --replace-all safe.directory /src
+  (cd / && git config --global --replace-all safe.directory /src)
   blood pkg fetch
   for a in "$@"; do blood build garden.cli.main --target "$a-unknown-linux-musl" -o "target/linux/garden-$a"; done
   chown -R "$(stat -c %u:%g /src)" target/linux' sh "$@"

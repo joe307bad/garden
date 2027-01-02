@@ -16,6 +16,10 @@ An agent on Linux and one on a Mac each hand in a result with a screenshot
     [Tags]    case:garden/server/results
     Both Handed In Pictures
 
+Agents on Linux and a Mac attach pictures to a ticket, which only their team can see
+    [Tags]    case:garden/attachments/agents    case:garden/attachments/team    AC-3    AC-13
+    Both Attached Pictures For Their Team Alone
+
 *** Keywords ***
 Both Take Part
     Needs A Mac

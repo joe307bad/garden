@@ -4,12 +4,15 @@ Package {
     src: "."
     entry: "garden.mac.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // What `garden.eyes` uses to read pictures: who provides it has to name it too.
+    ffi: Ffi { symbols: ["objc_*", "dlopen", "getpid", "alloc", "init", "count", "objectAtIndex:", "arrayWithObject:", "stringWithUTF8String:", "UTF8String", "fileURLWithPath:", "dictionary", "string", "duration", "initWithURL:options:", "initWithCGImage:options:", "performRequests:error:", "results", "topCandidates:", "boundingBox", "setRecognitionLevel:", "setUsesLanguageCorrection:", "URLAssetWithURL:options:", "assetImageGeneratorWithAsset:", "setAppliesPreferredTrackTransform:", "setRequestedTimeToleranceBefore:", "setRequestedTimeToleranceAfter:", "copyCGImageAtTime:actualTime:error:", "CFRelease", "CFEqual", "CGImageGetDataProvider", "CGDataProviderCopyData", "release"] }
     deps: [
         Dep { name: "garden.app" }
         Dep { name: "garden.core" }
+        Dep { name: "garden.eyes", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "garden.records", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "garden.team", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "eb35092bd8b2dbdce00c713c54845431aea83439", path: "core" } }
-        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "eb35092bd8b2dbdce00c713c54845431aea83439", path: "mac" }, allow_callbacks: ["plasma_draw", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
+        Dep { name: "plasma", source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "92bde6d0aaa324bcaa637c6fa91a16b5239e3eb3", path: "core" } }
+        Dep { name: "plasma.mac", allow_ffi: true, source: .Git { url: "https://github.com/joe307bad/plasma.git", rev: "92bde6d0aaa324bcaa637c6fa91a16b5239e3eb3", path: "mac" }, allow_callbacks: ["plasma_dragged", "plasma_draw", "plasma_dropped", "plasma_idle", "plasma_ink", "plasma_links", "plasma_list_cell", "plasma_list_count", "plasma_pasted", "plasma_point", "plasma_row_count", "plasma_row_view", "plasma_tool_item", "plasma_tool_names", "plasma_yes"] }
     ]
 }

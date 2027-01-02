@@ -22,7 +22,8 @@ Every ticket with a dot for each of its gates, newest first, grouped by applicat
 
 - **Opening a ticket** shows its plan, each [gate](/docs/tickets/) as passed or not and why, and each acceptance criterion with its test and screenshot.
 - **The dot of a gate about the pull request** opens it in the browser.
-- **An outline turns** around the gate that an agent says it is working on.
+- **A dot's form says where results come from.** Round ran on a person's own machine, square on a cloud agent's, and half of each on both. A full dot has passed, one with a cross has failed, and a hollow one has no results for the newest commit.
+- **An outline turns** around the gate that an agent says it is working on, and around every dot whose tests are running. It stops within ten seconds of the run's end, or after about a minute if the machine is gone.
 - **Merged tickets** leave the list. Click one with the right button on a Mac, or drag it to the left on an iPhone. The same option brings it back.
 
 ## A run as it goes on
@@ -30,6 +31,8 @@ Every ticket with a dot for each of its gates, newest first, grouped by applicat
 A dot sits beside the views, grey while nothing runs. While tests run it is green and ripples. It leads to the use case being tested, with the test's steps as the `.robot` file has them, the one it is on, and the screenshots and video as they are made.
 
 Queues take one line for each agent that is testing. Only agents that test the same application on the same machine ever wait for each other.
+
+The page of a ticket names the agent, machine, time and commit under each gate. Garden takes a machine for a cloud agent's if `CLAUDE_CODE_REMOTE`, `CODESPACES` or `GITHUB_ACTIONS` is `true` there. Set `GARDEN_MACHINE_KIND` to `cloud` or `own` to say it yourself.
 
 ## Where they get it
 

@@ -1,0 +1,196 @@
+/// What the runs of a turn are at, and which tickets and gates they count for. A turn may hold several runs at once.
+namespace garden.core
+
+/// The use cases a running test is tagged with, as `app/scenario/case`.
+pub fn LiveTest.cases(x: LiveTest) -> Vec<str> { cases_in(x.tags) }
+
+/// Whether two are the same test, in another run.
+fn LiveTest.same(x: LiveTest, y: LiveTest) -> bool { x.name == y.name && x.file == y.file && x.cases() == y.cases() }
+
+/// What a run says of itself, put with the turn's other runs. Its tests take the place of the same ones in those, so a
+/// test that is planned, runs and runs again is there once. One without tests only says that it goes on. One that has
+/// ended leaves no test that is still to come.
+pub fn Live.with(l: Live, said: Live, at: str) -> Live {
+    let out = said.clone()
+    out.at = at.clone()
+    // A listener from before there were several says everything there is.
+    if said.runs.is_empty() { return out }
+    for r in mut out.runs { r.at = at.clone() }
+    let ids: Vec<str> = []
+    for r in said.runs { ids.push(r.id.clone()) }
+    for r in l.runs { if !among(ids, r.id) { out.runs.push(r.clone()) } }
+    let tests: Vec<LiveTest> = []
+    let put: Vec<bool> = []
+    for _ in said.tests { put.push(false) }
+    for x in l.tests {
+        let place: Option<u64> = .None
+        for i in 0..said.tests.len() { if !put[i] && said.tests[i].same(x) { place = .Some(i); break } }
+        if place is .Some(i) { put[i] = true; tests.push(said.tests[i].clone()); continue }
+        // Those of an older listener, and those the run itself no longer names, unless it only says that it goes on.
+        if !said.tests.is_empty() && (x.run == "" || among(ids, x.run)) { continue }
+        tests.push(x.clone())
+    }
+    for i in 0..said.tests.len() { if !put[i] { tests.push(said.tests[i].clone()) } }
+    out.tests = tests
+    out.settled()
+}
+
+/// Without what an ended run would still have done. A run nobody hears from any more is ended by `gone`.
+fn Live.settled(l: Live) -> Live {
+    let out = l.clone()
+    out.tests = []
+    out.running = false
+    for r in l.runs { if r.running { out.running = true } }
+    for x in l.tests {
+        let over = false
+        for r in l.runs { if r.id == x.run && !r.running { over = true } }
+        if !over { out.tests.push(x.clone()); continue }
+        if x.state == "" { continue }
+        let y = x.clone()
+        if y.state == "running" { y.state = "skipped"; y.why = "Its run was stopped" }
+        out.tests.push(y)
+    }
+    out
+}
+
+/// What is left of it when its turn goes on at another commit: only the runs that still go on.
+pub fn Live.going_on(l: Live) -> Live {
+    let out = l.clone()
+    out.runs = []
+    out.tests = []
+    for r in l.runs { if r.running { out.runs.push(r.clone()) } }
+    for x in l.tests { for r in out.runs { if r.id == x.run { out.tests.push(x.clone()) } } }
+    if out.runs.is_empty() { Live {} } else { out }
+}
+
+/// The same, with the runs ended whose process is gone.
+pub fn Live.without(l: Live, gone: u64 -> bool) -> Live {
+    let out = l.clone()
+    let any = false
+    for r in mut out.runs { if r.running && r.pid != 0 && gone(r.pid) { r.running = false; any = true } }
+    if any { out.settled() } else { out }
+}
+
+/// Whether a run of this turn is at this test now.
+pub fn Turn.at_test(t: Turn, x: LiveTest, now: str) -> bool { x.state == "running" && t.goes_on(x, now) }
+/// Whether the run that a test is in goes on.
+fn Turn.goes_on(t: Turn, x: LiveTest, now: str) -> bool {
+    if !t.reporting(now) { return false }
+    for r in t.live.runs { if r.id == x.run { return r.running && since(r.at, now) < SILENT } }
+    true
+}
+
+/// Whether the agent has this turn and is there: then it is at work, also between two tests.
+pub fn Turn.held(t: Turn, now: str) -> bool { t.started != "" && !t.unused(now) && (t.beat == "" || since(t.beat, now) < GONE) }
+
+/// Whether the turn was asked for with this ticket.
+pub fn Turn.is_for(x: Turn, t: Ticket) -> bool { x.ticket != "" && is_ticket(t, x.ticket) }
+
+/// Whether a running test of `app` counts towards a gate of this ticket. Those about the pull request are for people.
+pub fn Ticket.counts(t: Ticket, app: str, x: LiveTest, g: Gate) -> bool {
+    if t.app != app { return false }
+    let ours = false
+    for k in x.cases() { if among(t.cases, k) { ours = true } }
+    if !ours { return false }
+    if g.needs == "scenario" { return true }
+    if g.needs != "results" && g.needs != "pictures" { return false }
+    for c in t.plan.criteria { for tag in x.tags { if tag.upper() == c.id.upper() { return true } } }
+    false
+}
+
+/// How far the tests of a ticket's use cases are in the runs of a turn.
+@derive(Eq, Show)
+pub struct Share { pub passed: u64 = 0, pub failed: u64 = 0, pub skipped: u64 = 0, pub running: u64 = 0, pub left: u64 = 0 }
+pub fn Share.total(s: Share) -> u64 { s.passed + s.failed + s.skipped + s.running + s.left }
+pub fn Share.text(s: Share) -> str {
+    let out = "${s.passed} passed${if s.failed > 0 { ", ${s.failed} failed" } else { "" }}${if s.skipped > 0 { ", ${s.skipped} skipped" } else { "" }}"
+    "$out, ${s.running} running, ${s.left} to come"
+}
+pub fn Turn.share(x: Turn, t: Ticket, now: str) -> Share {
+    let s = Share {}
+    if x.app != t.app { return s }
+    for y in x.live.tests {
+        let ours = false
+        for k in y.cases() { if among(t.cases, k) { ours = true } }
+        if !ours { continue }
+        match y.state {
+            "passed" => s.passed += 1, "failed" => s.failed += 1, "skipped" => s.skipped += 1
+            // One whose run was cut off neither runs nor will.
+            "running" => if x.goes_on(y, now) { s.running += 1 } else { s.skipped += 1 }
+            _ => if x.goes_on(y, now) { s.left += 1 }
+        }
+    }
+    s
+}
+
+fn live_one(name: str, state: str, run: str, tags: Vec<str>) -> LiveTest { LiveTest { name: name.clone(), state: state.clone(), run: run.clone(), tags: tags.clone() } }
+fn one_run(id: str, running: bool, tests: Vec<LiveTest>) -> Live { Live { running, tests: tests.clone(), runs: [LiveRun { id: id.clone(), pid: 7, running }] } }
+fn states(l: Live) -> str { let out: Vec<str> = []; for x in l.tests { out.push("${x.name} ${x.state}".trim().clone()) }; joined(out, ", ") }
+
+test "several runs of one turn are kept side by side, and a test is there once" {
+    let (a, b): (Vec<str>, Vec<str>) = (["case:s/x/a", "AC-1"], ["case:s/x/b"])
+    let plan = Live {}.with(one_run("plan", true, [live_one("one", "", "plan", a), live_one("two", "", "plan", b), live_one("three", "", "plan", b)]), "2026-12-27T13:00:00Z")
+    assert states(plan) == "one, two, three" && plan.running
+    let now = plan.with(one_run("r1", true, [live_one("one", "running", "r1", a)]), "2026-12-27T13:00:10Z").with(one_run("r2", true, [live_one("two", "running", "r2", b)]), "2026-12-27T13:00:11Z")
+    assert states(now) == "one running, two running, three" && now.runs.len() == 3 && now.at == "2026-12-27T13:00:11Z"
+    // It only says that it goes on.
+    let beat = now.with(one_run("plan", true, []), "2026-12-27T13:00:20Z")
+    assert states(beat) == states(now)
+    let t = Turn { id: "t", machine: "m", app: "s", asked: "1", started: "1", live: beat.clone() }
+    let k = Ticket { id: "abcd6-go", app: "s", cases: ["s/x/b"] }
+    assert t.share(k, "2026-12-27T13:00:20Z") == Share { running: 1, left: 1 } && t.share(k, "2026-12-27T13:00:20Z").text() == "0 passed, 1 running, 1 to come"
+    // One run falls silent while the others go on: its test no longer runs.
+    assert !t.at_test(beat.tests[1], "2026-12-27T13:01:15Z") && t.share(k, "2026-12-27T13:01:15Z") == Share { skipped: 1, left: 1 }
+    // One ends, and another's process is gone.
+    let done = beat.with(one_run("r1", false, [live_one("one", "passed", "r1", a)]), "2026-12-27T13:00:30Z")
+    assert states(done) == "one passed, two running, three" && done.running
+    assert states(done.without(|p: u64| -> bool { p == 7 })) == "one passed, two skipped" && !done.without(|p: u64| -> bool { p == 7 }).running
+    assert done.without(|_: u64| -> bool { false }) == done
+    // When whoever planned them ends, what never ran is no longer to come.
+    assert states(done.with(one_run("plan", false, []), "2026-12-27T13:00:40Z")) == "one passed, two running"
+    // Run once more in the same turn.
+    assert states(done.with(one_run("r3", true, [live_one("one", "", "r3", a)]), "2026-12-27T13:00:40Z")) == "one, two running, three"
+    // An older listener says all there is.
+    assert states(done.with(Live { running: true, tests: [live_one("old", "running", "", a)] }, "2026-12-27T13:00:40Z")) == "old running"
+    assert states(Live { running: true, tests: [live_one("old", "running", "", a)] }.with(one_run("plan", true, []), "2")) == "old running"
+    // Two tests of one name in different files are two.
+    let (p, q) = (live_one("It opens", "passed", "r1", []), live_one("It opens", "running", "r2", []))
+    p.file = "a.robot"; q.file = "b.robot"
+    assert states(Live {}.with(one_run("r1", true, [p]), "1").with(one_run("r2", true, [q]), "2")) == "It opens passed, It opens running"
+    // It is at what runs, not at what an ended run was last at; and at another commit nothing of ended runs is left.
+    let over = Live {}.with(one_run("r1", false, [live_one("one", "passed", "r1", a), live_one("two", "passed", "r1", b)]), "1")
+    assert over.test() == .Some(1)
+    let rerun = over.with(one_run("r2", true, [live_one("one", "", "r2", a)]), "2")
+    assert rerun.test() is .None && states(rerun.going_on()) == "one" && over.going_on() == Live {}
+    assert live_one("x", "", "", ["Case: s/x/a "]).cases() == ["s/x/a"]
+    assert states(Live { running: true, tests: [live_one("old", "running", "", a)] }.with(one_run("r1", true, [live_one("one", "", "r1", a)]), "2")) == "one"
+}
+
+test "a dot turns for every ticket whose use case is tested now, until the ticket is done" {
+    let now = "2026-12-27T13:00:30Z"
+    let gates = usual_gates()
+    let x = Turn { id: "t", machine: "m", app: "s", agent: "Claude", asked: "1", started: "1", live: one_run("r", true, [live_one("one", "running", "r", ["case:s/x/a"]), live_one("two", "", "r", ["case:s/x/b"])]) }
+    x.live.at = "2026-12-27T13:00:20Z"
+    x.live.runs[0].at = "2026-12-27T13:00:20Z"
+    let (a, b) = (Ticket { id: "abcd6-a", app: "s", cases: ["s/x/a"] }, Ticket { id: "bcde7-b", app: "s", cases: ["s/x/b"] })
+    assert a.at_work(gates[2], [], [x.clone()], now) == [Worker { agent: "Claude" }] && b.at_work(gates[2], [], [x.clone()], now) == []
+    // Only the gate that its results are for, of the same application, and while something is missing.
+    let shown = Gate { id: "p", name: "P", needs: "pictures" }
+    let c1 = a.clone()
+    c1.plan.criteria = criteria(["It pays"])
+    x.live.tests[0].tags.push("AC-1")
+    assert c1.at_work(shown, [], [x.clone()], now).len() == 1 && a.at_work(shown, [], [x.clone()], now) == []
+    assert a.at_work(gates[0], [], [x.clone()], now) == [] && a.at_work(gates[3], [], [x.clone()], now) == [] && a.at_work(gates[2], [], [x.clone()], now, true) == []
+    let c = a.clone()
+    c.merged = now.clone()
+    assert c.at_work(gates[2], [], [x.clone()], now) == [] && Ticket { id: "a", app: "other", cases: ["s/x/a"] }.at_work(gates[2], [], [x.clone()], now) == []
+    // A turn for a ticket shows between tests too, until its agent is gone or leaves it unused.
+    x.ticket = "bcde7-b"
+    x.live.running = false
+    x.heard = "2026-12-27T12:55:00Z"
+    x.beat = "2026-12-27T13:00:20Z"
+    assert b.at_work(gates[2], [], [x.clone()], now).len() == 1 && a.at_work(gates[2], [], [x.clone()], now) == []
+    assert b.at_work(gates[2], [], [x.clone()], "2026-12-27T13:02:00Z") == []
+    x.started = ""
+    assert b.at_work(gates[2], [], [x], now) == []
+}

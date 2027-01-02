@@ -79,6 +79,8 @@ db.commit()
 assert found == 1, '%d turns of %s' % (found, agent)
 P
 }
+# The text of the last answer in what an agent got, up to PATTERN if there is one.
+answer() { printf '%s\n' "$1" | tail -1 | python3 -c 'import json, sys; t = json.loads(sys.stdin.read())["result"]["content"][0]["text"]; print(t.split(sys.argv[1])[0] if sys.argv[1:] else t)' ${2+"$2"}; }
 # What the picture of a test shows: a heading, then what was said, without this machine's folders.
 told() { echo; echo "== $1"; echo "$2" | sed "s|/private$work|~/shop|g; s|$work|~/shop|g; s|$root/||g"; }
 
@@ -121,6 +123,40 @@ case $1 in
     out=$(agent 'save_app {"id":"Not An Id","name":"x"}' 'show {"path":"nowhere"}' 'show {"pth":"shop"}' 'save_ticket {"id":"x","name":"X","app":"shop","cases":["shop/buy/nothing"]}' 'show {"path":"shop"}')
     has "$out" "can't be an id"; has "$out" "no application"; has "$out" "don't fit"; has "$out" "has no use case"; has "$out" "Buy (shop/buy)"
     after=$(garden show shop; garden tickets); [ "$before" = "$after" ] || fail "a refused change was kept: $before / $after" ;;
+  alike) # An agent gives a new ticket an id whose words are taken. It is told so, and nothing changes.
+    shop; agent 'save_app {"id":"till","name":"Till"}' 'save_ticket {"id":"viewer","name":"Look at a picture","app":"shop","goal":"Pictures are small","criteria":["It fills the window","It closes"],"cases":["shop/buy/pay"],"plan":"# How\\n\\n- One window"}' >/dev/null
+    whole=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-viewer\)).*/\1/p'); before=$(garden ticket viewer || true; garden tickets); has "$before" "It fills the window"
+    same() { [ "$before" = "$(garden ticket viewer || true; garden tickets)" ] || fail "$1 changed it: $(garden ticket viewer)"; }
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"plan":"# Film"}')"); for x in "$whole" "Look at a picture" "of Shop" "Nothing was changed"; do has "$out" "$x"; done; same "a new ticket of another application"
+    # Its plan, written as a file first as agents are told to, takes nobody else's place either.
+    # Also where the other one has a file of its own, and where its file is gone.
+    mkdir -p .garden/plans
+    printf '# Film\n\nA player.\n' > .garden/plans/viewer.md; out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","app":"till"}')"); has "$out" "Nothing was changed"; same "the new ticket's plan file"; has "$(cat .garden/plans/viewer.md)" "A player"; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, once more"
+    printf '# How\n\n- One window\n' > ".garden/plans/$whole.md"; agent 'show_ticket {"ticket":"go"}' >/dev/null; rm ".garden/plans/$whole.md"; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, with the other's own gone"
+    git add .garden/plans/viewer.md; git commit -qm Film; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, committed"
+    echo "More." >> .garden/plans/viewer.md; agent 'show_ticket {"ticket":"go"}' >/dev/null; same "the file, committed and changed"; git rm -qf .garden/plans/viewer.md; git commit -qm "No film"
+    told "A new ticket for Till, whose words a ticket of Shop has" "$out"
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Play a film","criteria":["It plays"]}')"); has "$out" "$whole"; has "$out" "To change that ticket, give its whole id"; same "another name"
+    told "Another name, for one of the same application" "$out"
+    # Words alone are enough when nothing speaks against it, and so is everything as it is.
+    out=$(answer "$(agent 'save_ticket {"id":"viewer","name":"Look at a picture","app":"shop","branch":"viewer"}')"); has "$out" "Saved $whole"; hasnt "$out" "Replaced"
+    # With the whole id all of it changes, its application too, and the answer has what was there before.
+    call='save_ticket {"id":"WHOLE","name":"Play a film","app":"till","goal":"Films","criteria":["It plays"],"cases":[],"plan":"# Film"}'
+    said=$(agent "$(echo "$call" | sed "s/WHOLE/$whole/")"); out=$(answer "$said")
+    for x in "Saved $whole" "Replaced, as it was before:" "name: Look at a picture" "app: shop" "goal: Pictures are small" "- It fills the window" "- It closes" "cases: shop/buy/pay" "- One window"; do has "$out" "$x"; done
+    told "With the whole id, the answer says what was replaced" "$(echo "$out" | sed '/Nobody is signed in/d')"
+    now=$(garden ticket "$whole" || true); for x in "Play a film" "for Till" "AC-1: It plays" "# Film"; do has "$now" "$x"; done; hasnt "$now" "It closes"
+    # Other words make another ticket.
+    agent 'save_ticket {"id":"player","name":"Play a song","app":"shop"}' >/dev/null; has "$(garden tickets)" "-player)"; has "$(garden tickets)" "$whole"
+    # A file with only the words goes on being the ticket's own on a branch from before it got its whole name.
+    plan() { agent 'show_ticket {"ticket":"player"}' >/dev/null; has "$(garden ticket player || true)" "$1"; }
+    song=$(garden tickets | sed -n 's/.*(\([a-z0-9]*-player\)).*/\1/p'); mkdir -p .garden/plans; echo "# One" > .garden/plans/player.md; plan "# One"
+    git add .garden/plans; git commit -qm One; git branch before; git mv .garden/plans/player.md ".garden/plans/$song.md"; echo "# Two" > ".garden/plans/$song.md"; plan "# Two"; git commit -qam Two
+    git checkout -q before; plan "# Two"; echo "# Three" > .garden/plans/player.md; plan "# Three"
+    # What an older Garden noted doesn't say which file it was. A new ticket's file is no more the other one's for that.
+    git checkout -q -f main; echo "# Four" > ".garden/plans/$song.md"; plan "# Four"; git rm -qf ".garden/plans/$song.md"; git commit -qm Gone
+    sed 's/,"file":"[^"]*"//g' "$GARDEN_DB.plans.json" > noted; has "$(cat noted)" '"hash"'; hasnt "$(cat noted)" '"file"'; cp noted "$GARDEN_DB.plans.json"; mkdir -p .garden/plans
+    echo "# Another song" > .garden/plans/player.md; plan "# Four" ;;
   together) # Several agents at once lose nothing.
     shop; for i in 1 2 3 4 5; do agent "save_scenario {\"app\":\"shop\",\"id\":\"s$i\",\"name\":\"S$i\"}" >/dev/null & done; wait
     out=$(agent 'show {"path":"shop"}'); for i in 1 2 3 4 5; do has "$out" "(shop/s$i)"; done ;;
@@ -302,7 +338,7 @@ M
     ( cd "$work/one"; git commit -q --allow-empty -m more ); agent 'save_ticket {"id":"refunds","pr":""}' >/dev/null; check two refunds
     has "$out" "“It refunds” last ran on"; is refunds 2; told "A new commit on its own branch still asks for new runs" "$(garden ticket refunds | grep 'passed:')" ;;
   wrong) # An agent in the wrong folder, or on a branch without the tests, wipes no result or picture.
-    # Shop doesn't say which repository it is in, so any checkout is taken for it.
+    # Shop doesn't say which repository it is in, and wasn't synced from one, so any checkout is taken for it.
     shop; ran PASS ""; agent 'add_evidence {"app":"shop","output":"output.xml"}' >/dev/null
     home=$PWD; before=$(garden show shop/buy/pay; garden tickets); has "$before" "passed at"
     files=$(ls "$work/files"); [ -n "$files" ] || fail "no picture was kept"
@@ -320,6 +356,60 @@ M
     cd "$home"; has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"
     has "$(garden show shop/buy/pay)" "passed at"; for f in $files; do [ -f "$work/files/$f" ] || fail "picture $f was thrown away"; done
     garden show shop/buy/pay | grep -q . && has "$(agent 'show {"path":"shop/buy/pay"}')" "1 screenshots" ;;
+  elsewhere) # An application that was synced from a repository isn't looked for in another project's checkout.
+    shop; ran PASS ""; git remote add origin https://github.com/example/shop.git
+    agent 'add_evidence {"app":"shop","output":"output.xml"}' 'check_gates {"ticket":"go"}' >/dev/null
+    home=$PWD; head=$(git rev-parse --short=7 HEAD); before=$(garden show shop/buy/pay); has "$before" "passed at"
+    mkdir "$work/other"; cd "$work/other"; git init -q -b main .; git config user.email test@example.com; git config user.name test
+    mkdir tests; printf '*** Test Cases ***\nIt ships\n    [Tags]    case:van/drive/ship\n    Log    x\n' > tests/van.robot
+    git add .; git commit -qm other; git remote add origin https://github.com/example/van.git
+    # Before, whatever folder the agent was in was taken for it.
+    has "$(agent 'check_gates {"ticket":"go"}')" "shop/buy/pay has no test"; has "$(garden show shop/buy/pay)" "no test yet"
+    told "Before: an agent checked Shop's gates from the folder of another project" "$(garden show shop/buy/pay)"
+    sqlite3 "$GARDEN_DB" "update apps set app = json_set(app, '$.source', json('{\"repo\":\"example/shop\",\"file\":\"garden.toml\",\"commit\":\"$head\"}')) where id = 'shop'"
+    # Once its own folder is read again, its tests are back, and the other project's are gone.
+    cd "$home"; agent 'check_gates {"ticket":"go"}' >/dev/null; [ "$before" = "$(garden show shop/buy/pay)" ] || fail "its own folder didn't bring them back: $(garden show shop/buy/pay)"
+    everything=$(garden show shop; garden status; garden ticket go || true); hasnt "$everything" "It ships"
+    [ "$(sqlite3 "$GARDEN_DB" "select count(*) from tests where json_extract(test, '$.name') = 'It ships' and not json_extract(test, '$.missing')")" = 0 ] || fail "the other project's test still counts"
+    same() { [ "$before" = "$(garden show shop/buy/pay)" ] || fail "$1 changed it: $(garden show shop/buy/pay)"; hasnt "$(garden show shop/buy/pay)" "no test yet"; }
+    cd "$work/other"; why="this checkout is of https://github.com/example/van.git, not https://github.com/example/shop; work in a checkout of that, or set GARDEN_PROJECT_SHOP"
+    for call in 'start_run {"app":"shop"}' "add_evidence {\"app\":\"shop\",\"output\":\"$home/output.xml\"}" 'diagnose {"app":"shop"}'; do
+      out=$(agent "$call"); has "$out" "$why"; hasnt "$out" "It is your turn"; same "${call%% *}"
+    done
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "weren't read again: $why"; has "$out" "passed at $head"; same check_gates
+    told "Now: from there it reads nothing, and says why" "$(answer "$out")"; told "And the use case keeps its result" "$(garden show shop/buy/pay)"
+    # The branch of the same name there isn't the ticket's.
+    [ "$(sqlite3 "$GARDEN_DB" "select substr(json_extract(ticket, '$.head'), 1, 7) from tickets")" = "$head" ] || fail "the gates were worked out for the other project's commit"
+    # What GitHub says of a pull request doesn't depend on the folder.
+    pr=https://github.com/joe307bad/plasma/pull/35; sha=$(git ls-remote https://github.com/joe307bad/plasma refs/pull/35/head | cut -c1-7)
+    agent "save_ticket {\"id\":\"go\",\"pr\":\"$pr\"}" >/dev/null; out=$(agent 'check_gates {"ticket":"go"}')
+    hasnt "$out" "GitHub didn't say"; has "$out" "newest commit $sha"; same "check_gates with a pull request"
+    # Another project that only uses it, and has it as a remote, isn't it. Nor is a token told that is in an address.
+    agent 'save_ticket {"id":"go","pr":""}' >/dev/null; sqlite3 "$GARDEN_DB" "update tickets set ticket = json_set(ticket, '$.head', '$(cd "$home"; git rev-parse HEAD)', '$.main', 'abc', '$.behind', json('true'))"
+    git remote add shop https://github.com/example/shop.git; git remote set-url origin https://me:sesame@github.com/example/van.git
+    out=$(agent 'check_gates {"ticket":"go"}'); has "$out" "$why"; hasnt "$out" sesame; same "a remote of what is used"
+    [ "$(sqlite3 "$GARDEN_DB" "select json_extract(ticket, '$.behind') from tickets")" = 1 ] || fail "from another folder it forgot that main has moved on"
+    # Told where it is, or in a fork's checkout, or one with a token or an older name, it goes on.
+    has "$(GARDEN_PROJECT_SHOP=$home agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "start_run with GARDEN_PROJECT_SHOP"
+    cd "$home"; git remote set-url origin git@github.com:somebody/shop.git; git remote add upstream git@github.com:example/shop.git
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a fork"
+    git remote remove upstream; git remote set-url origin https://x-access-token:sesame@github.com/Example/shop.git
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "an address with a token"
+    git remote set-url origin https://github.com/example/store.git; has "$(agent 'start_run {"app":"shop"}')" "this checkout is of"
+    printf '[app]\nid = "shop"\nname = "Shop"\n' > garden.toml
+    has "$(agent 'start_run {"app":"shop"}' 'end_run {}')" "It is your turn"; same "a repository that got another name" ;;
+  languages) # A Robot file in any language is read whole, and its results are recorded, in one session that goes on.
+    command -v robot >/dev/null || { echo "languages: skipped, it needs Robot Framework"; exit 0; }
+    printf '*** Test Cases ***\nالدفع يعمل مرتين\n    [Tags]    case:shop/buy/pay    AC-1    دفع    café\n    Log    تم الدفع    \n    Log\tété 支払い\nL’été est payé\n    [Tags]    case:shop/buy/pay\n    Fail    pas d’argent à la caisse\n' > "tests/متجر.robot"
+    git rm -q --cached tests/shop.robot; rm tests/shop.robot; git add .; git commit -qm "Im Büro"; shop; session 3
+    said=$(ask 3 'start_run {"app":"shop","agent":"Zoë"}'); has "$said" "It is your turn"
+    sh -c "$(echo "$said" | grep -o "cd '.*robot --listener .*" | head -1)" > robot.log 2>&1 || true
+    out=$(find "$work" -name output.xml | head -1); [ -n "$out" ] || fail "Robot wrote nothing: $(tail -3 robot.log)"
+    said=$(ask 3 "add_evidence {\"app\":\"shop\",\"ticket\":\"go\",\"output\":\"$out\"}"); has "$said" "1 passed, 1 failed"
+    ask 3 'end_run {}' >/dev/null; gates=$(ask 3 'check_gates {"ticket":"go"}'); has "$gates" "“الدفع يعمل مرتين” in متجر.robot: passed at"; has "$gates" "“L’été est payé” failed: pas d’argent à la caisse"
+    told "The gates, in the same session" "$gates"
+    all=$(ask 3 'show {"path":"shop/buy/pay"}'); for line in "Log    تم الدفع" "Log    été 支払い" "Fail    pas d’argent à la caisse"; do has "$all" "$line"; done; told "The tests, with their steps" "$all"
+    has "$(sqlite3 "$GARDEN_DB" "select json_extract(test, '$.tags') from tests")" '"دفع","café"' ;;
   kept) # A session from before an update hands in other results, and what tickets need is still there.
     # Garden 0.0.7, as people had it: it threw away every run that wasn't the last of any test.
     old="$root/target/old-garden/garden"
@@ -414,6 +504,45 @@ T
     # Another application's checkout runs none of it.
     git init -q "$work/other"; cd "$work/other"; mkdir .garden; sed 's/"shop"/"blog"/; s/till --version/touch ran; false/' ../.garden/garden.toml > .garden/garden.toml
     agent 'diagnose {"app":"shop"}' >/dev/null; [ ! -e ran ] || fail "ran another application's commands" ;;
+  next) # An agent hears how a ticket is done when it connects, and what comes next whenever it looks.
+    how=$(hello | garden mcp | python3 -c 'import json, sys; print(json.loads(sys.stdin.readline())["result"]["instructions"])')
+    for x in "do what its line \`next:\` says" "names the tests that are left" "whole folder with add_evidence" "stack the pull requests" "Never stop a run halfway"; do has "$how" "$x"; done
+    told "When it connects" "$how"
+    next() { agent 'check_gates {"ticket":"go"}' > said; has "$(cat said)" "next: $1"; told "$2" "$(garden ticket go | grep "^next:")"; }
+    agent 'save_app {"id":"shop","name":"Shop","tests":{"folder":"tests"}}' 'save_scenario {"app":"shop","id":"buy","name":"Buy","cases":[{"id":"pay","name":"Pay"}]}' 'save_ticket {"id":"go","name":"It sells","app":"shop","branch":"main"}' >/dev/null
+    next "write its acceptance criteria" "A new ticket"
+    agent 'save_ticket {"id":"go","criteria":["People can pay"]}' >/dev/null; next "choose its use cases" "It has criteria"
+    agent 'save_ticket {"id":"go","cases":["shop/buy/pay"]}' >/dev/null; next "call start_run with ticket" "It has use cases"
+    ran PASS ""; agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'end_run {}' >/dev/null; next "open its pull request" "Its test passed"
+    agent 'save_ticket {"id":"go","pr":"https://example.org/pull/1"}' >/dev/null; next "show the screenshots" "It has a pull request"
+    agent 'add_evidence {"ticket":"go","gate":"shots","link":"https://example.org/pull/1#c"}' >/dev/null; next "nothing for an agent: a person reviews" "The screenshots are there" ;;
+  left) # A turn names the ticket's tests that haven't passed at its commit, and the folder that has it.
+    shop; printf 'It refunds [all]?\n    [Tags]    case:shop/buy/pay\n    Log    refunded\nIt ships\n    Log    shipped\n' >> tests/shop.robot; git commit -qam more
+    out=$(agent 'start_run {"app":"shop","ticket":"go"}'); has "$out" "3 tests in"; has "$out" "2 of the 2 tests of"; has "$out" "“It pays” in shop.robot"; has "$out" "“It refunds [all]?”"; hasnt "$out" "“It ships”"; has "$out" "--argumentfile"
+    agent 'end_run {}' >/dev/null; ran PASS ""; out=$(agent 'start_run {"app":"shop","ticket":"go"}' 'add_evidence {"app":"shop","output":"output.xml"}' 'start_run {"app":"shop","ticket":"go"}')
+    has "$out" "1 of the 2 tests of"; told "One of its two tests has passed" "$(answer "$(agent 'start_run {"app":"shop","ticket":"go"}')" "Run them")"
+    list=$(find "$work/runs" -name tests.txt | sort | tail -1); [ "$(cat "$list")" = "--test It refunds [[]all]?" ] || [ "$(cat "$list")" = "--test It refunds [[]all][?]" ] || fail "the list holds: $(cat "$list")"
+    # Robot itself takes the list, and runs only that one.
+    dry=$(robot --dryrun --output NONE --log NONE --report NONE --argumentfile "$list" tests); has "$dry" "It refunds [all]?"; hasnt "$dry" "It pays"; hasnt "$dry" "It ships"; told "Robot, given that list" "$(echo "$dry" | grep PASS | head -1; echo "$dry" | grep "tests\{0,1\}," | head -1)"
+    # Another checkout of the same repository has the ticket's branch: the command goes there.
+    git worktree add -q -b go "$work/there"; ( cd "$work/there"; git commit -q --allow-empty -m "its work" ); at=$(git rev-parse --short=7 go)
+    out=$(agent 'save_ticket {"id":"go","branch":"go"}' 'start_run {"app":"shop","ticket":"go"}'); has "$out" "at go, $at"; has "$out" "/there' && "; hasnt "$out" "STOP"; hasnt "$out" "CAREFUL"
+    told "Its branch is checked out in another folder" "$(answer "$out" "Run them"; answer "$out" " && " | tail -1)"
+    # Once the main branch has its work, what is checked out there counts.
+    git merge -q --no-ff -m merged go; has "$(agent 'start_run {"app":"shop","ticket":"go"}')" "at main, $(git rev-parse --short=7 main)" ;;
+  commit) # A commit nobody has is refused, and an agent hears when a folder isn't what it says it tests.
+    shop; out=$(agent 'start_run {"app":"shop","commit":"0123456789012345678901234567890123456789"}'); has "$out" "there is no commit 0123456"; hasnt "$out" "It is your turn"; hasnt "$(garden status)" "tests since"
+    told "A commit that isn't there" "$(answer "$out" "Run them")"
+    # The first part of a commit is enough, and is kept whole.
+    out=$(agent "start_run {\"app\":\"shop\",\"commit\":\"$(git rev-parse --short=7 HEAD)\"}"); has "$out" "It is your turn"
+    python3 -c 'import json, os, sqlite3, sys; t = [json.loads(x[0]) for x in sqlite3.connect(os.environ["GARDEN_DB"]).execute("select turn from turns")]; assert not t or t[0]["commit"] == sys.argv[1], t' "$(git rev-parse HEAD)"
+    echo "# more" >> tests/shop.robot; out=$(agent 'start_run {"app":"shop"}'); has "$out" "CAREFUL: 1 file has changes"; told "A file was changed and not committed" "$(answer "$out" "Run them")"
+    git commit -qam two; out=$(agent "start_run {\"app\":\"shop\",\"commit\":\"$(git rev-parse HEAD~1)\"}"); has "$out" "STOP: "; has "$out" "git worktree add --detach"; told "No folder is at the commit" "$(answer "$out" "Run them")" ;;
+  folder) # Each part of a run leaves an output.xml in a folder of its own.
+    shop; for x in one two; do ran PASS ""; mkdir -p "run/$x"; sed "s/It pays/It pays $x/" output.xml > "run/$x/output.xml"; cp shot.png "run/$x/"; done; mkdir run/three; echo "<robot" > run/three/output.xml
+    out=$(agent 'start_run {"app":"shop"}' 'add_evidence {"app":"shop","output":"run"}'); has "$out" "NOT RECORDED: run/three/output.xml"; told "Three parts, of which one was stopped" "$(answer "$out")"
+    [ "$(echo "$out" | grep -o "Recorded 1 tests" | wc -l | tr -d ' ')" = 2 ] || fail "two parts were to be recorded"
+    mkdir empty; has "$(agent 'add_evidence {"app":"shop","output":"empty"}')" "has no output.xml" ;;
   number) # A benchmark is a gate with a number and a limit.
     shop; agent 'save_ticket {"id":"go","gates":[{"id":"fast","name":"Pays in under 10 ms","needs":"number","unit":"ms","under":10}]}' >/dev/null
     agent 'add_evidence {"ticket":"go","gate":"fast","number":25}' >/dev/null; has "$(agent 'check_gates {"ticket":"go"}')" "not passed: Pays in under 10 ms"

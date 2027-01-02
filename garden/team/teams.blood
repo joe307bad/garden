@@ -26,59 +26,93 @@ pub fn look_at_teams(mut b: garden.records.Book, patience: u64) -> bool needs { 
 }
 
 /// Whether the person was taken out of the team this device shows.
-pub fn is_out(trouble: str) -> bool { trouble.contains("aren't in this team") }
+pub fn is_out(trouble: str) -> bool { garden.app.is_out(trouble) }
 
 /// Shows another team on this device, whose database is at `db`. What the old one shared goes, once all
-/// of it was sent. So does what somebody wrote and didn't save, which is on this device alone: unless
-/// they `agreed`, it fails and names that. Agents on this machine work in the new one from here on.
-pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = false) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+/// of it was sent. So does what somebody wrote and didn't save, which is on this device alone, and, if they
+/// were taken out of the team, what it takes from them no more: unless they `agreed`, it fails and names that. Agents on this machine work in the new one from here on.
+/// `seen` are the attachments they agreed to lose, by id. Files that wait are sent for `most` seconds, or 0 for as long as it takes.
+pub fn show_team(mut b: garden.records.Book, db: str, team: str, agreed: bool = false, seen: Vec<str> = [], most: u64 = 0) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
     if b.place()? == team { return }
     // An agent that is changing something here finishes first: it would write the old team's into the new.
     let held = std.sys.Fs.lock_path_within("$db.lock", std.time.seconds(5)) catch { _ => fail garden.records.Error { why: "an agent is changing something here right now; try again" } }
     defer held.release()
+    // Nobody has agreed to lose what isn't sent if this is the first that is heard of it.
+    let knew = if b.team()? is .Some(j) { is_out(j.trouble) } else { false }
     let _ = meet(mut b, 4000, 0)?
     let out = if b.team()? is .Some(j) { is_out(j.trouble) } else { false }
     // Its pictures go the same way as its rows.
-    let files = if out { 0 } else { send_waiting(mut b, db) }
-    if files > 0 { fail garden.records.Error { why: "$files pictures and videos aren't at the server yet; they would be lost" } }
-    if !out { b.all_sent()? }
-    let left = garden.app.unsaved(drafts(db), b.board()?)
-    if left != "" && !agreed { fail garden.records.Error { why: "written but not saved, and lost for good: $left. Save or discard it first" } }
-    // A team one was taken out of takes nothing any more, so waiting for it is no use.
-    b.choose(team, out)?
+    if !out { let _ = send_waiting(mut b, db, most); tidy_attachments(mut b, db, if most == 0 { 0 } else { 5 }) }
+    {
+        // Nothing is added between the look and the end of it.
+        let turn = adding(db)?
+        defer turn.release()
+        let g = b.board()?
+        if !out {
+            b.all_sent()?
+            let files = unsent(mut b, db, g)?
+            if files != "" { fail garden.records.Error { why: "$NOT_YET: $files. $ONCE" } }
+        } else {
+            let files = missed(mut b, db, g, if agreed { seen } else { [] }, agreed && knew)?
+            if files != "" { fail garden.records.Error { why: "not sent yet, and lost for good, as this team takes nothing from you any more: $files" } }
+        }
+        let left = garden.app.unsaved(drafts(db), g)
+        if left != "" && !agreed { fail garden.records.Error { why: "written but not saved, and lost for good: $left. Save or discard it first" } }
+        // A team one was taken out of takes nothing any more, so waiting for it is no use.
+        b.choose(team, out)?
+        remove_drafts(db)
+    }
     wipe(db)
 }
+
+const NOT_YET: str = "not at the server yet, and they would be lost"
+const ONCE: str = "Try again once they are"
+/// How many seconds somebody who pressed a button waits for files. The app goes on sending them beside the page.
+const PRESSED: u64 = 10
 
 @derive(std.Json)
 struct Change { do: str, at: str, who: str, text: str }
 
+/// Has the server make a change, and answers what there is then. If the team that showed is gone for this person, by their
+/// `own` doing, it shows their usual one, and answers that too. The page they pressed on named what wasn't saved.
+fn change_there(mut b: garden.records.Book, db: str, change: str, here: str, own: bool) -> (garden.core.Orgs, bool) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error } {
+    let now = ask_teams(mut b, change, 8000)? ?? fail garden.records.Error { why: "this server knows no organizations; update it first" }
+    let _ = b.know(now)?
+    let still = if now.find(here) is .Some((i, k)) { now.orgs[i].teams[k].mine } else { false }
+    if here == "" || still || !own { return (now, false) }
+    b.choose(now.team, true)?
+    wipe(db)
+    (now, true)
+}
+
 /// Does what a button on the Teams page asks: `what` is its deed, see `garden.app.Deed`, and on a last
-/// line what was typed. Answers the page to show next.
+/// line what was typed. After that come the attachments that the page said would be lost, a line each. Answers the page to show next.
 pub fn change_teams(mut b: garden.records.Book, db: str, what: str) -> str needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Fs } fails { garden.records.Error, garden.core.Invalid } {
     let p = what.split("\n")
-    if p.len() < 4 { fail garden.core.Invalid { at: "teams", why: "nothing was asked for" } }
+    if p.len() < 4 { fail garden.core.Invalid { at: "teams", why: "have changed since: look at the page again" } }
     let (verb, at, who, text) = (p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone())
     let here = b.place()?
     if verb == "show" || verb == "show-anyway" {
-        show_team(mut b, db, at, verb == "show-anyway")?
+        show_team(mut b, db, at, verb == "show-anyway", p.slice(4, p.len()), PRESSED)?
         let _ = meet(mut b, 8000, 0)?
         let _ = look_at_teams(mut b, 4000)?
         return "settings/teams/t/$at"
     }
     // Leaving or deleting the team that shows: what is waiting goes first, for the others in it.
     let me = b.orgs()?.user
-    if verb == "out-team" && at == here && who == me { let _ = meet(mut b, 4000, 0)?; let _ = send_waiting(mut b, db) }
-    let now = ask_teams(mut b, std.json.encode(Change { do: verb.clone(), at: at.clone(), who: who.clone(), text }), 8000)? ?? fail garden.records.Error { why: "this server knows no organizations; update it first" }
-    let _ = b.know(now)?
-    // The team that showed is gone for this person, by their own doing: show their usual one. The page
-    // they pressed on named what wasn't saved.
-    let still = if now.find(here) is .Some((i, k)) { now.orgs[i].teams[k].mine } else { false }
-    if here != "" && !still && (verb == "delete-team" || (verb == "out-team" || verb == "out-org") && who == me) {
-        b.choose(now.team, true)?
-        wipe(db)
-        let _ = meet(mut b, 8000, 0)?
-        let _ = b.know(now)?
-    }
+    let org = if b.orgs()?.find(here) is .Some((i, _)) { b.orgs()?.orgs[i].id.clone() } else { "" }
+    let leaves = (verb == "out-team" && at == here || verb == "out-org" && at == org) && who == me
+    if leaves { let _ = meet(mut b, 4000, 0)?; let _ = send_waiting(mut b, db, PRESSED); tidy_attachments(mut b, db, 5) }
+    let change = std.json.encode(Change { do: verb.clone(), at: at.clone(), who: who.clone(), text })
+    let (now, gone) = if leaves {
+        // Nothing is added between the look and the end of it: once they are out, the team takes nothing any more.
+        let turn = adding(db)?
+        defer turn.release()
+        let files = missed(mut b, db, b.board()?, [], false)?
+        if files != "" { fail garden.records.Error { why: "$NOT_YET: $files. $ONCE" } }
+        change_there(mut b, db, change, here, true)?
+    } else { change_there(mut b, db, change, here, verb == "delete-team" || (verb == "out-team" || verb == "out-org") && who == me)? }
+    if gone { let _ = meet(mut b, 8000, 0)?; let _ = b.know(now)? }
     match verb {
         "new-org" | "rename-org" | "owner" | "member" => "settings/teams/o/${if now.made != "" { now.made } else { at }}"
         "new-team" | "accept" => "settings/teams/t/${now.made}"

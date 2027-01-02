@@ -1,0 +1,311 @@
+/// Releases: merged tickets together, tested together at one commit of the main branch, and ready or not.
+/// Garden publishes nothing: it keeps what a release holds and how its tests went, and that it is out once somebody says so.
+namespace garden.core
+
+/// Whether a ticket is in the release's commit, and if not, why: see `garden.cli.releases`.
+@derive(Eq, Show, std.Json)
+pub struct Holding { pub ticket: str, pub held: bool = false, pub why: str = "", pub commit: str = "" }
+
+/// One release. It lies beside the recordings, and its first key is one that no recording has, so a Garden from before there
+/// were releases passes over it. `tickets`, `commit` and `listed`, the commit's tests, change until it is `out`; from then on
+/// `report` is how it stood.
+@derive(Eq, Show, std.Json)
+pub struct Release {
+    pub released: str, pub of: str, pub version: str, pub about: str = "", pub tickets: Vec<str> = []
+    pub commit: str = "", pub message: str = "", pub holdings: Vec<Holding> = [], pub looked: str = "", pub listed: Vec<Test> = []
+    /// What GitHub said each pull request was merged as. That never changes, so it is asked once.
+    pub merges: Vec<Holding> = []
+    pub created: str = "", pub by: str = "", pub out: str = "", pub out_by: str = "", pub links: Vec<str> = [], pub report: Option<Report> = .None
+}
+pub fn release_name(app: str, version: str) -> str { "$app/$version" }
+pub fn Release.id(r: Release) -> str { "release-${r.released}" }
+/// What its test found has a row of its own, as people may change the release on other devices meanwhile.
+@derive(Eq, Show, std.Json)
+pub struct Tested { pub tested: str, pub commit: str = "", pub message: str = "", pub holdings: Vec<Holding> = [], pub looked: str = "", pub listed: Vec<Test> = [], pub merges: Vec<Holding> = [] }
+pub fn Tested.id(t: Tested) -> str { "releasetest-${t.tested}" }
+pub fn Release.tested(r: Release) -> Tested { Tested { tested: r.released.clone(), commit: r.commit.clone(), message: r.message.clone(), holdings: r.holdings.clone(), looked: r.looked.clone(), listed: r.listed.clone(), merges: r.merges.clone() } }
+pub fn Release.found(r: Release, t: Tested) -> Release {
+    let out = r.clone()
+    out.commit = t.commit.clone()
+    out.message = t.message.clone()
+    out.holdings = t.holdings.clone()
+    out.looked = t.looked.clone()
+    out.listed = t.listed.clone()
+    out.merges = t.merges.clone()
+    out
+}
+/// One that is out has one more row, which counts from then on: a device that hasn't heard of it can't take it back.
+pub fn Release.out_id(r: Release) -> str { "releaseout-${r.released}" }
+
+/// A release with the ids that its application and its tickets go by today.
+pub fn Board.renamed(g: Board, r: Release) -> Release {
+    let out = r.clone()
+    if g.app(r.of) is .Some(i) { out.of = g.apps[i].id.clone(); out.released = release_name(out.of, r.version) }
+    for i in 0..out.tickets.len() { out.tickets[i] = g.ticket_now(out.tickets[i]) }
+    for i in 0..out.holdings.len() { out.holdings[i].ticket = g.ticket_now(out.holdings[i].ticket) }
+    for i in 0..out.merges.len() { out.merges[i].ticket = g.ticket_now(out.merges[i].ticket) }
+    out
+}
+/// A ticket's id today: its code stays when it gets other words. Another ticket that is only called alike doesn't count.
+fn Board.ticket_now(g: Board, id: str) -> str {
+    let code = parted(id).0
+    for t in g.tickets { if t.id == id || code != "" && parted(t.id).0 == code { return t.id.clone() } }
+    id.clone()
+}
+
+/// A test that failed, or that hasn't run yet, at the release's commit.
+@derive(Eq, Show, std.Json)
+pub struct Lacking { pub of: str, pub name: str, pub file: str = "", pub why: str = "" }
+/// A benchmark at the release's commit, and the last number before it, from where.
+@derive(Eq, Show, std.Json)
+pub struct Gauge {
+    pub case: str, pub benchmark: Benchmark, pub required: bool = false, pub value: Option<f64> = .None, pub machine: str = "", pub at: str = ""
+    pub before: Option<f64> = .None, pub before_at: str = ""
+    /// The units that both were handed in with, which needn't be the benchmark's.
+    pub unit: str = "", pub before_unit: str = ""
+    /// A test of it failed, whatever it measured.
+    pub failed: bool = false
+}
+pub fn Gauge.fine(x: Gauge) -> bool { if x.failed { false } else if x.value is .Some(v) { x.benchmark.fits(v, x.unit) } else { false } }
+
+/// How a release stands. `lacks` is everything that keeps it from being ready, in words.
+@derive(Eq, Show, std.Json)
+pub struct Report { pub total: u64 = 0, pub passed: u64 = 0, pub failed: Vec<Lacking> = [], pub left: Vec<Lacking> = [], pub gauges: Vec<Gauge> = [], pub lacks: Vec<str> = [] }
+pub fn Report.ready(p: Report) -> bool { p.lacks.is_empty() }
+
+/// What somebody says of a release. None leaves it as it was.
+@derive(Eq, Show, std.Json)
+pub struct ReleaseChange { pub app: str, pub version: str, pub about: Option<str> = .None, pub tickets: Option<Vec<str>> = .None }
+
+fn is_version(v: str) -> bool {
+    // The last two are pages of a release.
+    if v == "" || v == "about" || v == "out" || v.len() > 40 || v.byte(0) == 46 || v.byte(0) == 45 { return false }
+    for i in 0..v.len() { let b = v.byte(i); if !(b >= 48 && b <= 57 || b >= 97 && b <= 122 || b >= 65 && b <= 90 || b == 46 || b == 45 || b == 43) { return false } }
+    true
+}
+pub fn release_at(all: Vec<Release>, name: str) -> Option<u64> { for i in 0..all.len() { if all[i].released == name { return .Some(i) } }; .None }
+/// The release that a ticket is in.
+pub fn release_of(all: Vec<Release>, ticket: str) -> Option<Release> { for r in all { if among(r.tickets, ticket) { return .Some(r.clone()) } }; .None }
+/// The newest first.
+pub fn newest_releases(all: Vec<Release>) -> Vec<Release> {
+    let out = all.clone()
+    out.sort_by(|a: Release, b: Release| -> Ordering { if a.created > b.created { .Less } else if a.created < b.created { .Greater } else { b.released.cmp(a.released) } })
+    out
+}
+
+/// The tickets a new release of this application is offered: merged, and in no release yet.
+pub fn Board.to_release(g: Board, app: str, all: Vec<Release>) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in g.tickets { if t.app == app && t.merged != "" && release_of(all, t.id) is .None { out.push(t.id.clone()) } }
+    out
+}
+
+/// A new release, or one that is changed. Left out, its tickets are those that `to_release` offers.
+pub fn Board.save_release(g: Board, all: Vec<Release>, c: ReleaseChange, now: str, by: str) -> Release fails { Invalid } {
+    let a = g.app(c.app) ?? fail bad(c.app, "there is no such application")
+    if !is_version(c.version) { fail bad(c.version, "can't be a version: use letters, digits, dots, hyphens and plus signs, as in 1.2.0") }
+    let name = release_name(g.apps[a].id, c.version)
+    let old: Option<Release> = if release_at(all, name) is .Some(i) { .Some(all[i].clone()) } else { .None }
+    if old is .Some(r) { if r.out != "" { fail bad(name, "is out since ${r.out[..std.num.min(10, r.out.len())]}, and no longer changes") } }
+    let r = old ?? Release { released: name.clone(), of: g.apps[a].id.clone(), version: c.version.clone(), created: now.clone(), by: by.clone(), tickets: g.to_release(g.apps[a].id, all) }
+    if c.about is .Some(x) { r.about = x.trim().clone() }
+    if c.tickets is .Some(ts) {
+        let ids: Vec<str> = []
+        for t in ts {
+            // One that it has already may be gone from Garden: that is no reason to refuse the others.
+            let i = g.ticket(t) ?? { if among(r.tickets, t) { if !among(ids, t) { ids.push(t.clone()) }; continue }; fail bad(t, "there is no such ticket") }
+            let id = g.tickets[i].id.clone()
+            if g.tickets[i].app != r.of { fail bad(id, "is a ticket of ${g.tickets[i].app}, not of ${r.of}") }
+            if release_of(all, id) is .Some(other) { if other.released != name { fail bad(id, "is in release ${other.version} already") } }
+            if !among(ids, id) { ids.push(id) }
+        }
+        r.tickets = ids
+    }
+    if r.tickets.is_empty() { fail bad(name, "has no tickets: none is merged that isn't in a release yet, so say which") }
+    // Whether they are all in its commit has to be looked at again.
+    let still: Vec<Holding> = []
+    for h in r.holdings { if among(r.tickets, h.ticket) { still.push(h.clone()) } }
+    r.holdings = still
+    r
+}
+
+/// The last outcome of a test at a commit.
+fn outcome_at(x: Test, runs: Vec<Recording>, commit: str) -> Option<Outcome> {
+    let best: Option<Outcome> = .None
+    // An older Garden may have left the numbers out of `last`, so the recording counts if it is as new.
+    if x.last is .Some(o) { if same(o.commit, commit) { best = .Some(o.clone()) } }
+    for r in runs {
+        if r.app != x.app || !same(r.commit, commit) { continue }
+        if best is .Some(b) { if r.at < b.at { continue } }
+        for z in r.tests { if z.test_id == x.id { best = .Some(r.outcome(z)) } }
+    }
+    best
+}
+
+/// The benchmarks that a release can't do without: those that any of its tickets requires.
+pub fn Release.required(r: Release, g: Board) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in r.tickets { if g.ticket(id) is .Some(i) { for k in g.tickets[i].required { if !among(out, k) { out.push(k.clone()) } } } }
+    out
+}
+
+/// How a release stands now. Only results at its commit count. One that is out stands as it stood then.
+pub fn Release.stands(r: Release, g: Board, known: Vec<Test>, runs: Vec<Recording>, numbers: Vec<Measured>, all: Vec<Release>) -> Report {
+    if r.out != "" { if r.report is .Some(p) { return p.clone() } }
+    let p = Report {}
+    for id in r.tickets {
+        let i = g.ticket(id) ?? { p.lacks.push("the ticket $id isn't in Garden any more"); continue }
+        if g.tickets[i].merged == "" { p.lacks.push("the ticket $id isn't merged"); continue }
+        if r.commit == "" { continue }
+        let found = false
+        for h in r.holdings { if h.ticket == id { found = true; if !h.held { p.lacks.push("the ticket $id isn't in ${short(r.commit)}: ${h.why}") } } }
+        if !found { p.lacks.push("nobody has looked whether the ticket $id is in ${short(r.commit)}") }
+    }
+    if r.commit == "" { p.lacks.push("no commit was tested yet"); return p }
+    let a = g.apps[g.app(r.of) ?? { p.lacks.push("${r.of} isn't in Garden any more"); return p }]
+    let must = r.required(g)
+    let numbers = g.follows(numbers)
+    for x in r.listed {
+        if a.only_measures(x) { continue }
+        p.total += 1
+        let y = x.clone()
+        for k in known { if k.id == x.id { y.last = k.last.clone() } }
+        let o = outcome_at(y, runs, r.commit) ?? { p.left.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone() }); continue }
+        if o.passed { p.passed += 1 } else { p.failed.push(Lacking { of: x.id.clone(), name: x.name.clone(), file: x.file.clone(), why: o.why.clone() }) }
+    }
+    if p.total == 0 { p.lacks.push("${short(r.commit)} has no regression tests") }
+    if p.failed.len() > 0 { p.lacks.push("${p.failed.len()} ${if p.failed.len() == 1 { "test" } else { "tests" }} failed") }
+    if p.left.len() > 0 { p.lacks.push("${p.left.len()} ${if p.left.len() == 1 { "test hasn't" } else { "tests haven't" }} run at ${short(r.commit)}") }
+    for path in a.benchmarks() {
+        let b = a.benchmark(path) ?? continue
+        let x = Gauge { case: path.clone(), benchmark: b.clone(), required: among(must, path) }
+        // Every number of its tests' last runs has to be fine, as for a ticket: one that isn't is the one to show.
+        for y in r.listed {
+            let measures = false
+            for k in y.cases() { if a.today(k) == path { measures = true } }
+            if !measures { continue }
+            let z = y.clone()
+            for k in known { if k.id == y.id { z.last = k.last.clone() } }
+            let o = outcome_at(z, runs, r.commit) ?? continue
+            if !o.passed { x.failed = true }
+            for n in o.numbers {
+                if a.today(n.of) != path { continue }
+                if x.value is .Some(v) { if !b.fits(v, x.unit) || b.fits(n.value, n.unit) && o.at < x.at { continue } }
+                x.value = .Some(n.value)
+                x.unit = n.unit.clone()
+                x.machine = o.machine.clone()
+                x.at = o.at.clone()
+            }
+        }
+        // Before it: at the release before this one, or else the last there was. Only of the same machine, as others are faster or slower.
+        let (at, from): (str, str) = ("", "")
+        for n in numbers {
+            if n.measured != path || same(n.commit, r.commit) || x.at != "" && (n.machine != x.machine || n.at >= x.at) { continue }
+            let of: str = ""
+            for o in all { if o.of == r.of && o.created < r.created && same(o.commit, n.commit) { of = "in release ${o.version}" } }
+            if from != "" && of == "" || n.at < at && !(from == "" && of != "") { continue }
+            at = n.at.clone()
+            from = of.clone()
+            x.before = .Some(n.value)
+            x.before_unit = n.unit.clone()
+            x.before_at = if of != "" { of } else { "at ${short(n.commit)}" }
+        }
+        if x.required && !x.fine() { p.lacks.push(if x.failed { "the benchmark $path is required, and a test of it failed" } else if x.value is .Some(v) { "the benchmark $path is required, and ${x.benchmark.reads_in(v, x.unit)} is ${x.benchmark.verdict(v, x.unit)}: ${x.benchmark.range()}" } else { "the benchmark $path is required, and wasn't measured at ${short(r.commit)}" }) }
+        p.gauges.push(x)
+    }
+    p
+}
+
+/// What is left to run at the release's commit: what hasn't passed, every benchmark that wasn't measured, and those it requires
+/// that aren't in range.
+pub fn Release.left(r: Release, g: Board, p: Report) -> Vec<Test> {
+    let out: Vec<Test> = []
+    let a = g.apps[g.app(r.of) ?? { return out }]
+    for x in r.listed {
+        let wanted = false
+        for y in p.failed { if y.of == x.id { wanted = true } }
+        for y in p.left { if y.of == x.id { wanted = true } }
+        // A test that measures besides what else it tests is done with that once it passed, but not with its number.
+        for k in x.cases() { for z in p.gauges { if z.case == a.today(k) && (a.only_measures(x) && z.value is .None || z.required && !z.fine()) { wanted = true } } }
+        if wanted { out.push(x.clone()) }
+    }
+    out
+}
+
+/// The release once it is out, as it stood then. `links` are where people get it.
+pub fn Release.goes_out(r: Release, p: Report, links: Vec<str>, now: str, by: str) -> Release fails { Invalid } {
+    if r.out != "" { fail bad(r.released, "is out already") }
+    if !p.ready() { fail bad(r.released, "isn't ready: ${joined(p.lacks, "; ")}") }
+    for l in links { if !is_web(l) { fail bad(l, "isn't an https address") } }
+    let out = r.clone()
+    out.out = now.clone()
+    out.out_by = by.clone()
+    out.links = links.clone()
+    out.report = .Some(p.clone())
+    out
+}
+
+fn a_shop() -> (Board, Vec<Test>) {
+    let a = App { id: "shop", name: "Shop", scenarios: [Scenario { id: "buy", name: "Buy", cases: [Case { id: "pay", name: "Pay" }, Case { id: "quick", name: "Quick", benchmark: .Some(Benchmark { measure: "time", unit: "ms", most: .Some(100.0) }) }] }] }
+    let g = Board { apps: [a], tickets: [Ticket { id: "a", app: "shop", merged: "2027-01-01", required: ["shop/buy/quick"] }, Ticket { id: "b", app: "shop" }, Ticket { id: "c", app: "shop", merged: "2027-01-01" }] }
+    (g, [Test { id: "1", app: "shop", name: "quick", file: "a.robot", tags: ["case:shop/buy/quick"] }, Test { id: "2", app: "shop", name: "pay", file: "a.robot", tags: ["case:shop/buy/pay"] }])
+}
+fn took(r: Recording, ms: f64) -> Recording { let out = r.clone(); out.tests[0].numbers = [Number { of: "shop/buy/quick", value: ms, unit: "ms" }]; out }
+fn ran_it(id: str, which: str, passed: bool, commit: str, at: str) -> Recording { Recording { id: id.clone(), app: "shop", commit: commit.clone(), at: at.clone(), machine: "mac", tests: [Ran { test_id: which.clone(), name: which.clone(), passed }] } }
+
+test "a release offers what is merged and in no other, and says what it can't be" {
+    let (g, _) = a_shop()
+    let r = g.save_release([], ReleaseChange { app: "shop", version: "1.0.0" }, "1", "Joe")?
+    assert r.tickets == ["a", "c"] && r.released == "shop/1.0.0"
+    assert g.to_release("shop", [r.clone()]).is_empty()
+    assert (try g.save_release([r.clone()], ReleaseChange { app: "shop", version: "1.1.0" }, "2", "Joe")) is .Err(_)
+    assert (try g.save_release([r.clone()], ReleaseChange { app: "shop", version: "1.1.0", tickets: .Some(["a"]) }, "2", "Joe")) is .Err(_)
+    assert (try g.save_release([], ReleaseChange { app: "shop", version: "../1" }, "2", "Joe")) is .Err(_)
+    let more = g.save_release([r.clone()], ReleaseChange { app: "shop", version: "1.0.0", tickets: .Some(["a", "b"]) }, "2", "Ann")?
+    assert more.tickets == ["a", "b"] && more.by == "Joe" && more.created == "1"
+    // One that isn't merged keeps it from being ready, and is named.
+    assert among(more.stands(g, [], [], [], [more.clone()]).lacks, "the ticket b isn't merged")
+}
+
+test "a release is ready once its tickets are in its commit, its tests passed there, and what it requires is in range" {
+    let (g, tests) = a_shop()
+    let r = g.save_release([], ReleaseChange { app: "shop", version: "1.1.0" }, "5", "Joe")?
+    r.commit = "abcdef1234"
+    r.listed = tests.clone()
+    r.holdings = [Holding { ticket: "a", held: true }, Holding { ticket: "c", why: "it was merged later" }]
+    let p = r.stands(g, tests, [ran_it("x", "2", true, "9999999", "6")], [], [r.clone()])
+    assert p.total == 1 && p.passed == 0 && p.left.len() == 1 && p.lacks.len() == 3 && p.lacks[0].contains("it was merged later")
+    assert r.left(g, p).map(|t: Test| -> str { t.id.clone() }) == ["1", "2"]
+    r.holdings[1].held = true
+    // Failed, then passed: the last one counts.
+    let runs: Vec<Recording> = [ran_it("x", "2", false, "abcdef1234", "6"), ran_it("y", "2", true, "abcdef1", "7"), took(ran_it("q", "1", true, "abcdef1234", "8"), 120.0)]
+    let old = Release { released: "shop/1.0.0", of: "shop", version: "1.0.0", commit: "1111111", created: "1" }
+    let numbers: Vec<Measured> = [Measured { measured: "shop/buy/quick", value: 80.0, at: "2", commit: "1111111", machine: "mac" }, Measured { measured: "shop/buy/quick", value: 85.0, at: "3", commit: "2222222", machine: "mac" }, Measured { measured: "shop/buy/quick", value: 9.0, at: "4", commit: "3333333", machine: "box" }, Measured { measured: "shop/buy/quick", value: 120.0, at: "8", commit: "abcdef1234", machine: "mac" }]
+    let q = r.stands(g, tests, runs, numbers, [r.clone(), old.clone()])
+    assert q.passed == 1 && q.gauges[0].value == .Some(120.0) && q.gauges[0].before == .Some(80.0) && q.gauges[0].before_at == "in release 1.0.0"
+    assert q.lacks.len() == 1 && q.lacks[0].contains("120 ms is out of range") && (try r.goes_out(q, [], "9", "Joe")) is .Err(_)
+    // Once it failed, its number doesn't count, and another number in range doesn't hide one that isn't.
+    runs.push(took(ran_it("q2", "1", false, "abcdef1234", "90"), 80.0))
+    assert r.stands(g, tests, runs, numbers, []).lacks == ["the benchmark shop/buy/quick is required, and a test of it failed"]
+    runs.push(took(ran_it("q3", "1", true, "abcdef1234", "91"), 130.0))
+    runs[runs.len() - 1].tests[0].numbers.push(Number { of: "shop/buy/quick", value: 70.0, unit: "ms" })
+    let two = r.stands(g, tests, runs, numbers, [])
+    assert two.gauges[0].value == .Some(130.0) && !two.ready() && r.left(g, two).len() == 1
+    runs.push(took(ran_it("q4", "1", true, "abcdef1234", "92"), 90.0))
+    let done = r.stands(g, tests, runs, numbers, [r.clone()])
+    assert done.ready() && done.gauges[0].before == .Some(85.0) && r.left(g, done).is_empty()
+    // Once out it stands as it stood, whatever runs later, and can't be changed.
+    let out = r.goes_out(done, ["https://example.com/shop"], "9", "Joe")?
+    assert out.stands(g, tests, [ran_it("z", "2", false, "abcdef1234", "99")], [], []) == done
+    assert (try g.save_release([out], ReleaseChange { app: "shop", version: "1.1.0", about: .Some("x") }, "9", "Joe")) is .Err(_)
+}
+
+test "a release follows its tickets and its application to other ids, and other tickets that are called alike don't count" {
+    let r = Release { released: "shop/1.0.0", of: "shop", version: "1.0.0", tickets: ["abcd2-go", "efgh3-gone"], holdings: [Holding { ticket: "abcd2-go", held: true }] }
+    let g = Board { apps: [App { id: "store", name: "Store", was: ["shop"] }], tickets: [Ticket { id: "abcd2-stay", app: "store", merged: "1" }, Ticket { id: "wxyz4-gone", app: "store" }] }
+    let now = g.renamed(r)
+    assert now.released == "store/1.0.0" && now.of == "store" && now.tickets == ["abcd2-stay", "efgh3-gone"] && now.holdings[0].ticket == "abcd2-stay"
+    // One whose ticket is gone can still be changed.
+    assert g.save_release([now.clone()], ReleaseChange { app: "store", version: "1.0.0", tickets: .Some(["efgh3-gone"]) }, "2", "Joe")?.tickets == ["efgh3-gone"]
+    assert (try g.save_release([], ReleaseChange { app: "store", version: "about" }, "2", "Joe")) is .Err(_)
+}

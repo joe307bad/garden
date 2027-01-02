@@ -95,13 +95,15 @@ class speed:
         return taken
 
     @keyword
-    def every_page_is_quick(self, kind, how, rounds):
+    def every_page_is_quick(self, kind, how, rounds, benchmark=''):
         """95 of 100 clicks on each page show it within the limit."""
         d = self._device(kind)
         calm()
         found = pages.measure(d, int(rounds), how)
         logger.info(f'<pre>{pages.report(found)}</pre>', html=True)
         logger.console(f'\n{kind}, {how}\n{pages.report(found)}')
+        if benchmark:  # Garden keeps it: the slowest page's time, which 95 of 100 clicks stay within
+            logger.info('benchmark %s: %.1f ms' % (benchmark, max(pages.share(all, .95) for all in found.values())))
         slow = {page: round(pages.share(all, .95)) for page, all in found.items() if pages.share(all, .95) > pages.LIMIT}
         d.start('track')
         time.sleep(4)
@@ -165,8 +167,10 @@ class speed:
         places = back.drags(d, int(step))
         deepest, most = max(p[0] for p in places), max(p[2] for p in places)
         logger.info(f'{len(places)} places, {deepest} points down at most, {most} lines on the page at most')
-        if deepest < back.LONG * 4 or places[-1][0] != 0:
-            raise AssertionError(f'it went {deepest} points down and ended {places[-1][0]} down')
+        # All of it: what can be pressed is at least 44 points high, and once the end was reached it went no further.
+        at_end = [p[0] for p in places].count(deepest)
+        if deepest < 200 * 44 or at_end < 10 or places[-1][0] != 0:
+            raise AssertionError(f'it went {deepest} points down, was there {at_end} times and ended {places[-1][0]} down')
         empty = [p for p in places if p[1]]
         if empty:
             raise AssertionError(f'{len(empty)} of {len(places)} places had lines missing, such as {empty[0]}')
@@ -294,7 +298,8 @@ class speed:
             # Where the editor stands on the page is looked up first.
             down = range(0, 1001, 100)
             d.start('track/blog-003', f'1500 {EDIT} {ticket}' + self._ways(kind, down, 2500))
-            editor = self._seek(d, f'writing-{kind}-editor', [LABEL], 1, len(down))
+            # With its heading, so that what is typed right below it is in the picture too, also if a slow Mac skipped a place.
+            editor = self._seek(d, f'writing-{kind}-editor', [LABEL, 'Acceptance Criteria'], 1, len(down))
             d.stop()
             d.fill(hub)  # as if it was never opened
             down = range(0, 4001, 400)

@@ -1,0 +1,128 @@
+/// What is attached to a ticket, for agents: they put a file there, are told what is there, and look at it. A model sees
+/// pictures but can't play a recording, so of a recording it gets stills.
+namespace garden.cli
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Attach { ticket: str = "", file: str = "", note: str = "", attachment: str = "" }
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct ShowAttachment { attachment: str, from: f64 = 0.0, to: f64 = 0.0, stills: u64 = 8 }
+
+/// A picture bigger than this is made smaller first: models take no more than 5 MB, as text a third longer than it is.
+const MOST_SHOWN: u64 = 3_500_000
+const WIDEST: u64 = 1600
+
+fn attachments_text(g: garden.core.Board, i: u64) -> str requires i < g.tickets.len() {
+    let all = g.attached(i)
+    if all.is_empty() { return "" }
+    let out: str = "attachments, which show what it is about; look at one with show_attachment:\n"
+    for a in all {
+        out.push("  ${a.id()}: ${if a.file.is_video() { "a recording" } else { "a picture" }}${if a.file.about == "" { "" } else { ", ${a.file.about}" }}${if a.by == "" { "" } else { ", added by ${a.by}" }}${if a.at == "" { "" } else { " on ${a.at}" }}${if a.note == "" { "" } else { "\n    note: ${a.note.replace("\n", "\n    ")}" }}\n")
+    }
+    out
+}
+
+fn add_attachment(argv: Vec<str>, x: Attach) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { garden.core.Invalid } {
+    let held = lock(argv)?
+    defer held.release()
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    if x.attachment != "" {
+        // As below: another server may be taking this device in, which deletes what is here.
+        let turn = garden.team.adding(book_path(argv)) catch { e => fail sorry(e) }
+        defer turn.release()
+        g = book.board() catch { e => fail sorry(e) }
+        if x.file != "" || x.ticket != "" { fail garden.core.Invalid { at: "arguments", why: "with `attachment`, only its `note` changes: leave `ticket` and `file` out" } }
+        let after = g.note(x.attachment, x.note)?
+        book.keep(g, after) catch { e => fail sorry(e) }
+        return "Changed the note of ${x.attachment}."
+    }
+    if g.ticket(x.ticket) is .None { fail garden.core.Invalid { at: if x.ticket == "" { "arguments" } else { x.ticket.clone() }, why: if x.ticket == "" { "give a `ticket` and a `file`" } else { "there is no such ticket" } } }
+    if x.file == "" { fail garden.core.Invalid { at: "arguments", why: "`file` is the path of a picture or a recording" } }
+    let f = garden.team.keep_attachment(book_path(argv), forward(x.file))?
+    let who = try { (book.team()? ?? fail garden.records.Error { why: "" }).team.holder().preferred_username ?? "" } catch { _ => "" }
+    // Another server may be taking this device in right now, which deletes what is here.
+    let turn = garden.team.adding(book_path(argv)) catch { e => fail sorry(e) }
+    defer turn.release()
+    g = book.board() catch { e => fail sorry(e) }
+    let after = g.attach(x.ticket, f, x.note, if who == "" { "an agent on ${machine_name()}" } else { "$who's agent on ${machine_name()}" }, now())?
+    book.keep(g, after) catch { e => fail sorry(e) }
+    // Where it is now: tickets are ordered by when they changed.
+    let i = g.ticket(x.ticket) ?? fail garden.core.Invalid { at: x.ticket.clone(), why: "is gone" }
+    let id = garden.core.Attachment { ticket: g.tickets[i].id.clone(), file: f }.id()
+    "Attached to ${g.tickets[i].name}, as $id. It is no evidence, so no gate changes."
+}
+
+fn show_attachment(argv: Vec<str>, x: ShowAttachment) -> mcp.Tool.Result needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } fails { garden.core.Invalid } {
+    let book = open(argv)?
+    defer book.close()
+    let g = book.board() catch { e => fail sorry(e) }
+    let a = g.attachments[g.attachment(x.attachment) ?? fail garden.core.Invalid { at: x.attachment.clone(), why: "there is no such attachment: show_ticket says which there are" }]
+    let path = garden.team.fetch_file(mut book, book_path(argv), a.file) catch { e => fail garden.core.Invalid { at: x.attachment.clone(), why: "isn't on this machine yet: ${e.why}" } }
+    let said = "${if a.file.is_video() { "A recording" } else { "A picture" }}${if a.by == "" { "" } else { ", added by ${a.by}" }}${if a.at == "" { "" } else { " on ${a.at}" }}.${if a.note == "" { "" } else { "\nIts note: ${a.note}" }}\nThe file: $path"
+    let work = "${std.os.env("TMPDIR") ?? "/tmp"}/garden-stills-${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(work) ?? ()
+    defer { std.sys.Fs.remove_tree(work) ?? () }
+    let out = mcp.Tool.Result { content: [] }
+    if !a.file.is_video() {
+        match picture(path, work, a.file.size) {
+            .Some((data, kind)) => { out.content.push(.Text(said)); out.content.push(.Image { data_base64: data, mime_type: kind }) }
+            .None => out.content.push(.Text("$said\nIt can't be shown here as it is, and nothing here can turn it into a JPEG: install ffmpeg."))
+        }
+        return out
+    }
+    let n = std.num.max(1, std.num.min(20, x.stills))
+    let (stills, why) = stills_of(path, work, x.from, x.to, n)
+    if stills.is_empty() { out.content.push(.Text("$said\nNo stills could be made of it here: $why")); return out }
+    out.content.push(.Text("$said\n${stills.len()} stills of it, in order:"))
+    for (at, file) in stills {
+        let bytes = std.sys.Fs.read(file) catch { _ => continue }
+        out.content.push(.Text("At ${seconds_text(at)}:"))
+        out.content.push(.Image { data_base64: as_text(bytes.view_of()), mime_type: "image/jpeg" })
+    }
+    out
+}
+
+/// A time in a recording, to a tenth of a second: `7.5 s`.
+fn seconds_text(at: f64) -> str { let t = (at * 10.0 + 0.5).to_u64(); "${t / 10}.${t % 10} s" }
+
+/// A picture as text and what kind it is, smaller or as a JPEG if a model couldn't take it as it is.
+fn picture(path: str, work: str, size: u64) -> Option<(str, str)> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let kind = if path.ends_with(".png") { "image/png" } else if path.ends_with(".jpg") { "image/jpeg" } else if path.ends_with(".gif") { "image/gif" } else if path.ends_with(".webp") { "image/webp" } else { "" }
+    if kind != "" && size <= MOST_SHOWN { return .Some((as_text((std.sys.Fs.read(path) ?? return .None).view_of()), kind)) }
+    let small = "$work/small.jpg"
+    if start("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "$WIDEST", path.clone(), "--out", small.clone()]).code != 0 {
+        if start("ffmpeg", ["-loglevel", "error", "-y", "-i", path.clone(), "-vf", "scale='min($WIDEST,iw)':-2", "-frames:v", "1", small.clone()]).code != 0 { return .None }
+    }
+    .Some((as_text((std.sys.Fs.read(small) ?? return .None).view_of()), "image/jpeg"))
+}
+
+/// Up to `n` stills of a recording between two times, or of all of it, evenly apart, each with its time; and why there
+/// are none. ffmpeg makes them.
+fn stills_of(path: str, work: str, from: f64, to: f64, n: u64) -> (Vec<(f64, str)>, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let asked = start("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path.clone()])
+    if asked.code == -1 { return ([], "ffmpeg isn't installed on this machine. Install it, or open the file in something that plays it") }
+    let long = std.num.parse_f64(asked.output.trim()) catch { _ => return ([], "how long it is can't be told") }
+    let (begin, end) = (std.num.max(0.0, std.num.min(from, long)), if to > from { std.num.min(to, long) } else { long })
+    // The very last picture is often past the end.
+    let last = std.num.max(begin, end - 0.1)
+    let out: Vec<(f64, str)> = []
+    for i in 0..n {
+        let at = if n == 1 { begin } else { begin + (last - begin) * i.to_f64() / (n - 1).to_f64() }
+        let file = "$work/${i + 100}.jpg"
+        let r = start("ffmpeg", ["-loglevel", "error", "-y", "-ss", "$at", "-i", path.clone(), "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", file.clone()])
+        if r.code == 0 && (std.sys.Fs.exists(file) ?? false) { out.push((at, file)) } else if out.is_empty() && i + 1 == n { return ([], garden.core.last_line(r.error)) }
+    }
+    (out, "")
+}
+
+/// Bytes as MCP carries them.
+fn as_text(bytes: [u8]) -> str {
+    let out: Vec<u8> = Vec.filled(std.enc.base64_encoded_len(bytes.len(), .Standard), 0u8)
+    let n = std.enc.base64_encode_into(bytes, .Standard, mut out)
+    std.text.from_utf8_lossy(out.slice(0, n))
+}
+
+test "bytes are carried as base64" { assert as_text([72, 105, 33, 10]) == "SGkhCg==" && as_text([]) == "" }

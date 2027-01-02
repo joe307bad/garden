@@ -27,7 +27,7 @@ fn pause(m: garden.app.Model, reached: bool, signing: bool) -> u64 {
 }
 
 pub fn main() {
-    provide { std.sys.Host, plasma.mac.Kit, plasma.mac.Waker, std.tasks.PoolTasks } {
+    provide { std.sys.Host, plasma.mac.Kit, plasma.mac.Waker, std.tasks.PoolTasks, garden.eyes.Apple } {
         let path = book_path()
         // The app that people download holds an updater, which must be opened: it isn't in the sandbox.
         let updater = "${std.path.parent(plasma.mac.app_folder()) ?? "."}/Helpers/${garden.app.NAME} Updater.app"
@@ -39,20 +39,41 @@ pub fn main() {
         if argv.len() == 2 && argv[0] == "--show" { first.go(argv[1]) }
         // A look at the server may take long: neither what somebody asked for nor a picture waits for it.
         let (looks, asks, files) = (std.sync.Channel.new<Job>(0), std.sync.Channel.new<Job>(0), std.sync.Channel.new<Vec<garden.core.File>>(0))
+        let sends = std.sync.Channel.new<bool>(0)
+        // Making a preview takes minutes, and nothing else waits for that.
+        let posts = std.sync.Channel.new<Job>(0)
         let news = std.sync.Channel.new<News>(0)
         fetch(mut first, path, files)
         // Only these threads ask servers anything, so only they need to know which certificates count.
         // They read the environment from a copy: reading it itself isn't safe on several threads.
         let trusted = garden.team.trusted("")
         scope {
-            let looks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, looks, news) } }
-            let asks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { work(path, asks, news) } }
+            let looks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { provide { garden.eyes.Eyes } { work(path, looks, news) } } }
+            let asks_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { provide { garden.eyes.Eyes } { work(path, asks, news) } } }
+            let posts_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { provide { garden.eyes.Eyes } { work(path, posts, news) } } }
             let files_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { fetch_all(path, files, news) } }
+            let sends_done = fork { provide { std.sys.Env.Snapshot, garden.team.Trust(trusted) } { send_files(path, sends, news) } }
+            // What was attached while the server was away.
+            let _ = sends.try_send(true)
             plasma.mac.run<garden.app.Model>(garden.app.NAME, first, |m: garden.app.Model| -> plasma.Screen { garden.app.draw(m) }, |mut m: garden.app.Model, move msg: plasma.Msg| {
                 match msg.kind {
                     // Kept with every change, before anything else is done.
                     garden.app.DRAFT => if msg.arg / 2 < m.board.tickets.len() { if type_on(mut m, path, msg.arg / 2, msg.arg % 2 == 1, plasma.mac.typed()) { plasma.mac.autosaved() } }
-                    garden.app.NEWS => loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                    garden.app.NEWS => {
+                        loop { hear(mut m, path, news.try_recv() catch { _ => break }); if !m.editing { fetch(mut m, path, files) } }
+                        // What was asked for while another was being done, one after the other.
+                        if !m.changing && !m.marks_wait.is_empty() {
+                            let (from, what) = m.marks_wait[0].clone()
+                            m.marks_wait = m.marks_wait[1..].to_vec()
+                            m.pressed = from
+                            m.changing = asks.try_send(Job { kind: garden.app.MARK, what }) is .Ok(_)
+                        }
+                        if garden.team.files_wait(path) { let _ = sends.try_send(true) }
+                    }
+                    garden.app.ATTACH => if m.takes_files() is .Some(id) { give(asks, id, plasma.mac.choose_files(garden.app.FILE_KINDS)) }
+                    garden.app.GIVEN => { let all = plasma.mac.given_files(); if m.takes_files() is .Some(id) { give(asks, id, all) } }
+                    garden.app.SAVE_NOTE => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: "${m.board.attachments[msg.arg].id()}\n${plasma.mac.typed()}" }) }
+                    garden.app.DETACH => if msg.arg < m.board.attachments.len() { let _ = asks.try_send(Job { kind: msg.kind, what: m.board.attachments[msg.arg].id() }) }
                     garden.app.TICK => {
                         // While agents are at work, the queues are worth asking about often; otherwise news can wait,
                         // and a server that didn't answer gets a minute's peace. It goes on while somebody writes, so
@@ -77,14 +98,28 @@ pub fn main() {
                     garden.app.LINK => { let _ = asks.try_send(Job { kind: msg.kind, what: plasma.mac.opened_link() ?? "" }) }
                     garden.app.SYNC | garden.app.JOIN | garden.app.DECLINE | garden.app.SIGNOUT | garden.app.PAGE | garden.app.MOVE | garden.app.TRUST => { let _ = asks.try_send(Job { kind: msg.kind, what: m.path() }) }
                     // What a button on a page of Teams does, one at a time: pressed twice, it would do it twice.
-                    garden.app.DEED => if !m.changing {
+                    garden.app.DEED => if m.posts_open() {
+                        if m.posting != "" { return }
                         m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
-                        m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_)
+                        if posts.try_send(Job { kind: POSTED, what: "${m.deed(msg.arg)}\n${m.team.typed}" }) is .Ok(_) { m.posting = m.path() }
+                    } else if !m.changing {
+                        m.team.typed = if m.teams_form() { plasma.mac.typed() } else { "" }
+                        m.pressed = m.path()
+                        m.changing = asks.try_send(Job { kind: msg.kind, what: "${m.deed(msg.arg)}\n${m.team.typed}\n${garden.core.joined(m.team.alone, "\n")}" }) is .Ok(_)
+                    }
+                    // A benchmark's button or limit. What is pressed while another is being done waits for its turn, and
+                    // a limit that is let go of twice quickly ends where it was last.
+                    garden.app.MARK | garden.app.MARK_LEAST | garden.app.MARK_MOST => {
+                        m.team.typed = if m.sheet_open() { plasma.mac.typed() } else { "" }
+                        let what = m.marks(msg, m.team.typed) ?? { return }
+                        if m.changing { m.wait_with(what); return }
+                        m.pressed = m.path()
+                        m.changing = asks.try_send(Job { kind: garden.app.MARK, what }) is .Ok(_)
                     }
                     // The other version of a text that two people wrote.
                     garden.app.TAKE_OTHER => if msg.arg / 2 < m.board.tickets.len() { let _ = asks.try_send(Job { kind: msg.kind, what: garden.app.editor_name(m.board.tickets[msg.arg / 2].id, msg.arg % 2 == 1) }) }
                     // Somebody has read what this deletes, so nothing more may be written until it is done.
-                    garden.app.LEAVE => if !m.changing { m.changing = asks.try_send(Job { kind: msg.kind, what: m.path() }) is .Ok(_) }
+                    garden.app.LEAVE => if !m.changing { m.changing = asks.try_send(Job { kind: msg.kind, what: garden.core.joined(m.team.alone, "\n") }) is .Ok(_) }
                     garden.app.EDIT | garden.app.EDIT_PLAN if m.changing => {}
                     garden.app.OUT => { let _ = asks.try_send(Job { kind: msg.kind, what: m.device(msg.arg) }) }
                     garden.app.MERGE => if m.marking(msg.arg) is .Some(what) { let _ = asks.try_send(Job { kind: msg.kind, what }) }
@@ -93,22 +128,33 @@ pub fn main() {
                     _ => {
                         if garden.app.copied(m, msg) is .Some(words) { plasma.mac.copy(words) }
                         let had = m.drafts.clone()
+                        let was = m.editing
                         garden.app.on(mut m, msg)
-                        let _ = garden.team.change_drafts(path, had, m.drafts)
+                        if !m.opens(msg.kind) { let _ = garden.team.change_drafts(path, had, m.drafts) } else if !garden.team.open_text(path, m.ticket_id(), m.planning, had, m.drafts) {
+                            // Its server has just been changed, or its text is busy: nothing may be written that could be lost.
+                            m.editing = was
+                            m.drafts = had
+                            let _ = asks.try_send(Job { kind: READ, what: "" })
+                        }
                         if garden.app.filters(msg.kind) { garden.team.keep_view(path, m.tracked) }
                         fetch(mut m, path, files)
                         // What came while somebody was writing hasn't been shown yet.
                         if msg.kind == garden.app.CANCEL { let _ = asks.try_send(Job { kind: READ, what: "" }) }
                     }
                 }
-            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }))
+            }, .Some(plasma.Msg { kind: garden.app.LINK }), .None, .Some(plasma.Msg { kind: garden.app.NEWS }), .Some(plasma.Msg { kind: garden.app.GIVEN }))
             // The window is closed: nobody waits for a slow server now.
-            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files)
+            std.sync.Channel.close(looks); std.sync.Channel.close(asks); std.sync.Channel.close(files); std.sync.Channel.close(sends)
             std.tasks.scope_token().cancel()
-            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move files_done)
+            std.tasks.Task.join_ok(move looks_done); std.tasks.Task.join_ok(move asks_done); std.tasks.Task.join_ok(move posts_done); std.tasks.Task.join_ok(move files_done); std.tasks.Task.join_ok(move sends_done)
         }
-        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move files); std.sync.Channel.release(move news)
+        std.sync.Channel.release(move looks); std.sync.Channel.release(move asks); std.sync.Channel.release(move posts); std.sync.Channel.release(move files); std.sync.Channel.release(move sends); std.sync.Channel.release(move news)
     }
+}
+
+/// Has files put on ticket `id`, beside the window: a recording takes a while to copy.
+fn give(asks: std.sync.Channel<Job>, id: str, paths: Vec<str>) needs { std.tasks.Tasks } {
+    if !paths.is_empty() { let _ = asks.try_send(Job { kind: garden.app.GIVEN, what: "$id\n${std.text.join(paths, "\n")}" }) }
 }
 
 /// Asks for the pictures and videos of the page that is showing, the first time it opens.
@@ -120,19 +166,31 @@ fn fetch(mut m: garden.app.Model, path: str, files: std.sync.Channel<Vec<garden.
     if new.len() > 0 { let _ = files.try_send(new) }
 }
 
+/// Whether the page is one of those whose buttons are deeds: see `garden.app.Deed`.
+fn in_rooms(at: str) -> bool { at.starts_with("settings/teams") || at.starts_with("settings/posts") || at.contains("#benchmark") || at.starts_with("track/") || at.starts_with("releases") }
+
 /// Puts in place what was done beside the window.
 fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, plasma.mac.Kit } {
     // Only which files are there has changed: `fetch` looks.
-    if n.kind == FETCHED { return }
+    if n.kind == FETCHED { m.sending = garden.team.on_their_way(path, m.board); return }
     let News { kind, done, model } = n
     let looked = kind == garden.app.TICK
     if looked { m.looking = false }
-    let deed = kind == garden.app.DEED
+    let deed = kind == garden.app.DEED || garden.app.is_mark(kind)
     if deed || kind == garden.app.LEAVE { m.changing = false }
+    // Whoever went elsewhere while it was done stays there, with what they were typing.
+    let posted = kind == POSTED
+    let asked = posted || deed
+    let here = asked && (if posted { m.posting.clone() } else { m.pressed.clone() }) == m.path()
+    if posted { m.posting = "" }
+    if asked && !here {
+        if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
+        if m.editing || m.teams_form() || m.team_open() { return }
+    }
     if done.page != "" { plasma.mac.browse(done.page) }
     if kind == garden.app.PAGE { return }
     let types = kind == garden.app.HUB || kind == garden.app.SIGNIN
-    if (types || kind == garden.app.SIGNOUT || kind == garden.app.LEAVE || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || deed && m.path().starts_with("settings/teams")) && !done.changed { m.team.refused = done.why; return }
+    if (types || kind == garden.app.SIGNOUT || kind == garden.app.LEAVE || kind == garden.app.OUT || kind == garden.app.MOVE || kind == garden.app.TRUST || here && in_rooms(m.path())) && !done.changed { m.team.refused = done.why; return }
     if done.why != "" { std.sys.Stdio.eprintln("garden: ${done.why}") }
     let was_ok = m.team.trouble == ""
     // How long depends on what this look found: an agent that just started is worth following at once. What
@@ -144,8 +202,8 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
     let open = m.editing
     if model is .Some(new) {
         let (at, rest) = (m.path(), m.rest_until)
-        let in_teams = at.starts_with("settings/teams")
-        let typed = if m.teams_form() && !deed { plasma.mac.typed() } else { "" }
+        let in_teams = in_rooms(at)
+        let typed = if m.teams_form() && !asked { plasma.mac.typed() } else { "" }
         let old = std.mem.replace(mut m, new.clone())
         m.stay(old)
         // What was saved needs no draft now.
@@ -153,8 +211,10 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
         // Not what the thread read: more may be written by now.
         m.keep_writing(old.drafts, garden.team.drafts(path))
         // Whoever has left Teams meanwhile isn't taken back.
-        m.go(if done.go != "" && in_teams { done.go } else { at })
-        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !deed { m.team.refused = old.team.refused.clone() } }
+        m.go(if done.go != "" && in_teams && (!asked || here) { done.go } else { at })
+        if m.path() == at { m.unfit = old.unfit.clone() }
+        if m.path() != at { m.past.push(at) } else if in_teams { m.team.typed = typed; if !asked { m.team.refused = old.team.refused.clone() } }
+        if here && done.why != "" { m.team.refused = done.why.clone() }
         m.rest_until = rest
         // The application's own page keeps the scenario that was chosen, if it is still there.
         if m.spots.len() > 0 && m.spots[m.showing].scenario is .None && !m.all { if old.scenario is .Some(i) { if i < m.board.apps[m.spots[m.showing].app].scenarios.len() { m.scenario = old.scenario } } }
@@ -162,6 +222,10 @@ fn hear(mut m: garden.app.Model, path: str, move n: News) needs { std.sys.Fs, st
         m.planning = old.planning
         if kind == garden.app.LINK && m.team.offer != "" { m.go("team") }
     }
+    // A file can still have been on its way to the server when it was asked for: `fetch` asks once more.
+    if looked { m.missing = [] }
+    // Those that did work are on the page too.
+    if kind == garden.app.GIVEN || kind == garden.app.SAVE_NOTE || kind == garden.app.DETACH { m.not_attached(done.why) }
     if kind == garden.app.SYNC || looked && m.team.hub != "" { m.synced(kind == garden.app.SYNC, was_ok, done.reached && done.why == "", done.why, done.sent, done.received) }
 }
 

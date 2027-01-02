@@ -118,6 +118,21 @@ What is typed survives leaving the page and the end of the app
         The Plan Should Be    ${device}    start
     END
 
+A sign-in to another server that ends as somebody writes deletes nothing unasked
+    [Documentation]    The sign-in is held back until the editor is open and something is typed in it. Then the person is
+    ...                asked once more, and is told what goes.
+    [Tags]    case:garden/editor/kept    case:garden/server/change
+    FOR    ${device}    IN    Mac    iPhone
+        On A Database Of Its Own    ${device}
+        Somebody Agrees To Change The Server    ${device}
+        The Sign In Ends Once Somebody Writes    ${device}    Only here
+        Nothing Was Deleted    ${device}    Only here
+        ${pid}=    Look At The Server    ${device}
+        Should Show    ${device}    ${pid}    asked-again-${device}    Change Server?    lost for good: It sells at the till
+        Somebody Agrees Again    ${device}
+    END
+    [Teardown]    Back To The First Database
+
 Saving keeps every letter, touched or not
     [Tags]    case:garden/editor/exact    AC-12
     FOR    ${device}    IN    Mac    iPhone
@@ -208,6 +223,20 @@ Make The Ticket
         Forget Drafts    ${device}
         An Agent Saves The Plan    ${device}    ${text}
     END
+
+On A Database Of Its Own
+    [Arguments]    ${device}
+    Stop Writing
+    Copy File    ${ROOT}/target/writing/garden.db    ${ROOT}/target/writing/moves.db
+    IF    $device == 'Mac'    Set Test Variable    ${DB}    ${ROOT}/target/writing/moves.db    ELSE    iPhone Uses    ${ROOT}/target/writing/moves.db
+    Forget Drafts    ${device}
+
+Back To The First Database
+    Stop Writing
+    Set Test Variable    ${DB}    ${ROOT}/target/writing/garden.db
+    iPhone Uses    ${DB}
+    Forget Drafts    iPhone
+    Remove Files    ${ROOT}/target/writing/moves.db*
 
 Editing
     [Documentation]    A plan that says `text` becomes `after` with these steps.

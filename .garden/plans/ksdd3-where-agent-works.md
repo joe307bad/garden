@@ -2,24 +2,21 @@
 
 ## Why nothing turned
 
-Two things in Garden don't know of each other:
+A turn (`start_run`) and work (`start_work`) didn't know of each other. Only `start_work` made a dot turn, agents have to call it themselves, and they forget. On 2026-12-31 a run of 114 tests for many tickets went on without one dot turning.
 
-- **A turn** (`start_run`) makes the icon pulse, and says which test and step the run is at. It may name a ticket, but Track doesn't use that.
-- **Work** (`start_work`) makes one dot turn. Agents have to call it themselves, for each ticket and gate.
+## What was built
 
-Seen on 2026-12-31: a run of 114 tests on `main`, for many tickets at once, and one for PR #25 with its ticket named. No dot turned in either.
+- **It follows from the run.** Garden knows which tests run now and the use cases they are tagged with. Scenario passed turns for every ticket that has one of them, unless the ticket is through every gate or merged: otherwise a full run would make all of Track turn. `start_work` stays for what isn't a test, such as writing the plan.
+- **A held turn counts too**, for the ticket it was taken for, also between two tests.
+- **A turn holds several runs.** `tools/test.py` runs about six groups side by side, and they used to overwrite each other. Each run now has an id, and a turn keeps one entry for each. The fields that older Gardens read stay.
+- **What a run is for** is on the use case's page and the application's page: the tickets and gates it counts for, who runs it, where, and at which branch and commit. A run for no ticket says so and lists those it can turn green. A ticket's page says how many of its tests have passed, are running and are to come.
+- **It ends when it ends.** `garden mcp` beats every 20 seconds. The process beside it looks every third second whether the agent and its runs are still there, and ends what they left.
 
-## An idea
+## Good to know
 
-Work it out from the run. Garden knows which test is running, the use cases it is tagged with, and which tickets have those. `start_work` stays for what isn't a test, such as writing the plan.
+- A machine that loses its power or network can't say so. The others only notice its silence, after 60 to 75 seconds and not ten.
+- Two Gardens of different versions read each other's turns. The older one shows only the run that spoke last.
 
-Only tickets that aren't all green yet should turn. Otherwise a full run would make all of Track turn.
+## How it is tested
 
-## Several tests at the same time
-
-`tools/test.py` runs about six groups side by side within one turn, but a turn keeps the progress of only one run, so the groups overwrite each other. A turn needs to hold several.
-
-## Together with
-
-- `d6wq4-where-tests-ran`: the looks of a dot for a person's own machine and for a cloud agent. Design both at once.
-- `pcwv4-gates-in-progress`: made the turning dot.
+`.garden/tests/working.robot`: real turns and runs of Robot whose tests wait until they are let go on. The Mac app is on the agent's Mac, and the iPhone hears of it through a real server. No agent ever calls `start_work`.

@@ -1,0 +1,179 @@
+/// Reads the text in a picture or a video. Apple's frameworks for it are opened when they are needed, so nothing that links
+/// this waits for them, and a machine without them only says that it can't read.
+namespace garden.eyes
+
+/// A line of text, and where it is, in ten-thousandths of the picture from its top left. `at` is a video's millisecond.
+@derive(Eq, Show)
+pub struct Line { pub text: str, pub at: u64 = 0, pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0 }
+
+/// A video is looked at twice a second. What is there for less than that may be missed, which the preview says.
+pub const EVERY: u64 = 500
+/// Longer videos aren't read, and the preview says so.
+pub const LONGEST: u64 = 300_000
+
+@derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct Box { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy) @repr(C) pub struct Moment { value: i64, scale: i32, flags: u32, epoch: i64 }
+
+/// Vision and AVFoundation may be used on any thread; each object here stays on the one that made it.
+@target(os: "macos")
+pub shareable extern service Apple {
+    fn open(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen"
+    fn class_named(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn end_pool(p: u64) = "objc_autoreleasePoolPop"
+    fn let_go(o: Obj) = "CFRelease"
+    fn provider(image: Obj) -> Option<Obj> = "CGImageGetDataProvider"
+    fn pixels(provider: Obj) -> Option<Obj> = "CGDataProviderCopyData"
+    fn same(a: Obj, b: Obj) -> bool = "CFEqual"
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+    @objc("release") fn release(o: Obj)
+    @objc("count") fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") fn item(a: Obj, i: u64) -> Obj
+    @objc("arrayWithObject:") fn array_of(c: Obj, o: Obj) -> Obj
+    @objc("dictionary") fn dictionary(c: Obj) -> Obj
+    @objc("stringWithUTF8String:") fn text(c: Obj, s: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("fileURLWithPath:") fn file(c: Obj, path: Obj) -> Obj
+    @objc("initWithURL:options:") fn with_file(h: Obj, url: Obj, options: Obj) -> Option<Obj>
+    @objc("initWithCGImage:options:") fn with_image(h: Obj, image: Obj, options: Obj) -> Option<Obj>
+    @objc("performRequests:error:") fn perform(h: Obj, requests: Obj, error: u64) -> bool
+    @objc("results") fn results(r: Obj) -> Option<Obj>
+    @objc("topCandidates:") fn best(o: Obj, n: u64) -> Obj
+    @objc("string") fn string(c: Obj) -> Obj
+    @objc("boundingBox") fn box_of(o: Obj) -> Box
+    @objc("setRecognitionLevel:") fn set_level(r: Obj, level: i64)
+    @objc("setUsesLanguageCorrection:") fn set_guessing(r: Obj, on: bool)
+    @objc("URLAssetWithURL:options:") fn asset(c: Obj, url: Obj, options: Option<Obj>) -> Option<Obj>
+    @objc("duration") fn duration(a: Obj) -> Moment
+    @objc("assetImageGeneratorWithAsset:") fn generator(c: Obj, a: Obj) -> Obj
+    @objc("setAppliesPreferredTrackTransform:") fn set_turned(g: Obj, on: bool)
+    @objc("setRequestedTimeToleranceBefore:") fn set_before(g: Obj, t: Moment)
+    @objc("setRequestedTimeToleranceAfter:") fn set_after(g: Obj, t: Moment)
+    @objc("copyCGImageAtTime:actualTime:error:") fn frame(g: Obj, at: Moment, actual: u64, error: u64) -> Option<Obj>
+}
+
+fn class(name: std.ffi.CStr) -> Obj needs { Apple } { Apple.class_named(name) ?? Obj { raw: 0 } }
+
+/// Opens the frameworks, once. False where there are none.
+fn can_read() -> bool needs { Apple } {
+    if Apple.class_named(c"VNRecognizeTextRequest") is .Some(_) { return true }
+    for f in [c"/System/Library/Frameworks/Vision.framework/Vision", c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation"] { if Apple.open(f, 1) == 0 { return false } }
+    Apple.class_named(c"VNRecognizeTextRequest") is .Some(_)
+}
+
+fn url_of(path: str) -> Option<Obj> needs { Apple } {
+    provide { std.mem.Arena } {
+        let s = std.ffi.CStr.from_str(path) catch { _ => return .None }
+        .Some(Apple.file(class(c"NSURL"), Apple.text(class(c"NSString"), s) ?? return .None))
+    }
+}
+
+fn part(v: f64) -> u64 { let n = v * 10000.0; if n <= 0.0 { 0 } else if n >= 10000.0 { 10000 } else { n.to_u64() } }
+
+/// What one look says, or none if it couldn't look.
+fn look(handler: Obj, at: u64, mut out: Vec<Line>) -> bool needs { Apple } {
+    let ask = Apple.init(Apple.alloc(class(c"VNRecognizeTextRequest")))
+    // The careful way, and letter for letter: a corrected word may no longer be the address that stands there.
+    Apple.set_level(ask, 0)
+    Apple.set_guessing(ask, false)
+    let ok = Apple.perform(handler, Apple.array_of(class(c"NSArray"), ask), 0)
+    if ok {
+        let all = Apple.results(ask) ?? { Apple.release(ask); return true }
+        for i in 0..Apple.count(all) {
+            let one = Apple.item(all, i)
+            let best = Apple.best(one, 1)
+            if Apple.count(best) == 0 { continue }
+            let text = Apple.utf8(Apple.string(Apple.item(best, 0))).to_str() catch { _ => continue }
+            let b = Apple.box_of(one)
+            out.push(Line { text, at, x: part(b.x), y: part(1.0 - b.y - b.h), w: part(b.w), h: part(b.h) })
+        }
+    }
+    Apple.release(ask)
+    ok
+}
+
+/// Every line in the picture at `path`. None if it can't be read here.
+fn picture(path: str) -> Option<Vec<Line>> needs { Apple } {
+    let pool = Apple.pool()
+    defer Apple.end_pool(pool)
+    if !can_read() { return .None }
+    let h = Apple.with_file(Apple.alloc(class(c"VNImageRequestHandler")), url_of(path) ?? return .None, Apple.dictionary(class(c"NSDictionary"))) ?? return .None
+    let out: Vec<Line> = []
+    let ok = look(h, 0, mut out)
+    Apple.release(h)
+    if ok { .Some(out) } else { .None }
+}
+
+/// Every line in the video at `path`, each where it first stood. None if it can't be read here, or not all of it.
+fn video(path: str) -> Option<Vec<Line>> needs { Apple } {
+    let pool = Apple.pool()
+    defer Apple.end_pool(pool)
+    if !can_read() { return .None }
+    let asset = Apple.asset(class(c"AVURLAsset"), url_of(path) ?? return .None, .None) ?? return .None
+    let long = Apple.duration(asset)
+    if long.scale <= 0 || long.value <= 0 { return .None }
+    let ms = long.value.to_u64() * 1000 / long.scale.to_u64()
+    if ms > LONGEST { return .None }
+    let g = Apple.generator(class(c"AVAssetImageGenerator"), asset)
+    Apple.set_turned(g, true)
+    let exact = Moment { value: 0, scale: 1, flags: 1, epoch: 0 }
+    Apple.set_before(g, exact)
+    Apple.set_after(g, exact)
+    let out: Vec<Line> = []
+    let (at, seen): (u64, u64) = (0, 0)
+    // A screen mostly stands still: a moment that looks exactly like the one before says nothing new.
+    let before: Option<Obj> = .None
+    defer { if before is .Some(b) { Apple.let_go(b) } }
+    while at <= ms {
+        let inner = Apple.pool()
+        // The very last moment may have no picture of its own.
+        if Apple.frame(g, Moment { value: at.to_i64(), scale: 1000, flags: 1, epoch: 0 }, 0, 0) is .Some(image) {
+            let now: Vec<Line> = []
+            let here: Option<Obj> = if Apple.provider(image) is .Some(p) { Apple.pixels(p) } else { .None }
+            let still = false
+            if here is .Some(h) { if before is .Some(b) { still = Apple.same(h, b) } }
+            if before is .Some(b) { Apple.let_go(b) }
+            before = here
+            let ok = if still { true } else if Apple.with_image(Apple.alloc(class(c"VNImageRequestHandler")), image, Apple.dictionary(class(c"NSDictionary"))) is .Some(h) { let good = look(h, at, mut now); Apple.release(h); good } else { false }
+            Apple.let_go(image)
+            if !ok { Apple.end_pool(inner); return .None }
+            seen += 1
+            for l in now {
+                let there = false
+                for o in out { if o.text == l.text { there = true } }
+                if !there { out.push(l.clone()) }
+            }
+        } else if at + EVERY <= ms { Apple.end_pool(inner); return .None }
+        Apple.end_pool(inner)
+        at += EVERY
+    }
+    if seen > 0 { .Some(out) } else { .None }
+}
+
+/// Every line in the picture or video at `path`. None on a machine that can't read, such as one with Linux, or for one it can't.
+pub fn lines_in(path: str, film: bool) -> Option<Vec<Line>> needs { Apple } {
+    match std.os.target() { .MacOs => if film { video(path) } else { picture(path) }, _ => .None }
+}
+
+/// What this device can do with pictures and videos for a post: it reads them if it is a Mac or an iPhone, and ffmpeg makes a
+/// video smaller and playable in every browser, without what the recorder noted in it, where somebody installed it.
+pub layer Eyes: garden.team.Lens needs { Apple, std.sys.Process, std.sys.Clock } {
+    fn read(path: str, film: bool) -> Option<Vec<garden.core.Reading>> {
+        let out: Vec<garden.core.Reading> = []
+        for l in lines_in(path, film) ?? return .None { out.push(garden.core.Reading { file: "", text: l.text.clone(), at: l.at, x: l.x, y: l.y, w: l.w, h: l.h }) }
+        .Some(out)
+    }
+    fn for_web(from: str, to: str) -> bool {
+        // An app that the Finder opened doesn't look where Homebrew puts programs.
+        for program in ["ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
+            let c = std.sys.command(program)
+            for a in ["-loglevel", "error", "-y", "-i", from.clone(), "-map", "0:v:0", "-map_metadata", "-1", "-vf", "fps=15,scale='trunc(min(1280,iw)/2)*2':-2", "-c:v", "libx264", "-crf", "26", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to.clone()] { c.args.push(a.clone()) }
+            c.timeout_ns = 900_000_000_000
+            let done = std.sys.Process.run_status(c) catch { _ => continue }
+            if done.status is .Code { code } { return code == 0 }
+        }
+        false
+    }
+}

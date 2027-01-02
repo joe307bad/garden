@@ -1,0 +1,1 @@
+Since #47 (4032a8b) or before, the test `how a job went crosses between threads as it was` is refused: linking it for the Mac asks for UIKit functions (UIApplicationMain, UIGraphicsBeginImageContextWithOptions). At #45 its result came from the cache. The code it tests needs no UIKit, so moving `How` to garden/team would do.

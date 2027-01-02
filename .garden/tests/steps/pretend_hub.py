@@ -2,7 +2,7 @@
 """A team's server for tests on a Mac, where the real one doesn't run: it keeps rows in memory, passes them
 on to every device, and gives out files. It can be as slow as a test wants. It checks no keys, so it is only
 for tests. usage: pretend_hub.py [SECONDS_PER_ANSWER] [FILES_FOLDER]   prints its address, then serves"""
-import hashlib, http.server, json, os, sys, threading, time, urllib.parse
+import base64, hashlib, http.server, json, os, sys, threading, time, urllib.parse
 
 BUCKET = 'team'
 
@@ -18,6 +18,11 @@ class Hub:
         self.lock, self.asked = threading.Lock(), []
         self.away = False  # then it hangs up on everybody
         self.go = threading.Event()  # once set, nobody waits out a delay
+        self.signs_in = threading.Event()  # until it is set, whoever asks how a sign-in went waits for the answer
+        self.in_browser = False  # until `signs_in` is set, somebody is still at it there, and it says so at once
+        self.takes_files = True  # else it says it can't right now
+        self.out = set()  # teams that took this person out
+        self.parts = {}  # what was sent of files: name -> {part: bytes}
         hub = self
 
         class Answers(http.server.BaseHTTPRequestHandler):
@@ -38,7 +43,23 @@ class Hub:
                 if hub.away:
                     self.close_connection = True
                     return
+                if self.headers.get('Garden-Team') in hub.out:
+                    return self.reply(json.dumps({'error': "you aren't in this team"}).encode(), status=403)
+                if path.startswith('/files/') and not hub.takes_files:
+                    return self.reply(b'{"error":"the store is full"}', status=507)
                 hub.go.wait(hub.picture_delay if path.startswith('/files/') else hub.delay)
+                if path == '/login':
+                    return self.reply(json.dumps({'issuer': hub.url, 'client': 'garden', 'plain': True}).encode())
+                if path.endswith('/auth/device'):
+                    return self.reply(json.dumps({'device_code': 'code', 'verification_uri_complete': hub.url + '/page', 'expires_in': 600}).encode())
+                if path.endswith('/token'):
+                    if hub.in_browser and not hub.signs_in.is_set():
+                        return self.reply(b'{"error": "authorization_pending"}', 400)
+                    hub.signs_in.wait(18)
+                    who = base64.urlsafe_b64encode(json.dumps({'sub': 'ann', 'preferred_username': 'ann'}).encode()).decode().rstrip('=')
+                    return self.reply(json.dumps({'access_token': f'x.{who}.x', 'refresh_token': 'again', 'expires_in': 3600}).encode())
+                if path == '/devices':
+                    return self.reply(b'{"secret":"mine"}')
                 if path == '/upload':
                     for c in json.loads(sent)['crud']:
                         hub.put(c['table'], c['id'], None if c['op'] == 'DELETE' else c.get('data') or {}, c['op'] == 'PATCH')
@@ -47,12 +68,26 @@ class Hub:
                     return self.reply(json.dumps({'data': {'write_checkpoint': str(len(hub.ops))}}).encode())
                 if path == '/sync/stream':
                     return self.reply(hub.since(json.loads(sent)), 'application/x-ndjson')
-                if path.startswith('/files/') and self.command == 'GET':
-                    return self.file(path.split('/')[2:])
+                if path.startswith('/files/'):
+                    parts = path.split('/')[2:]
+                    if self.command == 'PUT':
+                        with hub.lock:
+                            hub.parts.setdefault(parts[0], {})[int(parts[1])] = sent
+                            hub.parts[parts[0]]['of'] = int(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)['of'][0])
+                        return self.reply(b'{}')
+                    if self.command == 'DELETE':
+                        hub.parts.pop(parts[0], None)
+                        return self.reply(b'{}')
+                    return self.file(parts)
                 self.reply(b'{}', status=404)
-            do_GET = do_POST = do_PUT = answer
+            do_GET = do_POST = do_PUT = do_DELETE = answer
 
             def file(self, parts):
+                got = hub.parts.get(parts[0])
+                if got and len(got) == got['of'] + 1:
+                    if len(parts) < 2:
+                        return self.reply(json.dumps({'size': sum(len(b) for i, b in got.items() if i != 'of'), 'parts': got['of']}).encode())
+                    return self.reply(got.get(int(parts[1]), b''), 'application/octet-stream')
                 here = os.path.join(hub.files or '/nowhere', os.path.basename(parts[0]))
                 if len(parts) < 2 or parts[1] != '0' or not os.path.exists(here):
                     return self.reply(b'', status=404)

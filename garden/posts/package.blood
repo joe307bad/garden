@@ -1,0 +1,11 @@
+/// `garden.posts`: the server that holds posts and their previews, and writes the pages that everybody can read.
+Package {
+    name: "garden.posts"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "garden.core" }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

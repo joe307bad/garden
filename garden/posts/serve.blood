@@ -1,0 +1,230 @@
+/// What the posts server answers. Everybody reads /posts. Everything under /posts/api needs a key, and a preview's page a visit
+/// that began in Garden; whoever has neither hears that there is nothing.
+///
+///   GET    /posts, /posts/ID, /posts/ID/FILE     the timeline, a post, a picture or video of it
+///   GET    /posts/open/TICKET                    begins such a visit, once, and leads on to the preview
+///   GET    /posts/preview/ID, …/FILE             a preview as it will look
+///   POST   /posts/api/sign-in                    {"code","device"}: keys for somebody who was let in
+///   POST   /posts/api/sign-out
+///   GET    /posts/api                            who asks, the previews and the posts
+///   POST   /posts/api/previews                   {"entry","names"}: begins a preview
+///   PUT    /posts/api/previews/ID/FILE?part=I&of=N
+///   POST   /posts/api/previews/ID/FILE           {"lines"}: that file is all there, with what was read in it
+///   GET    /posts/api/previews/ID, …/FILE
+///   POST   /posts/api/previews/ID                a `Change`
+///   DELETE /posts/api/previews/ID
+///   POST   /posts/api/previews/ID/open           {"address"}: where a browser can see it, once
+///   POST   /posts/api/previews/ID/publish        {"version"}
+///   POST   /posts/api/posts/ID/correct           a preview to correct it with
+///   DELETE /posts/api/posts/ID
+namespace garden.posts
+
+/// A page needs its own pictures, videos and style sheet, and nothing else: no script runs, whatever somebody wrote.
+const ONLY: str = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+/// How long the address for a browser works, and the visit that it begins, in seconds.
+const SOON: i64 = 120
+const VISIT: i64 = 43200
+/// What is sent of a video at once to somebody who asks for it in parts.
+const PIECE: u64 = 4_194_304
+
+/// What a browser was given: `sum` is that of its ticket or cookie.
+@derive(Eq, Show, std.Json)
+pub struct Visit { sum: str, device: str, preview: str, until: i64 }
+
+@derive(std.Json)
+struct SignIn { code: str, device: str = "" }
+@derive(std.Json)
+struct Begin { entry: garden.core.Entry, names: Vec<str> = [] }
+@derive(std.Json)
+struct Lines { lines: Option<Vec<garden.core.Reading>> = .None }
+@derive(std.Json)
+struct Error { error: str }
+@derive(std.Json)
+pub struct Address { pub address: str }
+@derive(std.Json)
+struct Seen { version: u64 }
+fn shown(s: Site, p: garden.core.Preview, who: Caller) -> garden.core.PreviewShown { garden.core.PreviewShown { preview: p.clone(), marks: p.marks(s.known()), blocked: p.why_not(p.version, who.agent, s.known()) } }
+
+fn safe(move r: http.Response) -> http.Response { r.with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "no-referrer").with_header("X-Frame-Options", "DENY").with_header("Content-Security-Policy", ONLY) }
+fn answer(move r: http.Response) -> http.Response { safe(r).with_header("Cache-Control", "no-store") }
+fn refused(n: No) -> http.Response { answer(http.Response.json(n.status, Error { error: n.why.clone() })) }
+fn page(text: str, status: u16 = 200) -> http.Response { safe(http.Response.text(status, text.clone()).with_content_type("text/html; charset=utf-8")).with_header("Cache-Control", "no-cache") }
+fn private_page(text: str, status: u16 = 200) -> http.Response { answer(http.Response.text(status, text.clone()).with_content_type("text/html; charset=utf-8")).with_header("X-Robots-Tag", "noindex, nofollow, noarchive") }
+
+fn type_of(file: str) -> str { let f = file.lower(); if f.ends_with(".png") { "image/png" } else if f.ends_with(".jpg") || f.ends_with(".jpeg") { "image/jpeg" } else if f.ends_with(".mov") { "video/quicktime" } else { "video/mp4" } }
+
+/// The first and last byte that `Range` asks for, of `size`. Only one range: no player asks for more.
+fn range_of(said: str, size: u64) -> Option<(u64, u64)> {
+    if !said.starts_with("bytes=") || said.contains(",") || size == 0 { return .None }
+    let rest = said[6..].clone()
+    let dash = rest.find("-") ?? return .None
+    let (a, b) = (rest[..dash].trim().clone(), rest[dash + 1..].trim().clone())
+    if a == "" { let n = std.num.parse_u64(b) catch { _ => return .None }; if n == 0 { return .None }; return .Some((if n > size { 0 } else { size - n }, size - 1)) }
+    let from = std.num.parse_u64(a) catch { _ => return .None }
+    if from >= size { return .None }
+    let to = if b == "" { size - 1 } else { std.num.parse_u64(b) catch { _ => return .None } }
+    if to < from { return .None }
+    .Some((from, std.num.min(to, size - 1)))
+}
+
+fn file_answer(at: str, file: str, range: Option<str>) -> http.Response needs { std.sys.Fs } fails { No } {
+    let fd = std.sys.Fs.open(at, .Read) catch { _ => fail no(404, "there is no such file") }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd) catch { _ => fail no(500, "the file can't be read") }
+    if range is .Some(r) {
+        let (from, to) = range_of(r, size) ?? return safe(http.Response.empty(416).with_header("Content-Range", "bytes */$size"))
+        let last = std.num.min(to, from + PIECE - 1)
+        let some = std.sys.Fs.read_exact_at(fd, from, last - from + 1) catch { _ => fail no(500, "the file can't be read") }
+        return safe(http.Response.bytes(206, some).with_content_type(type_of(file))).with_header("Content-Range", "bytes $from-$last/$size").with_header("Accept-Ranges", "bytes")
+    }
+    let all = std.sys.Fs.read_exact_at(fd, 0, size) catch { _ => fail no(500, "the file can't be read") }
+    safe(http.Response.bytes(200, all).with_content_type(type_of(file))).with_header("Accept-Ranges", "bytes")
+}
+
+fn read_json<T: std.Json>(body: [u8]) -> T fails { No } { std.json.decode_bytes<T>(body) catch { e => fail no(400, "this can't be understood: $e") } }
+
+/// Somebody with a key.
+fn with_key(s: Site, method: http.Method, parts: Vec<str>, query: str, body: [u8], range: Option<str>, who: Caller) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    let n = parts.len()
+    if n == 0 {
+        let all = garden.core.AllPosts { name: who.name.clone(), agent: who.agent, site: s.name.clone(), home: s.home.clone(), posts: s.posts() }
+        for p in s.previews() { all.previews.push(shown(s, p, who)) }
+        return answer(http.Response.json(200, all))
+    }
+    if parts[0] == "sign-out" && n == 1 && method is .Post { if who.agent { fail no(403, "only a person signs out") }; s.sign_out(who)?; return answer(http.Response.empty(204)) }
+    if parts[0] == "previews" {
+        if n == 1 { if !(method is .Post) { fail no(405, "POST begins a preview") }; let b = read_json<Begin>(body)?; return answer(http.Response.json(200, shown(s, s.begin(b.entry, b.names, who)?, who))) }
+        let id = parts[1].clone()
+        if n == 2 {
+            match method {
+                .Get => return answer(http.Response.json(200, shown(s, s.preview(id)?, who)))
+                .Post => return answer(http.Response.json(200, shown(s, s.change(id, read_json<garden.core.PostChange>(body)?, who)?, who)))
+                .Delete => { s.drop(id)?; return answer(http.Response.empty(204)) }
+                _ => fail no(405, "GET, POST or DELETE")
+            }
+        }
+        if n == 3 && parts[2] == "open" && method is .Post {
+            let _ = s.preview(id)?
+            let ticket = secret()?
+            let visits = s.visits()
+            visits.push(Visit { sum: sum("ticket $ticket"), device: who.device.clone(), preview: id.clone(), until: seconds() + SOON })
+            s.keep_visits(visits)?
+            return answer(http.Response.json(200, Address { address: "${s.home}/posts/open/$ticket" }))
+        }
+        if n == 3 && parts[2] == "publish" && method is .Post { return answer(http.Response.json(200, s.publish(id, read_json<Seen>(body)?.version, who)?)) }
+        if n == 3 {
+            let file = parts[2].clone()
+            match method {
+                .Get => { if !garden.core.among(s.preview(id)?.entry.files(), file) { fail no(404, "there is no such file") }; return file_answer("${s.folder}/previews/$id/$file", file, range)?.with_header("Cache-Control", "no-store") }
+                .Put => {
+                    let (part, of): (u64, u64) = (0, 0)
+                    for (k, v) in http.Form.parse(query) { if k == "part" { part = std.num.parse_u64(v) ?? 0 }; if k == "of" { of = std.num.parse_u64(v) ?? 0 } }
+                    s.take(id, file, part, of, body)?
+                    return answer(http.Response.empty(204))
+                }
+                .Post => return answer(http.Response.json(200, shown(s, s.took(id, file, read_json<Lines>(body)?.lines)?, who)))
+                _ => fail no(405, "GET, PUT or POST")
+            }
+        }
+    }
+    if parts[0] == "posts" {
+        if n == 3 && parts[2] == "correct" && method is .Post { return answer(http.Response.json(200, shown(s, s.correct(parts[1], who)?, who))) }
+        if n == 2 && method is .Delete { if who.agent { fail no(403, "only a person can take a post down") }; s.take_down(parts[1])?; return answer(http.Response.empty(204)) }
+    }
+    fail no(404, "no such address")
+}
+
+/// Who a browser's cookie belongs to, for one preview.
+fn visiting(s: Site, cookie: str, id: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let had = http.Cookie.get(cookie, "garden_preview") ?? return false
+    let k = sum("visit $had")
+    for v in s.visits() { if v.sum == k && v.preview == id { return s.still_in(v.device) } }
+    false
+}
+
+/// One request. `headers` are its key, its cookies and the part of a file it asks for.
+pub fn Site.answer(s: Site, method: http.Method, path: str, query: str, body: [u8], headers: (Option<str>, Option<str>, Option<str>)) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let (key, cookie, range) = headers
+    let parts: Vec<str> = []
+    for p in path.split("/") { if p != "" { parts.push(p.clone()) } }
+    if parts.is_empty() || parts[0] != "posts" { return page(garden.core.nothing_here(s.name), 404) }
+    let n = parts.len()
+    if n > 1 && parts[1] == "api" {
+        return try {
+            if n == 3 && parts[2] == "sign-in" {
+                if !(method is .Post) { fail no(405, "POST") }
+                let b = read_json<SignIn>(body)?
+                let (mine, agents, name) = s.sign_in(b.code, b.device)?
+                answer(http.Response.json(200, garden.core.PostKeys { key: mine, agent: agents, name, site: s.name.clone() }))
+            } else {
+                let who = s.caller(key ?? "") ?? fail no(401, "you aren't signed in here, or may no longer publish")
+                let rest: Vec<str> = []
+                for i in 2..n { rest.push(parts[i].clone()) }
+                with_key(s, method, rest, query, body, range, who)?
+            }
+        } catch { No { status, why } => refused(no(status, why)) }
+    }
+    if !(method is .Get) && !(method is .Head) { return answer(http.Response.empty(405)) }
+    if n == 1 {
+        let number: u64 = 1
+        for (k, v) in http.Form.parse(query) { if k == "page" { number = std.num.parse_u64(v) ?? 1 } }
+        return page(garden.core.posts_page(s.posts(), s.name, s.home, number))
+    }
+    if n == 2 && parts[1] == "style.css" { return safe(http.Response.text(200, "${garden.core.STYLE}${garden.core.POST_STYLE}").with_content_type("text/css; charset=utf-8")).with_header("Cache-Control", "public, max-age=300") }
+    if n == 3 && parts[1] == "open" {
+        // A link that is only looked at, as messengers do, doesn't use it up.
+        if method is .Get {
+            let k = sum("ticket ${parts[2]}")
+            let visits = s.visits()
+            for i in 0..visits.len() {
+                if visits[i].sum != k { continue }
+                let had = secret() catch { No { .. } => return answer(http.Response.empty(500)) }
+                let id = visits[i].preview.clone()
+                visits[i].sum = sum("visit $had")
+                visits[i].until = seconds() + VISIT
+                s.keep_visits(visits) catch { No { .. } => return answer(http.Response.empty(500)) }
+                let cookie_text = http.Cookie.format("garden_preview", had, http.CookieOptions { secure: s.home.starts_with("https://"), same_site: .Lax, path: "/posts/preview/$id", max_age: .Some(VISIT.to_u64()) }) ?? ""
+                return answer(http.Response.empty(303).with_header("Location", "/posts/preview/$id").with_header("Set-Cookie", cookie_text))
+            }
+        }
+        return private_page(garden.core.nothing_here(s.name), 404)
+    }
+    if parts[1] == "preview" {
+        if n < 3 || n > 4 || !visiting(s, cookie ?? "", parts[2]) { return private_page(garden.core.nothing_here(s.name), 404) }
+        return try {
+            let p = s.preview(parts[2])?
+            if n == 3 { private_page(p.page(s.name, s.known())) } else if garden.core.among(p.entry.files(), parts[3]) { file_answer("${s.folder}/previews/${p.id}/${parts[3]}", parts[3], range)?.with_header("Cache-Control", "no-store").with_header("X-Robots-Tag", "noindex, nofollow, noarchive") } else { fail no(404, "") }
+        } catch { No { .. } => private_page(garden.core.nothing_here(s.name), 404) }
+    }
+    if n > 3 { return page(garden.core.nothing_here(s.name), 404) }
+    try {
+        let e = s.post(parts[1])?
+        if n == 2 { page(e.post_page(s.name, s.home)) } else if garden.core.among(e.files(), parts[2]) { file_answer("${s.folder}/posts/${e.id}/${parts[2]}", parts[2], range)?.with_header("Cache-Control", "public, max-age=300") } else { fail no(404, "") }
+    } catch { No { .. } => page(garden.core.nothing_here(s.name), 404) }
+}
+
+/// The same for `http`, which finds its addresses in a table: every depth an address here can have.
+pub layer PostsApp(move s: Site): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let at = "/posts"
+        for i in 0..6u64 { for m in [http.Method.Get, .Post, .Put, .Delete] { b.add(m, at, i.to_u32() * 4 + match m { .Get => 0, .Post => 1, .Put => 2, _ => 3 })? }; at = "$at/{p$i}" }
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_lossy(req.path())
+        let query = std.text.from_utf8_lossy(req.query())
+        let method = req.method()
+        let headers = (req.bearer(), req.header("Cookie"), req.header("Range"))
+        s.answer(method, path, query, req.body_bytes(), headers)
+    }
+}
+
+/// Serves until it is stopped. `inside` only listens for this machine, for a web server in front of it.
+pub fn serve(s: Site, port: u16, inside: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } fails { No } {
+    s.mend()
+    let addr = if inside { http.LOOPBACK } else { http.ANY_ADDR }
+    let l = http.listen_on(addr, port) catch { e => fail no(500, "can't listen on port $port: $e") }
+    defer std.sys.Net.close_quiet(move l)
+    provide { PostsApp(s.clone()) } {
+        http.serve_on(l, http.ServeOptions { addr, config: http.Config { max_body: PART + 1_000_000, idle_ms: 120_000, write_ms: 900_000 } }, |_: u64| -> http.TickAction { .Continue }) catch { _ => fail no(500, "the server stopped") }
+    }
+}

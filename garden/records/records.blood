@@ -113,14 +113,99 @@ pub fn Book.devices(mut b: Book) -> Vec<garden.core.Device> needs { std.sys.Fs, 
 pub fn Book.board(mut b: Book) -> garden.core.Board needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let g = garden.core.Board {}
     for t in b.texts("apps", "id")? { try { g.apps.push(std.json.decode<garden.core.App>(t)?) } catch { std.json.Bad { .. } => {} } }
-    for t in b.texts("tickets", "at, id")? { try { g.tickets.push(std.json.decode<garden.core.Ticket>(t)?) } catch { std.json.Bad { .. } => {} } }
-    g
+    for t in b.texts("tickets", "at, id")? {
+        // Attachments are beside the tickets, and have no `id` of their own: see garden/core/attachments.blood.
+        if t.starts_with("{\"ticket\":") { try { g.attachments.push(std.json.decode<garden.core.Attachment>(t)?) } catch { std.json.Bad { .. } => {} }; continue }
+        try { g.tickets.push(std.json.decode<garden.core.Ticket>(t)?) } catch { std.json.Bad { .. } => {} }
+    }
+    let (marks, needs): (Vec<garden.core.Marked>, Vec<garden.core.Required>) = ([], [])
+    for t in b.begun("benchmark-")? { try { marks.push(std.json.decode<garden.core.Marked>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("required-")? { try { needs.push(std.json.decode<garden.core.Required>(t)?) } catch { std.json.Bad { .. } => {} } }
+    g.measured_by(marks, needs)
+}
+
+/// The rows beside the recordings whose id begins with `start`, which ends with a hyphen: see garden/core/benchmarks.blood.
+fn Book.begun(mut b: Book, start: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let from = std.sys.Clock.now()
+    let rows = loop { break b.db.query_params("SELECT recording FROM recordings WHERE id >= ? AND id < ? ORDER BY at, id", [bsqlite.OwnedVal.text(start), bsqlite.OwnedVal.text("${start[..start.len() - 1]}.")]) catch { e => { wait(from, from_db(e))?; continue } } }
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if rows.cell(i, 0) is .Some(.Text(t)) { out.push(std.text.from_utf8_lossy(t)) } }
+    out
+}
+
+/// Every number that was handed in, the first one first.
+pub fn Book.numbers(mut b: Book) -> Vec<garden.core.Measured> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Measured> = []
+    for t in b.begun("number-")? { try { out.push(std.json.decode<garden.core.Measured>(t)?) } catch { std.json.Bad { .. } => {} } }
+    out.sort_by(|a: garden.core.Measured, b: garden.core.Measured| -> Ordering { if a.at == b.at { a.n.cmp(b.n) } else { a.at.cmp(b.at) } })
+    out
+}
+pub fn Book.measured(mut b: Book, m: garden.core.Measured) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", m.id(), std.json.encode(m))? }
+
+/// Every release. They lie beside the recordings: see garden/core/releases.blood.
+pub fn Book.releases(mut b: Book) -> Vec<garden.core.Release> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Release> = []
+    for t in b.begun("release-")? { try { out.push(std.json.decode<garden.core.Release>(t)?) } catch { std.json.Bad { .. } => {} } }
+    for t in b.begun("releasetest-")? {
+        let found = std.json.decode<garden.core.Tested>(t) catch { std.json.Bad { .. } => continue }
+        for i in 0..out.len() { if out[i].released == found.tested { out[i] = out[i].found(found) } }
+    }
+    for t in b.begun("releaseout-")? {
+        let r = std.json.decode<garden.core.Release>(t) catch { std.json.Bad { .. } => continue }
+        if garden.core.release_at(out, r.released) is .Some(i) { out[i] = r.clone() } else { out.push(r.clone()) }
+    }
+    out
+}
+/// What people say of a release. What its test found stays as `keep_tested` has it.
+pub fn Book.keep_release(mut b: Book, r: garden.core.Release) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    b.put("recordings", r.id(), std.json.encode(r.found(garden.core.Tested { tested: r.released.clone() })))?
+    if r.out != "" { b.put("recordings", r.out_id(), std.json.encode(r))? }
+}
+pub fn Book.keep_tested(mut b: Book, t: garden.core.Tested) needs { std.sys.Fs, std.sys.Clock } fails { Error } { b.put("recordings", t.id(), std.json.encode(t))? }
+pub fn Book.forget_release(mut b: Book, r: garden.core.Release) needs { std.sys.Fs, std.sys.Clock } fails { Error } { for id in [r.id(), r.tested().id(), r.out_id()] { b.gone("recordings", id)? } }
+/// Releases go by today's ids of their application and their tickets.
+fn Book.rename_releases(mut b: Book, g: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for r in b.releases()? {
+        let now = g.renamed(r)
+        if now == r { continue }
+        if now.released != r.released { b.forget_release(r)? }
+        b.keep_release(now)?
+        if now.commit != "" || now.merges.len() > 0 { b.keep_tested(now.tested())? }
+    }
+}
+
+fn required_of(g: garden.core.Board, id: str) -> Vec<str> { for t in g.tickets { if t.id == id { return t.required.clone() } }; [] }
+/// What changed of which use cases are benchmarks, of their ranges, and of which benchmarks a ticket can't do without.
+fn Book.keep_marks(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    for a in after.apps { for s in a.scenarios { for k in s.cases {
+        let path = "${a.id}/${s.id}/${k.id}"
+        let was: (Option<garden.core.Benchmark>, Option<garden.core.Benchmark>) = if before.today(path) == .Some(path.clone()) { if before.case_at(path) is .Some(c) { (c.benchmark.clone(), c.aside.clone()) } else { (.None, .None) } } else { (.None, .None) }
+        if was.0 == k.benchmark && was.1 == k.aside { continue }
+        let m = garden.core.Marked { marked: path, benchmark: k.benchmark.clone(), at: now(), aside: k.aside.clone() }
+        b.put("recordings", m.id(), std.json.encode(m))?
+    } } }
+    // One that is gone or goes by another id takes its mark along: another use case may get that id.
+    for a in before.apps { for s in a.scenarios { for k in s.cases {
+        if k.benchmark is .None && k.aside is .None { continue }
+        let path = "${a.id}/${s.id}/${k.id}"
+        if after.today(path) != .Some(path.clone()) { b.gone("recordings", "benchmark-$path")? }
+    } } }
+    for t in after.tickets {
+        if required_of(before, t.id) == t.required { continue }
+        let r = garden.core.Required { required: t.id.clone(), cases: t.required.clone(), at: now() }
+        b.put("recordings", r.id(), std.json.encode(r))?
+    }
+    for t in before.tickets { if t.required.len() > 0 { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("recordings", "required-${t.id}")? } } }
 }
 
 /// Writes what changed between `before` and `after`, and takes away what is gone.
 pub fn Book.keep(mut b: Book, before: garden.core.Board, after: garden.core.Board) needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     for a in after.apps { b.put("apps", a.id, std.json.encode(a))? }
     for t in after.tickets { b.put("tickets", t.id, std.json.encode(t))? }
+    for a in after.attachments { b.put("tickets", a.id(), std.json.encode(a))? }
+    b.keep_marks(before, after)?
+    b.rename_releases(after)?
+    for a in before.attachments { let still = false; for x in after.attachments { if x.id() == a.id() { still = true } }; if !still { b.gone("tickets", a.id())? } }
     for a in before.apps { let still = false; for x in after.apps { if x.id == a.id { still = true } }; if !still { b.gone("apps", a.id)? } }
     for t in before.tickets { let still = false; for x in after.tickets { if x.id == t.id { still = true } }; if !still { b.gone("tickets", t.id)? } }
 }
@@ -135,6 +220,46 @@ pub fn Book.known_tests(mut b: Book, app: str = "") -> Vec<garden.core.Test> nee
     for t in b.texts("tests", "id")? { try { let x = std.json.decode<garden.core.Test>(t)?; if app == "" || x.app == app { out.push(x) } } catch { std.json.Bad { .. } => {} } }
     out
 }
+/// A test as it is kept, not read yet: whether it is of an application that was asked for, and when it last ran, if that can
+/// be told from its text.
+pub struct Kept { pub text: str, pub asked: bool, pub at: str }
+pub fn Kept.test(k: Kept) -> Option<garden.core.Test> { try { .Some(std.json.decode<garden.core.Test>(k.text)?) } catch { std.json.Bad { .. } => .None } }
+
+/// Every test in the order of `known_tests`, for who needs only some: reading them all is most of what opening a page costs.
+pub fn Book.kept_tests(mut b: Book, apps: Vec<str>) -> Vec<Kept> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<Kept> = []
+    for t in b.texts("tests", "id")? { let (asked, at) = (is_of(t, apps), last_ran(t)); out.push(Kept { text: t.clone(), asked, at }) }
+    out
+}
+/// The runs of some applications.
+pub fn Book.recordings_of(mut b: Book, apps: Vec<str>) -> Vec<garden.core.Recording> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let out: Vec<garden.core.Recording> = []
+    for t in b.texts("recordings", "at DESC, id")? { if is_of(t, apps) { try { out.push(std.json.decode<garden.core.Recording>(t)?) } catch { std.json.Bad { .. } => {} } } }
+    out
+}
+/// Whether a test's or a run's text names one of these as its application. A quote inside of a text has a backslash before it,
+/// so this finds only the field. What doesn't look as expected counts as asked for.
+fn is_of(text: str, apps: Vec<str>) -> bool {
+    let field = "\"app\":\""
+    let i = (text.find(field) ?? return true) + field.len()
+    for a in apps { if text[i..].starts_with("$a\"") { return true } }
+    false
+}
+fn last_ran(text: str) -> str {
+    let (last, field) = ("\"last\":{", "\"at\":\"")
+    let i = text.find(last) ?? return ""
+    let j = i + (text[i..].find(field) ?? return "") + field.len()
+    text[j..j + (text[j..].find("\"") ?? return "")].clone()
+}
+test "a test's application and when it last ran are told from its text as from the test" {
+    let o = garden.core.Outcome { passed: true, why: "said \"at\":\"noon\" and \"app\":\"car\"", at: "2026-01-02T00:00:00Z" }
+    let t = garden.core.Test { id: "x \"app\":\"car\"", app: "shop", name: "\"last\":{\"at\":\"never\"", file: "é.robot", last: .Some(o) }
+    let text = std.json.encode(t)
+    assert is_of(text, ["car", "shop"]) && !is_of(text, ["car", "sho", "shops"]) && last_ran(text) == "2026-01-02T00:00:00Z"
+    t.last = .None
+    assert last_ran(std.json.encode(t)) == "" && is_of("{}", [])
+}
+
 /// The tests an application's files have now: see `garden.core.look_again`. No result is lost.
 pub fn Book.found_tests(mut b: Book, app: str, found: Vec<garden.core.Test>) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Error } {
     let known = b.known_tests(app)?

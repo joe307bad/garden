@@ -1,0 +1,318 @@
+/// A use case's Benchmark part: what it measures, the range its numbers should stay in, set on a chart of what there is, and
+/// every number over time. And a ticket's benchmarks, with which of them it can't do without.
+///
+///     APP/SCENARIO/CASE#benchmark           all of it
+///     …#benchmark/measure  /unit  /least  /most  /stop      one line to type each, and the end of it
+namespace garden.app
+
+/// Leads to one of these pages: `arg` is the use case's spot times eight, and the page's place in `SHEETS`.
+pub const SHEET: u32 = 80
+/// Does what a button here says: see `Model.marks`. `arg` is a number for it, as of Teams' buttons.
+pub const MARK: u32 = 81
+/// A limit was let go of beside the chart, at step `arg` of `STEPS`.
+pub const MARK_LEAST: u32 = 82
+pub const MARK_MOST: u32 = 83
+/// Whether a message of one of these asks for a change: see `Model.marks`.
+pub fn is_mark(kind: u32) -> bool { kind == MARK || kind == MARK_LEAST || kind == MARK_MOST }
+
+const SHEETS: [str; 6] = ["", "/measure", "/unit", "/least", "/most", "/stop"]
+/// How finely a limit is set by dragging; typing sets it exactly.
+const STEPS: u64 = 100
+
+fn to_sheet(i: u64, page: u64) -> plasma.Msg { plasma.Msg { kind: SHEET, arg: i * 8 + page } }
+fn mark_msg(what: str) -> plasma.Msg { plasma.Msg { kind: MARK, arg: mark_of(what) } }
+
+/// The use case whose Benchmark part is showing, and its path.
+fn measured_here(m: Model) -> Option<(garden.core.Case, str)> {
+    if m.view != APPS || m.all || m.part != BENCHMARK || m.spots.is_empty() { return .None }
+    let at = m.spots[m.showing]
+    let (s, k) = (at.scenario ?? return .None, at.case ?? return .None)
+    .Some((m.board.apps[at.app].scenarios[s].cases[k].clone(), m.board.path_of(at)))
+}
+fn numbers_for(m: Model, path: str) -> Vec<garden.core.Measured> { let out: Vec<garden.core.Measured> = []; for x in m.numbers { if x.measured == path { out.push(x.clone()) } }; out }
+
+/// From where to where the charts go up: room for every number and both limits, and a little above them. It begins at 0
+/// unless something is below that.
+@derive(Copy, Eq, Show)
+struct Scale { low: f64, high: f64 }
+fn Scale.of(all: Vec<garden.core.Measured>, b: garden.core.Benchmark) -> Scale {
+    let (low, high): (f64, f64) = (0.0, 0.0)
+    let some: Vec<f64> = []
+    for x in all { some.push(x.value) }
+    if b.least is .Some(x) { some.push(x) }
+    if b.most is .Some(x) { some.push(x) }
+    for x in some { if x < low { low = x }; if x > high { high = x } }
+    if high - low <= 0.0 { high = low + 1.0 }
+    Scale { low: if low < 0.0 { 0.0 - round_up((0.0 - low) * 1.1) } else { 0.0 }, high: round_up(high * 1.25) }
+}
+/// The next number that reads well: 1, 1.5, 2, 2.5, 3, 4, 5, 6 or 8 with zeros.
+fn round_up(x: f64) -> f64 {
+    if !(x > 0.0) { return 0.0 }
+    let ten: f64 = 1.0
+    while ten * 10.0 <= x { ten = ten * 10.0 }
+    while ten > x { ten = ten / 10.0 }
+    for y in [1.0f64, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0] { if ten * y >= x { return ten * y } }
+    ten * 10.0
+}
+/// How far down a number is in a drawing: 0 at its top.
+fn Scale.down(s: Scale, x: f64) -> f64 { let y = 1.0 - (x - s.low) / (s.high - s.low); if y < 0.0 { 0.0 } else if y > 1.0 { 1.0 } else { y } }
+fn Scale.at(s: Scale, step: u64) -> f64 { s.low + (s.high - s.low) * step.to_f64() / STEPS.to_f64() }
+fn Scale.step(s: Scale, x: f64) -> u64 { let n = (x - s.low) / (s.high - s.low) * STEPS.to_f64() + 0.5; if !(n > 0.0) { 0 } else if n > STEPS.to_f64() { STEPS } else { n.to_u64() } }
+
+/// The range as it lies behind the numbers: filled faintly, with a line at each limit it has.
+fn range_shapes(b: garden.core.Benchmark, s: Scale) -> Vec<plasma.Shape> {
+    if b.least is .None && b.most is .None { return [] }
+    let (top, bottom) = (if b.most is .Some(x) { s.down(x) } else { 0.0 }, if b.least is .Some(x) { s.down(x) } else { 1.0 })
+    let out: Vec<plasma.Shape> = [.Area { points: [plasma.Point { x: 0.0, y: top }, plasma.Point { x: 1.0, y: top }, plasma.Point { x: 1.0, y: bottom }, plasma.Point { x: 0.0, y: bottom }], color: .Good }]
+    if b.most is .Some(_) { out.push(.Line { points: [plasma.Point { x: 0.0, y: top }, plasma.Point { x: 1.0, y: top }], thick: 1.5, color: .Good }) }
+    if b.least is .Some(_) { out.push(.Line { points: [plasma.Point { x: 0.0, y: bottom }, plasma.Point { x: 1.0, y: bottom }], thick: 1.5, color: .Good }) }
+    out
+}
+/// A number in a chart: round and full within the range, square and crossed outside it, so that no colour is needed.
+fn point(b: garden.core.Benchmark, s: Scale, x: f64, value: f64) -> plasma.Shape {
+    let ok = b.holds(value)
+    .Dot { at: plasma.Point { x, y: s.down(value) }, size: 12.0, color: if ok { .Good } else { .Bad }, fill: if ok { .Full } else { .Crossed }, form: if ok { .Round } else { .Square } }
+}
+fn across(i: u64, of: u64) -> f64 { (i.to_f64() + 0.5) / of.to_f64() }
+fn verdict_of(b: garden.core.Benchmark, x: garden.core.Measured) -> str { b.verdict(x.value, x.unit) }
+fn held(b: garden.core.Benchmark, all: Vec<garden.core.Measured>) -> u64 { let n: u64 = 0; for x in all { if b.fits(x.value, x.unit) { n += 1 } }; n }
+/// Those that a chart can show side by side with the range: another unit's would stand at a height that says nothing.
+fn comparable(b: garden.core.Benchmark, all: Vec<garden.core.Measured>) -> Vec<garden.core.Measured> { let out: Vec<garden.core.Measured> = []; for x in all { if b.same_unit(x.unit) { out.push(x.clone()) } }; out }
+
+/// What VoiceOver says of a chart: its range, how many are in it, and the numbers themselves, the newest first.
+fn chart_text(b: garden.core.Benchmark, all: Vec<garden.core.Measured>, name: str) -> str {
+    let out = "${b.measure}$name. ${titled(b.range())}. ${held(b, all)} of ${count(all.len(), "result", "results")} in range. "
+    let said: u64 = 0
+    for i in 0..all.len() {
+        let x = all[all.len() - 1 - i]
+        if said == SPOKEN { out.push("and ${all.len() - said} before. "); break }
+        out.push("${b.reads_in(x.value, x.unit)}, ${verdict_of(b, x)}${if name == "" { ", on ${x.machine}" } else { "" }}. ")
+        said += 1
+    }
+    out.trim().clone()
+}
+const SPOKEN: u64 = 12
+/// How many of a machine's numbers a chart has room for; the newest are shown.
+const SHOWN: u64 = 40
+fn newest(all: Vec<garden.core.Measured>) -> Vec<garden.core.Measured> { if all.len() <= SHOWN { all.clone() } else { all[all.len() - SHOWN..].to_vec() } }
+
+fn limit_row(title: str, value: str, message: plasma.Msg) -> plasma.View { .Link { title: title.clone(), note: value.clone(), symbol: .Gear, color: .Secondary, spoken: .Says { text: "Change" }, message } }
+
+/// One of these pages with a line to type. `key` is what its button does.
+fn sheet(m: Model, title: str, label: str, value: str, hint: str, about: str, button: str, key: str) -> plasma.View {
+    let items: Vec<plasma.View> = [.Field { label: label.clone(), value: if m.team.typed != "" { m.team.typed.clone() } else { value.clone() }, hint: hint.clone() }]
+    refused(m, mut items)
+    items.push(.Press { button: plasma.Button.new(button, mark_msg(key)) })
+    items.push(plasma.note(about))
+    .Group { title: title.clone(), items }
+}
+/// Whether one of them has something to type.
+pub fn Model.sheet_open(m: Model) -> bool { m.release_form() || measured_here(m) is .Some(_) && ["/measure", "/unit", "/least", "/most"].any(|x: str| -> bool { m.sheet == x }) }
+
+/// Every button's work on the page that is showing, as text for `garden.team`: a verb, what it is about, and a use case.
+fn works(m: Model) -> Vec<str> {
+    let out = release_works(m)
+    if measured_here(m) is .Some((_, path)) { for v in ["measure", "unit", "least", "most", "stop"] { out.push("$v\n$path\n") } }
+    if m.view == TRACK { if m.ticket is .Some(i) { if i < m.board.tickets.len() { let t = m.board.tickets[i]; for k in t.cases { out.push("require\n${t.id}\n$k"); out.push("spare\n${t.id}\n$k") } } } }
+    out
+}
+/// What a button or a limit here asks for, with what was typed: for `garden.team.act`. Nothing if it isn't on this page.
+pub fn Model.marks(m: Model, msg: plasma.Msg, typed: str) -> Option<str> {
+    if msg.kind == MARK { for w in works(m) { if mark_of(w) == msg.arg { return .Some("$w\n$typed") } }; return .None }
+    let (c, path) = measured_here(m) ?? return .None
+    let b = c.benchmark ?? return .None
+    let s = Scale.of(comparable(b, numbers_for(m, path)), b)
+    // At its end of the scale a limit is off.
+    if msg.kind == MARK_LEAST { return .Some("least\n$path\n\n${if msg.arg == 0 { "" } else { garden.core.exact(s.at(msg.arg)) }}") }
+    if msg.kind == MARK_MOST { return .Some("most\n$path\n\n${if msg.arg >= STEPS { "" } else { garden.core.exact(s.at(msg.arg)) }}") }
+    .None
+}
+
+/// Keeps what was asked for while another change is being done, in place of an older one of the same.
+pub fn Model.wait_with(mut m: Model, what: str) {
+    let about = what[..what.rfind("\n") ?? 0].clone()
+    let left: Vec<(str, str)> = []
+    for (from, x) in m.marks_wait { if x[..x.rfind("\n") ?? 0] != about { left.push((from.clone(), x.clone())) } }
+    left.push((m.path(), what.clone()))
+    m.marks_wait = left
+}
+
+/// The Benchmark part of a use case.
+fn benchmark_views(m: Model, c: garden.core.Case, path: str, mut body: Vec<plasma.View>) {
+    let at = m.showing
+    let b = c.benchmark ?? {
+        if m.sheet != "/measure" {
+            body.push(.Group { title: "Benchmark", items: [
+                plasma.text("This use case isn't a benchmark", .Headline)
+                plasma.note("A benchmark measures something, such as how long a page takes. Its tests hand in numbers, and you say here which are fine.")
+                .Press { button: plasma.Button.new("Make It a Benchmark", to_sheet(at, 1)) }
+            ] })
+            return
+        }
+        body.push(sheet(m, "Make It a Benchmark", "What it measures", "", "Time to open a page", "You add its unit and its range next. Until a ticket requires it, it keeps no ticket from being all green.", "Make It a Benchmark", "measure\n$path\n"))
+        return
+    }
+    match m.sheet {
+        "/measure" => { body.push(sheet(m, "What It Measures", "What it measures", b.measure, "Time to open a page", "People see it above the charts.", "Save", "measure\n$path\n")); return }
+        "/unit" => { body.push(sheet(m, "Unit", "Unit", b.unit, "ms", "It stands behind every number. Nothing typed leaves it out.", "Save", "unit\n$path\n")); return }
+        "/least" => { body.push(sheet(m, "At Least", "At least", if b.least is .Some(x) { garden.core.exact(x) } else { "" }, "0", "A number below it is out of range. Nothing typed means that none is too low.", "Save", "least\n$path\n")); return }
+        "/most" => { body.push(sheet(m, "At Most", "At most", if b.most is .Some(x) { garden.core.exact(x) } else { "" }, "100", "A number above it is out of range. Nothing typed means that none is too high.", "Save", "most\n$path\n")); return }
+        "/stop" => {
+            let items: Vec<plasma.View> = [plasma.text("It becomes an ordinary use case: its tests run with all others again, and every ticket that has it waits for them.", .Body), plasma.note("The numbers so far are kept, and are here again if you make it a benchmark later.")]
+            refused(m, mut items)
+            items.push(.Press { button: plasma.Button.new("No Benchmark Any More", mark_msg("stop\n$path\n")) })
+            body.push(.Group { title: "No Benchmark Any More", items })
+            return
+        }
+        _ => {}
+    }
+    let all = numbers_for(m, path)
+    let charted = comparable(b, all)
+    let s = Scale.of(charted, b)
+    let last: Vec<plasma.View> = []
+    if all.is_empty() { last.push(plasma.text("Nothing measured yet", .Headline)); last.push(plasma.note("A test hands in a number with a line it logs, such as “benchmark: 87.5 ${if b.unit == "" { "ms" } else { b.unit }}”.")) } else {
+        let x = all[all.len() - 1]
+        let (symbol, color) = mark(if b.fits(x.value, x.unit) { State.Passing } else { State.Failing })
+        last.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: verdict_of(b, x) } }, .Column { space: .Tight, items: [plasma.text(b.reads_in(x.value, x.unit), .Title2), plasma.note("The newest, ${verdict_of(b, x)}: ${short(x.commit)} on ${x.machine}, ${moment(x.at)}")] }] })
+    }
+    if b.by_hand {
+        last.push(limit_row("Measures", b.measure, to_sheet(at, 1)))
+        last.push(limit_row("Unit", if b.unit == "" { "none" } else { b.unit }, to_sheet(at, 2)))
+    } else { last.push(plasma.text("Measures ${b.measure}${if b.unit == "" { "" } else { ", in ${b.unit}" }}", .Body)); last.push(plasma.note("The application's garden.toml says what it measures. Its range is set here.")) }
+    body.push(.Group { title: "Benchmark", items: last })
+
+    // The range, set against everything that was measured.
+    let shapes = range_shapes(b, s)
+    let dots_ = newest(charted)
+    for i in 0..dots_.len() { shapes.push(point(b, s, across(i, dots_.len()), dots_[i].value)) }
+    let low = b.least is .Some(_)
+    let high = b.most is .Some(_)
+    let range: Vec<plasma.View> = [plasma.text(titled(b.range()), .Headline)]
+    refused(m, mut range)
+    for v in [
+        plasma.View.Drawing { shapes, spoken: .Says { text: chart_text(b, all, "") }, limits: [
+            plasma.Limit { label: "At Least", value: if b.least is .Some(x) { s.step(x) } else { 0 }, most: STEPS, reads: if b.least is .Some(x) { b.reads(x) } else { "no lower limit" }, message: plasma.Msg { kind: MARK_LEAST }, side: .Leading }
+            plasma.Limit { label: "At Most", value: if b.most is .Some(x) { s.step(x) } else { STEPS }, most: STEPS, reads: if b.most is .Some(x) { b.reads(x) } else { "no upper limit" }, message: plasma.Msg { kind: MARK_MOST } }
+        ] }
+        plasma.note("From ${garden.core.with_unit(garden.core.plain(s.low), b.unit)} to ${garden.core.with_unit(garden.core.plain(s.high), b.unit)}. Drag the limits beside the chart; all the way down or up, there is none. A round dot is in range, a square with a cross isn't.")
+        limit_row("At Least", if low { b.reads(b.least ?? 0.0) } else { "no lower limit" }, to_sheet(at, 3))
+        limit_row("At Most", if high { b.reads(b.most ?? 0.0) } else { "no upper limit" }, to_sheet(at, 4))
+    ] { range.push(v.clone()) }
+    body.push(.Group { title: "Range", items: range })
+
+    // Over time, each machine for itself: another machine is faster or slower, and says nothing about the change.
+    for (name, mine) in garden.core.by_machine(all) {
+        let (some, drawn) = (newest(mine), newest(comparable(b, mine)))
+        let lines = range_shapes(b, s)
+        let points: Vec<plasma.Point> = []
+        for i in 0..drawn.len() { points.push(plasma.Point { x: across(i, drawn.len()), y: s.down(drawn[i].value) }) }
+        if points.len() > 1 { lines.push(.Line { points, thick: 1.5, color: .Secondary }) }
+        for i in 0..drawn.len() { lines.push(point(b, s, across(i, drawn.len()), drawn[i].value)) }
+        let items: Vec<plasma.View> = [plasma.note("${held(b, mine)} of ${count(mine.len(), "result", "results")} in range. The newest is on the right."), .Drawing { shapes: lines, spoken: .Says { text: chart_text(b, mine, " on $name") } }]
+        for i in 0..some.len() {
+            let x = some[some.len() - 1 - i]
+            let (symbol, color) = mark(if b.fits(x.value, x.unit) { State.Passing } else { State.Failing })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: verdict_of(b, x) } }, .Column { space: .Tight, items: [
+                plasma.text("${b.reads_in(x.value, x.unit)}, ${verdict_of(b, x)}", .Body)
+                plasma.note("${short(x.commit)}${if x.message == "" { "" } else { ", ${headline(x.message)}" }} · $name · ${moment(x.at)}${if x.passed { "" } else { " · its test failed" }}")
+            ] }] })
+        }
+        if mine.len() > some.len() { items.push(plasma.note("And ${mine.len() - some.len()} before these.")) }
+        body.push(.Group { title: "On $name", items })
+    }
+    if b.by_hand { body.push(.Press { button: plasma.Button.new("No Benchmark Any More", to_sheet(at, 5)) }) }
+}
+
+/// A ticket's benchmarks: each is there to see, and keeps the ticket from being all green only if it is required.
+fn ticket_benchmarks(m: Model, t: garden.core.Ticket, mut to: Vec<plasma.View>) {
+    let n = m.board.app(t.app) ?? { return }
+    let a = m.board.apps[n]
+    if t.benchmarks(a).is_empty() { return }
+    let mine = own_here(m, t)
+    let head = garden.core.head_of(t, mine)
+    let items: Vec<plasma.View> = []
+    refused(m, mut items)
+    for (path, b, must) in t.benchmarks(a) {
+        let at = try { m.board.find(garden.core.Path.parse(path)?)? } catch { _ => continue }
+        // At the commit that counts for the ticket.
+        let now: str = ""
+        let (ok, how) = (false, "")
+        for x in garden.core.of_case(t, path, mine) { if x.last is .Some(o) { if garden.core.same(o.commit, head) { for y in o.numbers { if a.today(y.of) == path { now = b.reads_in(y.value, y.unit); ok = b.fits(y.value, y.unit); how = b.verdict(y.value, y.unit) } } } } }
+        let (symbol, color) = mark(if now == "" { State.Untested } else if ok { State.Passing } else { State.Failing })
+        let stand = if now == "" { "no result at this commit" } else { "$now, $how" }
+        items.push(.Link { title: titled(b.measure), note: "${if must { "Required" } else { "Optional" }} · $stand", symbol, color, spoken: .Says { text: stand.clone() }, message: to_sheet(number(m, at), 0) })
+        items.push(plasma.note("${titled(b.range())}. ${if must { "The ticket waits for a result in range." } else { "The ticket doesn't wait for it." }}"))
+        items.push(.Press { button: plasma.Button.new(if must { "Make It Optional" } else { "Require It" }, mark_msg(if must { "spare\n${t.id}\n$path" } else { "require\n${t.id}\n$path" })) })
+    }
+    to.push(.Group { title: "Benchmarks", items })
+}
+
+fn with_numbers() -> Model {
+    let quick = garden.core.Case { id: "quick", name: "paying is quick", benchmark: .Some(garden.core.Benchmark { measure: "time to pay", unit: "ms", most: .Some(100.0), by_hand: true }) }
+    let shop = garden.core.App { id: "shop", name: "Shop", scenarios: [garden.core.Scenario { id: "buy", name: "Buying", cases: [garden.core.Case { id: "pay", name: "people pay" }, quick] }] }
+    let m = Model.new(garden.core.Board { apps: [shop], tickets: [garden.core.Ticket { id: "t", name: "Quick pay", app: "shop", cases: ["shop/buy/quick"] }] }, [])
+    for (i, value, machine) in [(0u64, 80.0f64, "mac"), (1, 120.0, "mac"), (2, 95.5, "box")] { m.numbers.push(garden.core.Measured { measured: "shop/buy/quick", value, unit: "ms", at: "2026-12-27T13:0$i:00Z", commit: "abcdef$i", message: "Quicker", machine: machine.clone(), recording: "r$i" }) }
+    m
+}
+fn told(m: Model) -> str { "${draw(m)}" }
+
+test "a benchmark's page and its lines to type pass Plasma's audit, and lead to themselves" {
+    let m = with_numbers()
+    for page in SHEETS {
+        m.go("shop/buy/quick#benchmark$page")
+        assert m.path() == "shop/buy/quick#benchmark$page" && plasma.audit(draw(m)) == []
+        let n = with_numbers()
+        on(mut n, m.here())
+        assert n.path() == m.path()
+        m.go("shop/buy/pay#benchmark$page")
+        assert plasma.audit(draw(m)) == []
+    }
+    m.go("track/t")
+    assert plasma.audit(draw(m)) == [] && told(m).contains("Require It")
+}
+
+test "the charts say each number, whether it is in range, and never put two machines on one line" {
+    let m = with_numbers()
+    m.go("shop/buy/quick#benchmark")
+    let page = told(m)
+    assert page.contains("2 of 3 results in range") && page.contains("120 ms, out of range, on mac") && page.contains("95.5 ms, in range, on box")
+    assert page.contains("On mac") && page.contains("On box") && page.contains("abcdef1, Quicker")
+}
+
+test "a limit is set by dragging and by typing, and is off at its end of the scale" {
+    let m = with_numbers()
+    m.go("shop/buy/quick#benchmark")
+    // The scale goes from 0 to the next number that reads well above 120 and a quarter: 150.
+    assert m.marks(plasma.Msg { kind: MARK_MOST, arg: 80 }, "") == .Some("most\nshop/buy/quick\n\n120") && m.marks(plasma.Msg { kind: MARK_MOST, arg: 100 }, "") == .Some("most\nshop/buy/quick\n\n")
+    assert m.marks(plasma.Msg { kind: MARK_LEAST, arg: 20 }, "") == .Some("least\nshop/buy/quick\n\n30") && m.marks(plasma.Msg { kind: MARK_LEAST, arg: 0 }, "") == .Some("least\nshop/buy/quick\n\n")
+    m.go("shop/buy/quick#benchmark/least")
+    assert m.sheet_open() && m.marks(mark_msg("least\nshop/buy/quick\n"), "12.5") == .Some("least\nshop/buy/quick\n\n12.5")
+    m.go("track/t")
+    assert m.marks(mark_msg("require\nt\nshop/buy/quick"), "") == .Some("require\nt\nshop/buy/quick\n") && m.marks(mark_msg("require\nt\nshop/buy/pay"), "") is .None
+}
+
+test "a scale has room for every number and both limits" {
+    let b = garden.core.Benchmark { measure: "x", least: .Some(-10.0), most: .Some(400.0) }
+    let s = Scale.of([], b)
+    assert s.low <= -10.0 && s.high == 500.0 && s.down(s.high) == 0.0 && s.down(s.low) == 1.0
+    assert Scale.of([], garden.core.Benchmark { measure: "x" }) == Scale { low: 0.0, high: 1.5 } && round_up(0.031) > 0.031 && s.step(s.at(37)) == 37
+}
+
+test "a number in another unit is said as it is, and stands in no chart" {
+    let m = with_numbers()
+    m.numbers.push(garden.core.Measured { measured: "shop/buy/quick", value: 3.0, unit: "s", at: "2026-12-27T14:00:00Z", commit: "abcdef9", machine: "mac", recording: "r9" })
+    m.go("shop/buy/quick#benchmark")
+    assert told(m).contains("3 s, not in ms, on mac") && told(m).contains("2 of 4 results in range") && plasma.audit(draw(m)) == []
+}
+
+test "what is pressed while another change is being done waits, and the newest of each counts" {
+    let m = with_numbers()
+    m.go("shop/buy/quick#benchmark/least")
+    m.wait_with("least\nshop/buy/quick\n\n1")
+    m.wait_with("most\nshop/buy/quick\n\n9")
+    m.wait_with("least\nshop/buy/quick\n\n2")
+    assert m.marks_wait == [("shop/buy/quick#benchmark/least", "most\nshop/buy/quick\n\n9"), ("shop/buy/quick#benchmark/least", "least\nshop/buy/quick\n\n2")]
+    // Another use case begins with its own page, whatever page was open.
+    on(mut m, plasma.Msg { kind: SHOW, arg: number(m, garden.core.Spot { app: 0, scenario: .Some(0), case: .Some(0) }) })
+    assert m.sheet == "" && !m.sheet_open()
+}

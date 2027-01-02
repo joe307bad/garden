@@ -64,6 +64,11 @@ fn Model.begin(mut m: Model, i: u64, plan: bool) {
     let now = written(m.board.tickets[i], plan)
     m.drafts.push(Draft { ticket: m.board.tickets[i].id.clone(), plan, text: now.clone(), base: now })
 }
+/// Whether a message of this kind has just opened an editor. Whose, says `ticket_id`.
+pub fn Model.opens(m: Model, kind: u32) -> bool { m.editing && (kind == EDIT || kind == EDIT_PLAN) }
+/// The ticket whose page shows, or "".
+pub fn Model.ticket_id(m: Model) -> str { if m.ticket is .Some(i) { if i < m.board.tickets.len() { return m.board.tickets[i].id.clone() } }; "" }
+
 /// The name of a text's editor, and whose text one is.
 pub fn editor_name(ticket: str, plan: bool) -> str { "$ticket ${if plan { "plan" } else { "criteria" }}" }
 pub fn edited(name: str) -> (str, bool) { let at = name.find(" ") ?? return ("", false); (name[..at].clone(), name[at + 1..] == "plan") }
@@ -181,6 +186,24 @@ fn writing(m: Model, i: u64, plan: bool, mut body: Vec<plasma.View>) {
     body.push(.Group { title, items })
 }
 
+/// "Claude on Josephs-MacBook-Pro, a person's own machine: 4 tests, 2027-01-01 04:42 UTC, at 29d3a86".
+fn origin_text(o: garden.core.Origin) -> str {
+    let who = if o.agent == "" { "${if o.machine == "" { "An unknown machine" } else { o.machine.clone() }}" } else { "${o.agent} on ${if o.machine == "" { "an unknown machine" } else { o.machine.clone() }}" }
+    let commit = if o.commit == "" { "at an unknown commit" } else { "at ${o.commit[..std.num.min(7, o.commit.len())]}" }
+    "$who${if o.kind == "" { "" } else { ", ${kind_text(o.kind)}" }}: ${if o.count > 0 { "${count(o.count, "test", "tests")}, " } else { "" }}${moment(o.at)}, $commit${if o.here { "" } else { ", not the newest" }}"
+}
+
+/// When a ticket was added and last became green, and how many use cases it has.
+fn history(m: Model, t: garden.core.Ticket, good: bool) -> str {
+    let out: Vec<str> = []
+    let (added, green) = (ago(m.now, t.created), if good { ago(m.now, t.green) } else { "" })
+    if added != "" { out.push("added $added ago") }
+    if green != "" { out.push("green for $green") }
+    out.push(count(t.cases.len(), "use case", "use cases"))
+    let all = garden.core.joined(out, "  ·  ")
+    "${all[..1].upper()}${all[1..]}"
+}
+
 fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let t = m.board.tickets[i]
     let all = standing_of(m, i)
@@ -197,6 +220,8 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     let top: Vec<plasma.View> = [.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if good { "Through every gate" } else { "Not through every gate" } } }, .Rich { words: first, style: .Body, color: .Label }] }]
     // Not while somebody writes: on an iPhone the editor and its buttons need the room.
     if !m.editing {
+        // What its line in Track has no room for on an iPhone.
+        if m.narrow { top.push(plasma.note(history(m, t, good))) }
         let moved = m.board.moved_text(i)
         if moved != "" { top.push(.Row { space: .Snug, items: [.Image { symbol: .Warning, color: .Caution, spoken: .Says { text: "Out of date" } }, plasma.text("$moved.", .Body)] }) }
         top.push(.Links { label: "Copy", items: [
@@ -207,15 +232,22 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
     s.body.push(.Column { space: .Snug, items: top })
     // What is being written comes first: nobody should have to look for it.
     if m.editing && !m.planning { writing(m, i, false, mut s.body); writing(m, i, true, mut s.body) } else { writing(m, i, true, mut s.body); writing(m, i, false, mut s.body) }
+    for x in m.turns { run_here(m, t, x, mut s.body) }
     if all.len() > 0 {
         let items: Vec<plasma.View> = []
-        for x in all {
-            let (symbol, color) = mark(if x.passed { State.Passing } else { State.Failing })
+        let backs = backing_of(m, i)
+        for n in 0..all.len() {
+            let x = all[n]
+            let back = if n < backs.len() { backs[n].clone() } else { garden.core.Backing { gate: x.gate.clone(), stand: if x.passed { .Passed } else { .Nothing } } }
+            let (symbol, color) = mark(match back.stand { .Passed => State.Passing, .Failed => State.Failing, .Nothing => State.Untested })
+            let said: Vec<plasma.View> = [plasma.text(x.name, .Body), plasma.note(x.why)]
+            for o in back.origins { said.push(plasma.note(origin_text(o))) }
             // The reason under the name: it can be long, as the use cases' tests each say what is left.
-            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: if x.passed { "passed" } else { "not passed" } } }, .Column { space: .Tight, items: [plasma.text(x.name, .Body), plasma.note(x.why)] }] })
+            items.push(.Row { space: .Snug, items: [.Image { symbol, color, spoken: .Says { text: match back.stand { .Passed => "passed", .Failed => "failed", .Nothing => no_result(back) } } }, .Column { space: .Tight, items: said }] })
         }
         s.body.push(.Group { title: "Gates", items })
     }
+    if !m.editing { ticket_release(m, t, mut s.body); ticket_benchmarks(m, t, mut s.body); attachments(m, i, mut s.body) }
     let cases: Vec<plasma.View> = []
     for x in t.cases {
         let at = try { m.board.find(garden.core.Path.parse(x)?)? } catch { _ => continue }
@@ -231,6 +263,7 @@ fn ticket_page(m: Model, i: u64, mut s: plasma.Screen) {
         for f in t.plan.mockups { if f.address != "" { items.push(.Rich { words: [plasma.Words { text: if f.about == "" { f.address.clone() } else { f.about.clone() }, link: if garden.core.is_link(f.address) || f.address.starts_with("https://") { f.address.clone() } else { "" } }], style: .Body, color: .Label }) } else { items.push(.Picture { file: kept(m, f), spoken: .Says { text: if f.about == "" { "A mockup" } else { f.about.clone() } } }) } }
         s.body.push(.Group { title: "Mockups", items })
     }
+    if !m.editing { if to_promote(m, t.id) is .Some((_, shows)) { if shows { s.body.push(.Group { title: "Share", items: [promote_link(t.id)] }) } } }
     // What is seldom looked for, small and last.
     let small: Vec<str> = []
     if t.branch != "" { small.push("Branch ${t.branch}") }
@@ -254,6 +287,19 @@ test "a ticket's page begins with what it is, where it stands and its pull reque
     // The two texts come before the gates.
     assert titles(m)[..2].to_vec() == ["Plan", "Acceptance Criteria"] && plasma.audit(s) == []
     assert pr_name("https://github.com/a/b/pull/12") == "Pull Request 12" && pr_name("https://github.com/a/b") == "Pull Request"
+}
+
+test "on an iPhone a ticket's line has its id alone, and its page says the rest" {
+    let m = sample_open()
+    m.now = "2026-01-03T00:00:00Z"
+    m.board.tickets[0].created = "2026-01-01T00:00:00Z"
+    assert !shown_text(m).contains("Added 2d ago")
+    m.narrow = true
+    assert shown_text(m).contains("Added 2d ago  ·  2 use cases") && plasma.audit(draw(m)) == []
+    m.go("track")
+    let track = shown_text(m)
+    assert track.contains("note: \"go\"") || track.contains("note: go,")
+    assert !track.contains("2d")
 }
 
 test "what was written stays until it is saved or discarded" {

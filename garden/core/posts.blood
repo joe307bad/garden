@@ -1,0 +1,322 @@
+/// Posts: a result that somebody promotes. First it is a preview, which only people who may publish can see, with what may
+/// be private marked in its text and in what was read in its pictures and videos. What is published is an `Entry`, as it was
+/// last looked through, and nothing else of the preview.
+namespace garden.core
+
+/// A line that was read in a picture, or in a video at `at` milliseconds. Where it stands is in ten-thousandths of the
+/// picture's width and height, from its top left.
+@derive(Eq, Show, std.Json)
+pub struct Reading { pub file: str, pub text: str, pub at: u64 = 0, pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0 }
+
+/// What somebody who looked at the preview found, besides Garden. `file` is the picture it is in, or `text` the words.
+@derive(Eq, Show, std.Json)
+pub struct Finding {
+    pub id: str, pub says: str, pub text: str = "", pub file: str = "", pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0
+    pub by: str = "", pub agent: bool = false, pub at: str = "", pub solved: str = ""
+}
+
+/// Somebody said that a mark is fine as it is.
+@derive(Eq, Show, std.Json)
+pub struct Fine { pub mark: str, pub by: str, pub at: str }
+
+/// `version` counts what was changed. `reviewed` is the version that was last looked through as a whole.
+@derive(Eq, Show, std.Json)
+pub struct Preview {
+    pub id: str, pub entry: Entry, pub made: str = "", pub by: str = "", pub version: u64 = 1, pub ready: bool = false
+    /// The pictures and videos that are still to come, and those that nobody could read.
+    pub awaits: Vec<str> = [], pub unread: Vec<str> = [], pub sounds: Vec<str> = [], pub readings: Vec<Reading> = [], pub findings: Vec<Finding> = [], pub fine: Vec<Fine> = []
+    /// What the team's machines are called. Never published.
+    pub names: Vec<str> = []
+    pub asked: str = "", pub asked_by: str = "", pub reviewed: u64 = 0, pub reviewed_by: str = "", pub reviewed_at: str = ""
+    /// Who let an agent publish this post, as it was then: any change takes that back.
+    pub allowed_by: str = ""
+    /// The post this corrects.
+    pub corrects: str = ""
+    /// What stood at its address when this was begun, as a sum; empty for nothing. Another post there since is never replaced.
+    pub over: str = ""
+}
+
+/// What somebody does with a preview: see `garden.posts.Site.change`. `version` is the one they saw.
+@derive(Eq, Show, std.Json)
+pub struct PostChange {
+    pub do: str, pub version: u64 = 0, pub mark: str = "", pub place: str = "", pub text: str = "", pub file: str = ""
+    pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0, pub findings: Vec<Finding> = []
+}
+/// A preview with its open marks, and what keeps whoever asks from publishing it.
+@derive(Eq, Show, std.Json)
+pub struct PreviewShown { pub preview: Preview, pub marks: Vec<Mark> = [], pub blocked: str = "" }
+/// Everything that a posts site shows somebody who may publish there.
+@derive(Eq, Show, std.Json)
+pub struct AllPosts { pub name: str, pub agent: bool = false, pub site: str = "", pub home: str = "", pub previews: Vec<PreviewShown> = [], pub posts: Vec<Entry> = [] }
+/// What a device gets for the code that lets somebody in.
+@derive(Eq, Show, std.Json)
+pub struct PostKeys { pub key: str, pub agent: str, pub name: str, pub site: str = "" }
+
+/// What this device knows of the site: where it is, who is signed in, and what it held when it was last asked.
+@derive(Eq, Show, std.Json)
+pub struct PostsHere { pub home: str = "", pub all: AllPosts = AllPosts { name: "" }, pub trouble: str = "" }
+pub fn PostsHere.preview(h: PostsHere, id: str) -> Option<u64> { for i in 0..h.all.previews.len() { if h.all.previews[i].preview.id == id { return .Some(i) } }; .None }
+pub fn PostsHere.post(h: PostsHere, id: str) -> Option<u64> { for i in 0..h.all.posts.len() { if h.all.posts[i].id == id { return .Some(i) } }; .None }
+
+/// Something that somebody has to decide about before the post can be published. `place` says where it is, in words.
+@derive(Eq, Show, std.Json)
+pub struct Mark {
+    pub id: str, pub kind: str, pub text: str, pub place: str, pub file: str = "", pub at: u64 = 0, pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0
+    pub says: str = "", pub by: str = ""
+}
+pub fn Mark.in_picture(m: Mark) -> bool { m.file != "" && m.w > 0 }
+/// What it is, in words: `IP address 203.0.113.7`.
+pub fn Mark.words(m: Mark) -> str { if m.says != "" { m.says.clone() } else if m.kind == "sound" { "It has sound or something else besides its picture, which nobody has gone through" } else if m.kind == "unread" { "Nobody has read this ${if (Media { file: m.file.clone() }).is_video() { "video" } else { "picture" }}" } else { "${kind_words(m.kind)} ${m.text}" } }
+
+/// The words under its pictures and videos: a name for the place, the file, and the words. One file that two tests have may
+/// have other words in each, and all of them are published.
+fn Entry.captions(e: Entry) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    for t in e.tests { for m in t.media {
+        let (n, there): (u64, bool) = (1, false)
+        for (_, file, what) in out { if file == m.file { n += 1; if what == m.what { there = true } } }
+        if !there { out.push(("what-${stem(m.file)}${if n == 1 { "" } else { "_$n" }}", m.file.clone(), m.what.clone())) }
+    } }
+    out
+}
+
+/// The texts of an entry that people read, with the name of each place, its words for people, and what it says.
+pub fn Entry.texts(e: Entry) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = [("title", "in the title", e.title.clone()), ("about", "in the text", e.about.clone()), ("app", "in the application's name", e.app.clone())]
+    for i in 0..e.tests.len() {
+        let n: u64 = i + 1
+        out.push(("test-$n", "in the name of test $n", e.tests[i].name.clone()))
+    }
+    for (place, file, what) in e.captions() { out.push((place.clone(), "in the words under ${stem(file)}", what.clone())) }
+    for i in 0..e.downloads.len() { let n: u64 = i + 1; out.push(("download-$n", "in download $n", "${e.downloads[i].name} ${e.downloads[i].address}")) }
+    out
+}
+
+/// The same with another text in one place. Fails for a place it hasn't, and for a title without words.
+pub fn Entry.with_text(e: Entry, place: str, text: str) -> Entry fails { Invalid } {
+    let out = e.clone()
+    if place == "title" { if text.trim() == "" { fail bad("title", "needs some words") }; out.title = text.trim().clone(); return out }
+    if place == "about" { out.about = text.trim().clone(); return out }
+    if place.starts_with("about-") {
+        let lines = e.about.split("\n")
+        for i in 0..lines.len() { let n: u64 = i + 1; if place == "about-$n" { lines[i] = text.clone(); out.about = std.text.join(lines, "\n").trim().clone(); return out } }
+        if place == "about-1" { out.about = text.trim().clone(); return out }
+    }
+    if place == "app" { out.app = text.trim().clone(); return out }
+    for i in 0..out.tests.len() {
+        let n: u64 = i + 1
+        if place == "test-$n" { if text.trim() == "" { fail bad(place, "needs some words") }; out.tests[i].name = text.trim().clone(); return out }
+    }
+    let found = false
+    for (name, file, what) in e.captions() {
+        if name != place { continue }
+        for t in mut out.tests { for m in mut t.media { if m.file == file && m.what == what { m.what = text.trim().clone(); found = true } } }
+    }
+    if !found { fail bad(place, "isn't a text of this post that can be changed") }
+    out
+}
+
+/// What takes the place of something that was hidden.
+pub const HIDDEN: str = "[hidden]"
+/// The same with `what` hidden everywhere it stands. A download whose address has it is left out.
+pub fn Entry.hiding(e: Entry, what: str) -> Entry fails { Invalid } {
+    if what.trim() == "" || HIDDEN.contains(what) { fail bad(what, "can't be hidden") }
+    let out = e.clone()
+    out.title = out.title.replace(what, HIDDEN)
+    out.about = out.about.replace(what, HIDDEN)
+    out.app = out.app.replace(what, HIDDEN)
+    for i in 0..out.tests.len() {
+        out.tests[i].name = out.tests[i].name.replace(what, HIDDEN)
+        for j in 0..out.tests[i].media.len() { out.tests[i].media[j].what = out.tests[i].media[j].what.replace(what, HIDDEN) }
+    }
+    let kept: Vec<Download> = []
+    for d in out.downloads { if !d.address.contains(what) { kept.push(Download { name: d.name.replace(what, HIDDEN), address: d.address.clone() }) } }
+    out.downloads = kept
+    if out == e { fail bad(what, "isn't in the post's texts as it is written here, so nothing was hidden") }
+    out
+}
+
+fn one_sum(text: str) -> [u8; 32] { let sum = std.crypto.Sha256.new(); sum.update(text); sum.finish() }
+fn mark_id(kind: str, text: str, place: str) -> str { std.enc.hex_32(one_sum("$kind\n$text\n$place"))[..12].clone() }
+
+/// Where in a picture something is, in words.
+fn corner(x: u64, y: u64, w: u64, h: u64) -> str {
+    let (a, b) = (x + w / 2, y + h / 2)
+    let (up, side) = (if b < 3334 { "top" } else if b > 6666 { "bottom" } else { "middle" }, if a < 3334 { "left" } else if a > 6666 { "right" } else { "" })
+    if side == "" { up.clone() } else { "$up $side" }
+}
+fn moment(ms: u64) -> str { let s = ms / 1000; "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}" }
+
+/// Everything that is to be decided, with what was said to be fine left out unless `all`. `known` are public hosts.
+pub fn Preview.marks(p: Preview, known: Vec<str>, all: bool = false) -> Vec<Mark> {
+    let found: Vec<Mark> = []
+    for (place, words, text) in p.entry.texts() { for h in private_in(text, p.names, known) { found.push(Mark { id: mark_id(h.kind, h.text, place), kind: h.kind.clone(), text: h.text.clone(), place: words.clone() }) } }
+    let files = p.entry.files()
+    for f in files { if among(p.unread, f) { found.push(Mark { id: mark_id("unread", "", f), kind: "unread", text: "", place: "in ${stem(f)}", file: f.clone() }) } }
+    for f in files { if among(p.sounds, f) { found.push(Mark { id: mark_id("sound", "", f), kind: "sound", text: "", place: "in ${stem(f)}", file: f.clone() }) } }
+    for r in p.readings {
+        if !among(files, r.file) { continue }
+        let video = (Media { file: r.file.clone() }).is_video()
+        for h in private_in_picture(r.text, p.names, known) {
+            // The same words in a video's next moment are one mark; in a picture each has its own place to cover.
+            let id = mark_id(h.kind, h.text, if video { r.file.clone() } else { "${r.file} ${r.x} ${r.y}" })
+            let there = false
+            for m in found { if m.id == id { there = true } }
+            if there { continue }
+            found.push(Mark { id, kind: h.kind.clone(), text: h.text.clone(), place: "in ${stem(r.file)}, ${if video { "at ${moment(r.at)}, " } else { "" }}${corner(r.x, r.y, r.w, r.h)}", file: r.file.clone(), at: r.at, x: r.x, y: r.y, w: r.w, h: r.h })
+        }
+    }
+    for f in p.findings {
+        if f.solved != "" && !all { continue }
+        if f.file != "" && !among(files, f.file) { continue }
+        let place = if f.file != "" { "in ${stem(f.file)}${if f.w > 0 { ", ${corner(f.x, f.y, f.w, f.h)}" } else { "" }}" } else if f.text != "" { "at “${f.text}”" } else { "in the whole post" }
+        found.push(Mark { id: f.id.clone(), kind: "finding", text: f.text.clone(), place, file: f.file.clone(), x: f.x, y: f.y, w: f.w, h: f.h, says: f.says.clone(), by: f.by.clone() })
+    }
+    if all { return found }
+    let out: Vec<Mark> = []
+    for m in found { if !p.is_fine(m.id) { out.push(m.clone()) } }
+    out
+}
+pub fn Preview.is_fine(p: Preview, mark: str) -> bool { for f in p.fine { if f.mark == mark { return true } }; false }
+
+/// What still keeps this from being published as it was shown, in version `seen`, by a person or an agent. Empty if nothing does.
+pub fn Preview.why_not(p: Preview, seen: u64, agent: bool, known: Vec<str>) -> str {
+    if !p.ready { return "its pictures and videos aren't all there yet" }
+    if seen != p.version { return "it has changed since you saw it: look at it again" }
+    let n = p.marks(known).len()
+    if n > 0 { return "$n ${if n == 1 { "mark is" } else { "marks are" }} still open" }
+    if p.reviewed != p.version { return "nobody has looked through it since it last changed" }
+    if agent && p.allowed_by == "" { return "a person has to publish it, or allow an agent to publish this post as it is now" }
+    ""
+}
+
+/// Something in it changed, so what was said of the whole no longer counts, and nor does leave for an agent to publish it. Findings about words that are gone are solved.
+pub fn Preview.changed(p: Preview, by: str) -> Preview {
+    let out = p.clone()
+    out.version += 1
+    out.allowed_by = ""
+    for f in mut out.findings {
+        if f.solved != "" || f.text == "" || f.file != "" { continue }
+        let there = false
+        for (_, _, text) in out.entry.texts() { if text.contains(f.text) { there = true } }
+        if !there { f.solved = "changed by $by" }
+    }
+    out
+}
+
+/// Whether all of what was read lies in this part of the picture. Less than all would leave some of it to be seen.
+fn inside(r: Reading, x: u64, y: u64, w: u64, h: u64) -> bool { r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h }
+
+/// The same once a part of a picture was covered: what was read there is gone, and so are the findings there.
+pub fn Preview.covered(p: Preview, file: str, x: u64, y: u64, w: u64, h: u64, by: str) -> Preview {
+    let out = p.changed(by)
+    let kept: Vec<Reading> = []
+    for r in out.readings { if r.file != file || !inside(r, x, y, w, h) { kept.push(r.clone()) } }
+    out.readings = kept
+    for f in mut out.findings { if f.file == file && f.solved == "" && f.w > 0 && f.x >= x && f.y >= y && f.x + f.w <= x + w && f.y + f.h <= y + h { f.solved = "covered by $by" } }
+    out
+}
+
+/// The address of a post made from a use case's result: `garden/posts/promote` is `garden--posts--promote`. Ids may have hyphens
+/// themselves, so one between the parts could make two use cases one post. One that is too long ends in a sum of all of it.
+pub fn post_id(of: str) -> str {
+    let out = of.replace("/", "--")
+    if out.len() <= 64 && !of.contains("--") { return out }
+    "${out[..std.num.min(51, out.len())]}-${std.enc.hex_32(one_sum(of))[..12]}"
+}
+
+/// What a use case's results show, as `result_of` has it for a ticket: its tests at the newest commit that one was run at.
+pub fn case_result(a: App, path: str, tests: Vec<Test>) -> (Entry, Vec<(str, File)>) fails { Invalid } {
+    let mine: Vec<Test> = []
+    for t in tests { if among(t.cases(), path) { mine.push(t.clone()) } }
+    let name = ""
+    for s in a.scenarios { for c in s.cases { if "${a.id}/${s.id}/${c.id}" == path { name = c.name.clone() } } }
+    if name == "" { fail bad(path, "is no use case of ${a.name}") }
+    let (head, when): (str, str) = ("", "")
+    for t in mine { if t.last is .Some(o) { if o.at > when { when = o.at.clone(); head = o.commit.clone() } } }
+    result_of(Ticket { id: post_id(path), app: a.id.clone(), name, cases: [path.clone()], head }, a.name, mine)?
+}
+
+fn a_preview() -> Preview {
+    let e = Entry { id: "card", app: "Shop", title: "Pay by card", about: "It ran at 203.0.113.7 in /Users/ada/shop.", tests: [Shown { name: "A card is taken", passed: true, media: [Media { file: "picture-1.png", what: "The till" }, Media { file: "video-1.mp4", what: "The whole test" }] }] }
+    Preview {
+        id: "p", entry: e, ready: true
+        readings: [Reading { file: "picture-1.png", text: "Server: 198.51.100.23", x: 7000, y: 500, w: 2000, h: 300 }, Reading { file: "picture-1.png", text: "Total 12.50", x: 100, y: 5000, w: 900, h: 300 }, Reading { file: "video-1.mp4", text: "ada@mail.example", at: 65500, x: 100, y: 9000, w: 2000, h: 300 }, Reading { file: "video-1.mp4", text: "ada@mail.example", at: 66000, x: 100, y: 9000, w: 2000, h: 300 }]
+    }
+}
+
+test "what may be private is marked, with what it is and where" {
+    let out: Vec<str> = []
+    for m in a_preview().marks([]) { out.push("${m.words()} ${m.place}") }
+    assert joined(out, "; ") == "IP address 203.0.113.7 in the text; Home folder /Users/ada in the text; IP address 198.51.100.23 in picture-1, top right; E-mail address ada@mail.example in video-1, at 1:05, bottom left"
+}
+
+test "each mark is solved by hiding, covering, leaving out or saying that it is fine" {
+    let p = a_preview()
+    p.reviewed = 1
+    assert p.why_not(1, false, []) == "4 marks are still open"
+    p.entry = p.entry.hiding("203.0.113.7")?
+    p = p.changed("Joe")
+    assert p.entry.about.contains("at [hidden] in") && p.marks([]).len() == 3
+    p = p.covered("picture-1.png", 7000, 500, 2000, 300, "Joe")
+    assert p.marks([]).len() == 2 && p.readings.len() == 3
+    p.entry = p.entry.without(["video-1"])?
+    p = p.changed("Joe")
+    let left = p.marks([])
+    assert left.len() == 1 && left[0].kind == "home"
+    p.fine.push(Fine { mark: left[0].id.clone(), by: "Joe", at: "" })
+    assert p.marks([]).is_empty()
+    // That holds for these words in this place, and for nothing else.
+    p.entry = p.entry.with_text("title", "In /Users/ada")?
+    assert p.changed("Joe").marks([]).len() == 1
+}
+
+test "only what was last looked through can be published, and by an agent only if a person allowed it" {
+    let p = a_preview()
+    p.entry.about = ""
+    p.readings = []
+    assert p.why_not(1, false, []).contains("nobody has looked")
+    p.reviewed = 1
+    assert p.why_not(1, false, []) == "" && p.why_not(1, true, []).contains("a person")
+    p.allowed_by = "Joe"
+    assert p.why_not(1, true, []) == ""
+    p = p.changed("Joe")
+    assert p.why_not(1, false, []).contains("changed since") && p.why_not(2, false, []).contains("nobody has looked")
+    p.ready = false
+    assert p.why_not(2, false, []).contains("aren't all there")
+}
+
+test "two use cases never share an address, and what isn't there can't be hidden" {
+    assert post_id("shop/pay-card/refund") != post_id("shop/pay/card-refund") && is_id(post_id("shop/pay/card-refund"))
+    let long = "garden/a-scenario-with-a-long-name-of-many-words/and-a-use-case-with-one-too"
+    assert is_id(post_id(long)) && post_id(long) != post_id("${long}-2")
+    assert (try a_preview().entry.hiding("Ada Lovelace")) is .Err(_)
+}
+
+test "a video with sound waits for somebody to say that it may be heard" {
+    let p = a_preview()
+    p.sounds = ["video-1.mp4"]
+    assert joined(p.marks([]).map(|m: Mark| -> str { m.kind.clone() }), " ").contains("sound")
+    p.entry = p.entry.without(["video-1"])?
+    assert !joined(p.marks([]).map(|m: Mark| -> str { m.kind.clone() }), " ").contains("sound")
+}
+
+test "a finding stays until what it is about is gone" {
+    let p = a_preview()
+    p.entry.about = "The customer is called Ada Lovelace."
+    p.readings = []
+    p.findings = [Finding { id: "f1", says: "A customer's name", text: "Ada Lovelace", by: "Claude" }, Finding { id: "f2", says: "A face", file: "picture-1.png", x: 100, y: 100, w: 500, h: 500 }]
+    assert p.marks([]).len() == 2 && p.marks([])[0].place == "at “Ada Lovelace”"
+    p.entry = p.entry.hiding("Ada Lovelace")?
+    p = p.changed("Joe")
+    assert p.marks([]).len() == 1 && p.findings[0].solved == "changed by Joe" && p.covered("picture-1.png", 200, 200, 100, 100, "Joe").marks([]).len() == 1
+    assert p.covered("picture-1.png", 0, 0, 1000, 1000, "Joe").marks([]).is_empty()
+}
+
+test "one picture that two tests have shows the words of both, and each can be changed" {
+    let e = Entry { id: "x", title: "X", tests: [Shown { name: "a", passed: true, media: [Media { file: "picture-1.png", what: "Open it" }] }, Shown { name: "b", passed: true, media: [Media { file: "picture-1.png", what: "At 203.0.113.7" }, Media { file: "picture-1.png", what: "Open it" }] }] }
+    let p = Preview { id: "p", entry: e.clone(), ready: true }
+    assert p.marks([]).len() == 1
+    let out = e.with_text("what-picture-1_2", "At the shop")?
+    assert (Preview { id: "p", entry: out.clone() }).marks([]).is_empty() && out.tests[1].media[0].what == "At the shop" && out.tests[1].media[1].what == "Open it"
+}

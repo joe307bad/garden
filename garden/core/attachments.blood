@@ -1,0 +1,139 @@
+/// Screenshots and screen recordings that people and agents put on a ticket, to show what it is about. They are
+/// never evidence: no gate looks at them.
+///
+/// Each is a row of its own beside the tickets, so two people who add one at the same time both keep theirs, and a
+/// Garden that doesn't know them leaves them alone: it skips rows it can't read as a ticket.
+namespace garden.core
+
+@derive(Eq, Show, std.Json)
+pub struct Attachment { pub ticket: str, pub file: File, pub note: str = "", pub by: str = "", pub at: str = "" }
+
+/// Its ticket, and the beginning of the digest of what is in it: the same picture is on a ticket once.
+pub fn Attachment.id(a: Attachment) -> str { "${a.ticket}/${a.file.name[..std.num.min(12, a.file.name.len())]}" }
+
+pub const MOST_BYTES: u64 = 100_000_000
+const WORKS: str = "PNG, JPEG, HEIC, GIF and WebP pictures and MP4 and MOV recordings work, up to 100 MB"
+
+/// How a file is kept, told from its first bytes, whatever it is called: `png`, `jpg`, `heic`, `gif`, `webp`, `mp4` or `mov`.
+pub fn attachable(name: str, start: [u8]) -> str fails { Invalid } {
+    let kind = kind_of(start)
+    if kind == "" { fail bad(name, "isn't a picture or a recording that a ticket can have. $WORKS") }
+    kind
+}
+pub fn small_enough(name: str, size: u64) fails { Invalid } { if size > MOST_BYTES { fail bad(name, "has ${size / 1_000_000 + 1} MB, which is too big for a ticket. $WORKS") } }
+fn kind_of(b: [u8]) -> str {
+    if begins(b, 0, [137, 80, 78, 71, 13, 10, 26, 10]) { return "png" }
+    if begins(b, 0, [255, 216, 255]) { return "jpg" }
+    if begins(b, 0, [71, 73, 70, 56]) { return "gif" }
+    if begins(b, 0, [82, 73, 70, 70]) && begins(b, 8, [87, 69, 66, 80]) { return "webp" }
+    // `ftyp`, and then the brand: Apple's pictures and films, and everybody's.
+    if begins(b, 4, [102, 116, 121, 112]) && b.len() >= 12 {
+        let brand = std.text.from_utf8_lossy(b[8..12])
+        for x in ["heic", "heix", "heim", "heis", "hevc", "mif1", "msf1"] { if brand == x { return "heic" } }
+        if brand == "qt  " { return "mov" }
+        for x in ["isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "M4VP", "dash"] { if brand == x { return "mp4" } }
+    }
+    // Older films begin without saying which they are.
+    for x in [[109u8, 111, 111, 118], [109u8, 100, 97, 116], [119u8, 105, 100, 101], [102u8, 114, 101, 101]] { if begins(b, 4, x) { return "mov" } }
+    ""
+}
+fn begins(b: [u8], from: u64, with: [u8]) -> bool {
+    if b.len() < from + with.len() { return false }
+    for i in 0..with.len() { if b[from + i] != with[i] { return false } }
+    true
+}
+
+/// Whether one time as text is before another. A time leaves out the zeros it ends in, so 54.3Z is before 54.31Z, though
+/// "Z" comes after "1".
+fn earlier(a: str, b: str) -> Ordering { a.replace("Z", "").cmp(b.replace("Z", "")) }
+/// The attachments of ticket `i`, the first that was added first.
+pub fn Board.attached(g: Board, i: u64) -> Vec<Attachment> requires i < g.tickets.len() {
+    let out: Vec<Attachment> = []
+    for a in g.attachments { if a.ticket == g.tickets[i].id { out.push(a.clone()) } }
+    out.sort_by(|a: Attachment, b: Attachment| -> Ordering { if a.at == b.at { a.file.name.cmp(b.file.name) } else { earlier(a.at, b.at) } })
+    out
+}
+/// Where an attachment is on the board, by its id: with all of its ticket's id or only the words of it.
+pub fn Board.attachment(g: Board, id: str) -> Option<u64> {
+    let cut = id.rfind("/") ?? return .None
+    let t = g.ticket(id[..cut]) ?? return .None
+    for i in 0..g.attachments.len() { if g.attachments[i].id() == "${g.tickets[t].id}/${id[cut + 1..]}" { return .Some(i) } }
+    .None
+}
+/// Puts a file on a ticket. One that is there already keeps who added it and when, and its note unless there is a new one.
+pub fn Board.attach(g: Board, ticket: str, file: File, note: str, by: str, at: str) -> Board fails { Invalid } {
+    let out = g.clone()
+    let i = out.ticket(ticket) ?? fail bad(ticket, "there is no such ticket")
+    let a = Attachment { ticket: out.tickets[i].id.clone(), file: file.clone(), note: note.trim().clone(), by: by.clone(), at: at.clone() }
+    for k in 0..out.attachments.len() { if out.attachments[k].id() == a.id() { if a.note != "" { out.attachments[k].note = a.note.clone() }; return out } }
+    out.attachments.push(a)
+    out
+}
+pub fn Board.note(g: Board, id: str, note: str) -> Board fails { Invalid } {
+    let out = g.clone()
+    let i = out.attachment(id) ?? fail bad(id, "there is no such attachment")
+    out.attachments[i].note = note.trim().clone()
+    out
+}
+pub fn Board.detach(g: Board, id: str) -> Board fails { Invalid } {
+    let out = g.clone()
+    let _ = try out.attachments.remove(out.attachment(id) ?? fail bad(id, "there is no such attachment"))
+    out
+}
+/// Follows a ticket that got another id, or goes with one that is gone, for which `to` is empty.
+fn Board.move_attachments(mut g: Board, from: str, to: str) {
+    let kept: Vec<Attachment> = []
+    for a in g.attachments { if a.ticket != from { kept.push(a.clone()) } else if to != "" { let b = a.clone(); b.ticket = to.clone(); kept.push(b) } }
+    g.attachments = kept
+}
+
+/// Whether anything on the board shows this file, apart from what tests recorded.
+pub fn Board.shows(g: Board, name: str) -> bool {
+    for a in g.attachments { if a.file.name == name { return true } }
+    for t in g.tickets {
+        for m in t.plan.mockups { if m.name == name { return true } }
+        for e in t.evidence { if e.file is .Some(f) { if f.name == name { return true } } }
+    }
+    false
+}
+
+test "a file is known by what is in it, and one that doesn't work says what does" {
+    let png: [u8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]
+    assert attachable("a.txt", png)? == "png"
+    assert attachable("a", [255, 216, 255, 224])? == "jpg" && attachable("a", [71, 73, 70, 56, 57])? == "gif"
+    assert attachable("a", [82, 73, 70, 70, 1, 2, 3, 4, 87, 69, 66, 80])? == "webp"
+    assert attachable("a", [0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99])? == "heic"
+    assert attachable("a", [0, 0, 0, 24, 102, 116, 121, 112, 113, 116, 32, 32])? == "mov"
+    assert attachable("a", [0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])? == "mp4"
+    let whys: Vec<str> = []
+    for start in [[37u8, 80, 68, 70, 45, 49], [0u8, 0, 0, 0, 0, 0]] { whys.push(try { let _ = attachable("notes.png", start)?; "" } catch { Invalid { at, why } => "$at $why" }) }
+    whys.push(try { small_enough("notes.png", MOST_BYTES)?; small_enough("notes.png", MOST_BYTES + 1)?; "" } catch { Invalid { at, why } => "$at $why" })
+    for why in whys { assert why.starts_with("notes.png ") && why.contains("PNG, JPEG") && why.contains("100 MB") }
+}
+
+test "what was added first is first, also when its time ends in a zero" {
+    assert earlier("2027-01-01T18:30:54.30211Z", "2027-01-01T18:30:54.302115Z") == .Less && earlier("2027-01-01T18:30:54Z", "2027-01-01T18:30:54.1Z") == .Less
+    assert earlier("2027-01-01T18:30:55Z", "2027-01-01T18:30:54.9Z") == .Greater && earlier("2027-01-01T18:30:54Z", "2027-01-01T18:30:54Z") == .Equal
+}
+
+test "attachments are a ticket's own, follow it, and are no part of its gates" {
+    let g = Board { apps: [App { id: "shop", name: "Shop" }], tickets: [Ticket { id: "k3fa9-pay", app: "shop", name: "Pay" }, Ticket { id: "b2cd4-ship", app: "shop", name: "Ship" }] }
+    let (a, b) = (File { name: "aaaaaaaaaaaaaaaaaaaa.png", size: 5 }, File { name: "bbbbbbbbbbbbbbbbbbbb.mov", size: 9 })
+    try {
+        let one = g.attach("k3fa9-pay", b, " Press Pay twice ", "ann", "2026-12-31T10:00:00Z")?.attach("pay", a, "", "ben", "2026-12-31T09:00:00Z")?
+        let all = one.attached(0)
+        assert all.len() == 2 && all[0].by == "ben" && all[1].note == "Press Pay twice" && one.attached(1).is_empty()
+        assert all[1].id() == "k3fa9-pay/bbbbbbbbbbbb" && one.attachment("k3fa9-pay/bbbbbbbbbbbb") is .Some(_)
+        // Added again, it is still one, and says who added it first.
+        let twice = one.attach("pay", b, "", "eve", "2026-12-31T11:00:00Z")?
+        assert twice == one && one.note("pay/bbbbbbbbbbbb", "Once is enough")?.attached(0)[1].note == "Once is enough"
+        assert one.shows(a.name) && !one.detach("pay/aaaaaaaaaaaa")?.shows(a.name)
+        // No gate changes.
+        assert one.tickets == g.tickets
+        let moved = one.rename_ticket("pay", "Paying", "paying", "")?
+        assert moved.attached(0).len() == 2 && moved.attached(0)[0].id().starts_with("${moved.tickets[0].id}/")
+        assert one.remove_ticket("pay")?.attachments.is_empty()
+        // A Garden that doesn't know attachments can't take one for a ticket.
+        assert (try { std.json.decode<Ticket>(std.json.encode(all[0]))?; false } catch { _ => true })
+    } catch { e => assert "${std.text.show(e)}" == "" }
+}

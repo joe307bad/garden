@@ -1,0 +1,86 @@
+/// What an agent does next for a ticket, so that it needn't remember the steps or work them out.
+namespace garden.core
+
+/// The tests of a commit that count for a ticket and haven't passed there yet, without benchmarks that it can do without. `found` is what the
+/// commit's files hold; `known` and `runs` are what Garden has seen run.
+pub fn left_to_run(t: Ticket, found: Vec<Test>, known: Vec<Test>, runs: Vec<Recording>, commit: str, a: App = App { id: "" }) -> Vec<Test> {
+    let u = t.clone()
+    u.cases = t.waited_for(a)
+    // Without any it would count the tests of its criteria.
+    if u.cases.is_empty() && !t.cases.is_empty() { return [] }
+    u.head = commit.clone()
+    u.listed = t.listing(found)
+    u.listed_at = commit.clone()
+    let out: Vec<Test> = []
+    let mine = own_tests(u, known, runs)
+    // A benchmark isn't done when its test has passed, but when its number is there and in range.
+    let lacking: Vec<str> = []
+    for k in u.cases { if a.benchmark(k) is .Some(b) { if b.lacks(a, k, of_case(u, k, mine)) != "" { lacking.push(k.clone()) } } }
+    for x in mine {
+        let done = if x.last is .Some(o) { o.passed && same(o.commit, commit) } else { false }
+        for k in x.cases() { if among(lacking, k) { done = false } }
+        if !done { out.push(x.clone()) }
+    }
+    out
+}
+
+/// The one thing to do now, as the first gate that isn't passed says it. Empty for a gate that only
+/// the application's own words explain.
+pub fn next_step(a: App, t: Ticket, all: Vec<Standing>) -> str {
+    let kinds = a.all_gates()
+    for g in t.gates { kinds.push(g.clone()) }
+    for s in all {
+        if s.passed { continue }
+        let needs: str = ""
+        for g in kinds { if g.id == s.gate { needs = g.needs.clone() } }
+        return match needs {
+            "criteria" => "write its acceptance criteria with save_ticket"
+            "cases" => "choose its use cases with save_ticket; new ones first go into the project's garden.toml"
+            "scenario" | "results" => if t.cases.is_empty() && needs == "scenario" { "choose its use cases with save_ticket" } else { "call start_run with ticket ${t.id}: it names the tests that are left, and only those need to run" }
+            "tests" => "tag a test with each criterion that has none"
+            "posted" => if t.pr == "" { "open its pull request, and give the address to save_ticket as `pr`" } else { "show the screenshots of the passing tests in a comment of ${t.pr}, and hand in its address with add_evidence, gate ${s.gate}" }
+            "pictures" => "take a screenshot in each test that has none"
+            "link" => "hand in the link with add_evidence, gate ${s.gate}"
+            "picture" => "hand in the picture with add_evidence, gate ${s.gate}"
+            _ => "measure it, and hand in the number with add_evidence, gate ${s.gate}"
+        }
+    }
+    if t.merged != "" { "nothing, it is merged" } else if t.behind { "merge the main branch into ${if t.branch == "" { "its branch" } else { t.branch.clone() }}, and run its tests again" } else { "nothing for an agent: a person reviews and merges it. A new commit would ask for all of its tests again" }
+}
+
+test "only the tests that haven't passed at a commit are left to run" {
+    let t = Ticket { id: "t", app: "shop", cases: ["shop/buy/pay"] }
+    let one = Test { id: "x", app: "shop", name: "Pays", file: "pay.robot", tags: ["case:shop/buy/pay"] }
+    let two = Test { id: "y", app: "shop", name: "Refuses", file: "pay.robot", tags: ["case:shop/buy/pay"] }
+    let other = Test { id: "z", app: "shop", name: "Ships", file: "ship.robot", tags: ["case:shop/ship/go"] }
+    let found: Vec<Test> = [one.clone(), two.clone(), other.clone()]
+    assert left_to_run(t, found, [], [], "abc1234").len() == 2
+    let known = found.clone()
+    known[0].last = .Some(Outcome { passed: true, commit: "abc1234", at: "1" })
+    known[1].last = .Some(Outcome { passed: false, commit: "abc1234", at: "1" })
+    let left = left_to_run(t, found, known, [], "abc1234")
+    assert left.len() == 1 && left[0].name == "Refuses"
+    // At another commit both have to pass again.
+    assert left_to_run(t, found, known, [], "def5678").len() == 2
+}
+
+test "a ticket says the one thing to do next" {
+    let a = App { id: "shop", name: "Shop" }
+    let t = Ticket { id: "t", name: "T", app: "shop" }
+    assert next_step(a, t, standings(a, t, [])).starts_with("write its acceptance criteria")
+    t.plan.criteria = criteria(["It pays"])
+    assert next_step(a, t, standings(a, t, [])).starts_with("choose its use cases")
+    t.cases = ["shop/buy/pay"]
+    let x = Test { id: "x", app: "shop", name: "Pays", file: "pay.robot", tags: ["case:shop/buy/pay"] }
+    assert next_step(a, t, standings(a, t, [x.clone()])).starts_with("call start_run with ticket t")
+    x.last = .Some(Outcome { passed: true, commit: "abc1234", at: "2", shots: [Shot { file: File { name: "b.png" } }] })
+    assert next_step(a, t, standings(a, t, [x.clone()])).starts_with("open its pull request")
+    t.pr = "https://github.com/o/r/pull/1"
+    assert next_step(a, t, standings(a, t, [x.clone()])).contains("in a comment of https://github.com/o/r/pull/1")
+    t.evidence = [Evidence { gate: "shots", address: "https://github.com/o/r/pull/1#c" }]
+    assert next_step(a, t, standings(a, t, [x.clone()])).starts_with("nothing for an agent")
+    t.behind = true
+    assert next_step(a, t, standings(a, t, [x.clone()])).starts_with("merge the main branch")
+    t.merged = "2026-12-31"
+    assert next_step(a, t, standings(a, t, [x.clone()])) == "nothing, it is merged"
+}

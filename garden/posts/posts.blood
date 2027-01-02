@@ -1,0 +1,382 @@
+/// The folder a posts server works in, and who may do what with it.
+///
+///   people.json               who may publish, with the sums of their keys
+///   previews/ID/preview.json  a preview, and its files beside it
+///   posts/ID/entry.json       a post, and its files beside it: nothing else of it is public
+///   kept/ID.json              what was read in a post's pictures, for the day it is corrected
+///
+/// A file of a preview is never reached through a post's address, whatever is asked for.
+namespace garden.posts
+
+/// What can't be done, with the answer's number.
+pub struct No { pub status: u16, pub why: str }
+fn no(status: u16, why: str) -> No { No { status, why: why.clone() } }
+
+/// Of one file, and of a request, which holds a part of one.
+pub const BIGGEST: u64 = 64_000_000
+/// Small, so that a slow line gets one across in time.
+pub const PART: u64 = 1_000_000
+/// A picture takes four bytes of memory for each of these. A whole 6K screen has 20.4 million.
+const PIXELS: u64 = 24_000_000
+/// A code works once, for a day.
+const A_DAY: i64 = 86400
+
+/// Somebody who may publish. Of a key only its sum is kept, so reading this file lets nobody in.
+@derive(Eq, Show, std.Json)
+pub struct Person { pub id: str, pub name: str, pub code: str = "", pub until: i64 = 0, pub devices: Vec<Key> = [] }
+/// A device somebody signed in from: one key for the person, and one for the agents that work there.
+@derive(Eq, Show, std.Json)
+pub struct Key { pub id: str, pub device: str, pub person: str, pub agent: str, pub since: str }
+@derive(Eq, Show, std.Json)
+struct People { people: Vec<Person> = [] }
+
+/// Who asks.
+pub struct Caller { pub person: str, pub name: str, pub device: str, pub agent: bool }
+/// What a finding, a change or a post says of who did it.
+pub fn Caller.who(c: Caller) -> str { if c.agent { "${c.name}'s agent" } else { c.name.clone() } }
+
+@derive(Eq, Show)
+pub struct Site { pub folder: str, pub name: str, pub home: str }
+
+pub fn sum(text: str) -> str { let s = std.crypto.Sha256.new(); s.update(text); std.enc.hex_32(s.finish()) }
+pub fn secret() -> str needs { std.sys.Random } fails { No } {
+    let b = std.sys.Random.bytes(32) catch { _ => fail no(500, "no random numbers") }
+    std.enc.hex_str(b.view_of())
+}
+fn clock() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall()) }
+fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { No } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of()) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") } }
+fn folder_for(path: str) needs { std.sys.Fs } fails { No } { std.sys.Fs.make_dir_all(path) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") } }
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// The public hosts that aren't marked: the site's own.
+pub fn Site.known(s: Site) -> Vec<str> {
+    let rest = s.home.clone()
+    if rest.starts_with("https://") { rest = rest[8..].clone() }
+    if rest.starts_with("http://") { rest = rest[7..].clone() }
+    [rest[..rest.find("/") ?? rest.find(":") ?? rest.len()].lower()]
+}
+
+// People
+
+pub fn Site.people(s: Site) -> Vec<Person> needs { std.sys.Fs } fails { No } {
+    let file = "${s.folder}/people.json"
+    if !there(file) { return [] }
+    let text = std.sys.Fs.read_text(file) catch { _ => fail no(500, "the list of people can't be read") }
+    (std.json.decode<People>(text) catch { _ => fail no(500, "the list of people can't be understood") }).people
+}
+fn Site.keep_people(s: Site, all: Vec<Person>) needs { std.sys.Fs } fails { No } { folder_for(s.folder)?; put("${s.folder}/people.json", std.json.encode(People { people: all.clone() }))? }
+
+/// Lets somebody publish under this name, or sign in on one more device. Answers the code for that, which is kept nowhere.
+pub fn Site.allow(s: Site, name: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    if name.trim() == "" || name.len() > 80 || name.contains("\n") { fail no(400, "a name is a line of at most 80 letters: everybody sees it on the posts") }
+    let all = s.people()?
+    let code = secret()?[..24].clone()
+    let until = seconds() + A_DAY
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].name == name.trim() { at = .Some(i) } }
+    match at {
+        .Some(i) => { all[i].code = sum(code); all[i].until = until }
+        .None => all.push(Person { id: secret()?[..12].clone(), name: name.trim().clone(), code: sum(code), until })
+    }
+    s.keep_people(all)?
+    "${code[..6]}-${code[6..12]}-${code[12..18]}-${code[18..]}"
+}
+/// From now on they can do nothing any more, on none of their devices. Their posts stay.
+pub fn Site.forbid(s: Site, name: str) needs { std.sys.Fs } fails { No } {
+    let kept: Vec<Person> = []
+    let all = s.people()?
+    for p in all { if p.name != name.trim() { kept.push(p.clone()) } }
+    if kept.len() == all.len() { fail no(404, "nobody is called “$name” here") }
+    s.keep_people(kept)?
+}
+
+/// Two keys for a code, once.
+pub fn Site.sign_in(s: Site, code: str, device: str) -> (str, str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    let plain = sum(code.trim().lower().replace("-", "").replace(" ", ""))
+    let all = s.people()?
+    for i in 0..all.len() {
+        if all[i].code == "" || all[i].code != plain || all[i].until < seconds() { continue }
+        let (mine, agents) = (secret()?, secret()?)
+        all[i].code = ""
+        all[i].devices.push(Key { id: secret()?[..12].clone(), device: device[..std.num.min(80, device.len())].clone(), person: sum(mine), agent: sum(agents), since: clock() })
+        let name = all[i].name.clone()
+        s.keep_people(all)?
+        return (mine, agents, name)
+    }
+    fail no(403, "this code isn't known here, was used, or is older than a day: ask for a new one")
+}
+
+/// Who has this key.
+pub fn Site.caller(s: Site, key: str) -> Option<Caller> needs { std.sys.Fs } {
+    if key.len() != 64 { return .None }
+    let k = sum(key)
+    for p in s.people() catch { _ => return .None } { for d in p.devices { if d.person == k || d.agent == k { return .Some(Caller { person: p.id.clone(), name: p.name.clone(), device: d.id.clone(), agent: d.agent == k }) } } }
+    .None
+}
+/// Whether the device of a session in a browser may still see previews.
+pub fn Site.still_in(s: Site, device: str) -> bool needs { std.sys.Fs } { for p in s.people() catch { _ => return false } { for d in p.devices { if d.id == device { return true } } }; false }
+
+pub fn Site.sign_out(s: Site, who: Caller) needs { std.sys.Fs } fails { No } {
+    let all = s.people()?
+    for i in 0..all.len() { let kept: Vec<Key> = []; for d in all[i].devices { if d.id != who.device { kept.push(d.clone()) } }; all[i].devices = kept }
+    s.keep_people(all)?
+}
+
+// Visits: what a browser was given to see one preview
+
+@derive(Eq, Show, std.Json)
+struct Visits { all: Vec<Visit> = [] }
+fn Site.visits(s: Site) -> Vec<Visit> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<Visit> = []
+    for v in (std.json.decode<Visits>(std.sys.Fs.read_text("${s.folder}/visits.json") ?? "") catch { _ => Visits {} }).all { if v.until > seconds() { out.push(v.clone()) } }
+    out
+}
+fn Site.keep_visits(s: Site, all: Vec<Visit>) needs { std.sys.Fs } fails { No } { put("${s.folder}/visits.json", std.json.encode(Visits { all: all.clone() }))? }
+
+// Previews
+
+fn Site.preview_folder(s: Site, id: str) -> str fails { No } { if !garden.core.is_id(id) { fail no(404, "there is no such preview") }; "${s.folder}/previews/$id" }
+pub fn Site.preview(s: Site, id: str) -> garden.core.Preview needs { std.sys.Fs } fails { No } {
+    let file = "${s.preview_folder(id)?}/preview.json"
+    if !there(file) { fail no(404, "there is no such preview: it may have been published or dropped") }
+    std.json.decode<garden.core.Preview>(std.sys.Fs.read_text(file) catch { _ => fail no(500, "the preview can't be read") }) catch { _ => fail no(500, "the preview can't be understood") }
+}
+fn Site.keep(s: Site, p: garden.core.Preview) needs { std.sys.Fs } fails { No } { put("${s.preview_folder(p.id)?}/preview.json", std.json.encode(p))? }
+pub fn Site.previews(s: Site) -> Vec<garden.core.Preview> needs { std.sys.Fs } {
+    let out: Vec<garden.core.Preview> = []
+    for x in std.sys.Fs.list("${s.folder}/previews") ?? [] { out.push(s.preview(x.name) catch { _ => continue }) }
+    out.sort_by(|a: garden.core.Preview, b: garden.core.Preview| -> Ordering { if a.made > b.made { .Less } else if a.made < b.made { .Greater } else { .Equal } })
+    out
+}
+
+/// What stands at a post's address now, as a sum. Empty for nothing.
+fn Site.stands(s: Site, id: str) -> str needs { std.sys.Fs } { match std.sys.Fs.read_text("${s.folder}/posts/$id/entry.json") catch { _ => "" } { "" => "", text => sum(text) } }
+
+/// Begins a preview. Others of the same result stay until somebody throws them away.
+pub fn Site.begin(s: Site, e: garden.core.Entry, names: Vec<str>, who: Caller) -> garden.core.Preview needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    e.check() catch { x => fail no(422, "${x.at} ${x.why}") }
+    if e.about.len() > 100_000 || e.title.len() > 300 || e.tests.len() > 500 { fail no(413, "the post is too long") }
+    if e.id == "preview" || e.id == "open" || e.id == "api" { fail no(422, "a post can't have the address ${e.id}") }
+    let files = e.files()
+    if files.len() > 300 { fail no(413, "the post has more than 300 pictures and videos") }
+    for f in files { if !garden.core.can_be_posted(f) { fail no(422, "$f is neither a PNG or JPEG picture nor an MP4 or MOV video") } }
+    let entry = e.clone()
+    entry.by = ""
+    entry.posted = ""
+    entry.corrected = ""
+    let p = garden.core.Preview { id: secret()?[..24].clone(), entry, made: clock(), by: who.name.clone(), awaits: files.clone(), names: names.clone(), ready: files.is_empty(), corrects: if there("${s.folder}/posts/${e.id}/entry.json") { e.id.clone() } else { "" }, over: s.stands(e.id) }
+    // What somebody kept out of the post that is there now doesn't come back in unnoticed.
+    let was: Vec<str> = try { s.post(e.id)?.left_out.clone() } catch { No { .. } => [] }
+    if !was.is_empty() {
+        let n = was.len()
+        p.findings.push(garden.core.Finding { id: "f-${secret()?[..10]}", says: "${garden.core.joined(was, ", ")} ${if n == 1 { "was" } else { "were" }} kept out of this post when it was published. See whether the same is in it again, perhaps under another name", by: "Garden", at: clock() })
+    }
+    folder_for(s.preview_folder(p.id)?)?
+    s.keep(p)?
+    p
+}
+
+/// Takes a part of one of the files a preview waits for.
+pub fn Site.take(s: Site, id: str, file: str, part: u64, of: u64, body: [u8]) needs { std.sys.Fs } fails { No } {
+    let p = s.preview(id)?
+    if !garden.core.among(p.awaits, file) { fail no(409, "this preview doesn't wait for that file") }
+    if of == 0 || part >= of || of * PART > BIGGEST + PART || body.len() > PART { fail no(413, "a picture or video has at most ${BIGGEST / 1_000_000} MB, in parts of at most ${PART / 1_000_000} MB") }
+    let at = "${s.preview_folder(id)?}/$file.part"
+    let have: u64 = if part == 0 { 0 } else { (std.sys.Fs.stat(at) catch { _ => fail no(409, "the parts before this one aren't here: send the file again") }).len }
+    if have != part * PART { fail no(409, "the parts before this one aren't here: send the file again") }
+    let fd = std.sys.Fs.open(at, if part == 0 { .Truncate } else { .Append }) catch { _ => fail no(500, "this can't be kept") }
+    let ok = try { std.sys.Fs.write_all(fd, body)?; true } catch { _ => false }
+    std.sys.Fs.close_quiet(move fd)
+    if !ok { fail no(500, "this can't be kept: the server's disk may be full") }
+}
+
+/// A file is all there, with what was read in it, or none if its device can't read pictures. A picture is written anew from its
+/// dots, and a video loses what its recorder noted, so nothing comes along that nobody saw.
+pub fn Site.took(s: Site, id: str, file: str, lines: Option<Vec<garden.core.Reading>>) -> garden.core.Preview needs { std.sys.Fs } fails { No } {
+    let p = s.preview(id)?
+    if !garden.core.among(p.awaits, file) { fail no(409, "this preview doesn't wait for that file") }
+    let at = "${s.preview_folder(id)?}/$file"
+    let raw = std.sys.Fs.read("$at.part") catch { _ => fail no(409, "the file isn't here") }
+    let clean = clean_file(file, raw)?
+    std.sys.Fs.write_atomic(at, clean.view_of()) catch { _ => fail no(500, "this can't be kept: the server's disk may be full") }
+    std.sys.Fs.remove("$at.part") ?? ()
+    let left: Vec<str> = []
+    for f in p.awaits { if f != file { left.push(f.clone()) } }
+    p.awaits = left
+    match lines {
+        .Some(all) => { for l in all { if p.readings.len() >= 20_000 { fail no(413, "there is too much text in the pictures") }; let x = l.clone(); x.file = file.clone(); p.readings.push(x) } }
+        .None => p.unread.push(file.clone())
+    }
+    if (garden.core.Media { file: file.clone() }).is_video() && has_more(clean.view_of()) { p.sounds.push(file.clone()) }
+    p.ready = p.awaits.is_empty()
+    s.keep(p)?
+    p
+}
+
+fn Site.mark_of(s: Site, p: garden.core.Preview, id: str) -> garden.core.Mark fails { No } { for m in p.marks(s.known()) { if m.id == id { return m.clone() } }; fail no(409, "that mark isn't open any more: look again") }
+
+/// Changes a preview, by one who saw its version `c.version`. Another changed since is never changed unseen.
+pub fn Site.change(s: Site, id: str, c: garden.core.PostChange, who: Caller) -> garden.core.Preview needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    let p = s.preview(id)?
+    // One that can't be taken is left out before the others are all here.
+    if !p.ready && c.do == "leave" && garden.core.among(p.awaits, c.file) {
+        p.entry = p.entry.without([c.file.clone()]) catch { x => fail no(422, "${x.at} ${x.why}") }
+        let left: Vec<str> = []
+        for f in p.awaits { if f != c.file { left.push(f.clone()) } }
+        p.awaits = left
+        p.ready = p.awaits.is_empty()
+        std.sys.Fs.remove("${s.preview_folder(id)?}/${c.file}.part") ?? ()
+        s.keep(p)?
+        return p
+    }
+    if !p.ready { fail no(409, "the preview's pictures and videos aren't all there yet") }
+    if c.version != p.version { fail no(409, "the preview has changed since you saw it: look again") }
+    let me = who.who()
+    match c.do {
+        "text" => { p.entry = p.entry.with_text(c.place, c.text) catch { x => fail no(422, "${x.at} ${x.why}") }; p = p.changed(me) }
+        "hide" => {
+            let what = if c.mark != "" { s.mark_of(p, c.mark)?.text } else { c.text.clone() }
+            if c.mark != "" { if s.mark_of(p, c.mark)?.file != "" { fail no(422, "that is in a picture: cover it, or leave the picture out") } }
+            p.entry = p.entry.hiding(what) catch { x => fail no(422, "${x.at} ${x.why}") }
+            p = p.changed(me)
+        }
+        "cover" => {
+            let (file, x, y, w, h): (str, u64, u64, u64, u64) = if c.mark != "" { let m = s.mark_of(p, c.mark)?; (m.file.clone(), m.x, m.y, m.w, m.h) } else { (c.file.clone(), c.x, c.y, c.w, c.h) }
+            if !garden.core.among(p.entry.files(), file) { fail no(422, "that isn't in a picture of this post") }
+            if (garden.core.Media { file: file.clone() }).is_video() { fail no(422, "a part of a video can't be covered: leave the video out, or say that it is fine") }
+            if w == 0 || h == 0 || x + w > 10000 || y + h > 10000 { fail no(422, "say which part of the picture") }
+            let at = "${s.preview_folder(id)?}/$file"
+            let now = covered(file, std.sys.Fs.read(at) catch { _ => fail no(500, "the picture can't be read") }, x, y, w, h)?
+            std.sys.Fs.write_atomic(at, now.view_of()) catch { _ => fail no(500, "this can't be kept") }
+            p = p.covered(file, x, y, w, h, me)
+        }
+        "leave" => {
+            let file = if c.mark != "" { s.mark_of(p, c.mark)?.file } else { c.file.clone() }
+            p.entry = p.entry.without([file.clone()]) catch { x => fail no(422, "${x.at} ${x.why}") }
+            p = p.changed(me)
+            let kept: Vec<garden.core.Reading> = []
+            for r in p.readings { if r.file != file { kept.push(r.clone()) } }
+            p.readings = kept
+            if !garden.core.among(p.entry.files(), file) { std.sys.Fs.remove("${s.preview_folder(id)?}/$file") ?? () }
+        }
+        "fine" => {
+            // An agent's word isn't enough for what Garden or somebody else marked.
+            if who.agent { fail no(403, "only a person can say that something is fine as it is") }
+            let m = s.mark_of(p, c.mark)?
+            p.fine.push(garden.core.Fine { mark: m.id.clone(), by: me.clone(), at: clock() })
+            for f in mut p.findings { if f.id == m.id { f.solved = "said to be fine by $me" } }
+        }
+        "ask" => { p.asked = clock(); p.asked_by = me.clone() }
+        "review" => {
+            if c.findings.len() > 200 { fail no(413, "that is more than 200 findings") }
+            for f in c.findings {
+                if f.says.trim() == "" || f.says.len() > 2000 { fail no(422, "a finding says what it is, in at most 2000 letters") }
+                if f.file != "" && !garden.core.among(p.entry.files(), f.file) { fail no(422, "${f.file} isn't in this post") }
+                if f.x + f.w > 10000 || f.y + f.h > 10000 { fail no(422, "a part of a picture is given in ten-thousandths of its width and height") }
+                // A finding about words is solved once they are gone, so they have to be there.
+                if f.file == "" && f.text.trim() != "" {
+                    let there = false
+                    for (_, _, text) in p.entry.texts() { if text.contains(f.text) { there = true } }
+                    if !there { fail no(422, "“${f.text}” isn't in the post's texts exactly so: copy the words from there or, if they are in a picture or video, name its file") }
+                }
+                p.findings.push(garden.core.Finding { id: "f-${secret()?[..10]}", says: f.says.trim().clone(), text: if f.text.trim() == "" { "" } else { f.text.clone() }, file: f.file.clone(), x: f.x, y: f.y, w: f.w, h: f.h, by: me.clone(), agent: who.agent, at: clock() })
+            }
+            p.reviewed = p.version
+            p.reviewed_by = me.clone()
+            p.reviewed_at = clock()
+            if who.agent { p.asked = "" }
+        }
+        "allow" => { if who.agent { fail no(403, "only a person can let an agent publish") }; p.allowed_by = me.clone() }
+        "forbid" => { if who.agent { fail no(403, "only a person decides that") }; p.allowed_by = "" }
+        _ => fail no(400, "`${c.do}` isn't something that can be done with a preview")
+    }
+    s.keep(p)?
+    p
+}
+
+/// Throws a preview away, with its pictures and videos.
+pub fn Site.drop(s: Site, id: str) needs { std.sys.Fs } fails { No } { let _ = s.preview(id)?; std.sys.Fs.remove_tree(s.preview_folder(id)?) catch { _ => fail no(500, "the preview can't be taken away") } }
+
+// Posts
+
+fn Site.post_folder(s: Site, id: str) -> str fails { No } { if !garden.core.is_id(id) { fail no(404, "there is no such post") }; "${s.folder}/posts/$id" }
+pub fn Site.post(s: Site, id: str) -> garden.core.Entry needs { std.sys.Fs } fails { No } {
+    let text = std.sys.Fs.read_text("${s.post_folder(id)?}/entry.json") catch { _ => fail no(404, "there is no such post") }
+    std.json.decode<garden.core.Entry>(text) catch { _ => fail no(500, "the post can't be understood") }
+}
+pub fn Site.posts(s: Site) -> Vec<garden.core.Entry> needs { std.sys.Fs } {
+    let out: Vec<garden.core.Entry> = []
+    for x in std.sys.Fs.list("${s.folder}/posts") ?? [] { if garden.core.is_id(x.name) { out.push(s.post(x.name) catch { _ => continue }) } }
+    garden.core.in_order(out)
+}
+
+/// Publishes exactly what was last looked through, at version `seen`. A correction keeps the post's address and its place.
+pub fn Site.publish(s: Site, id: str, seen: u64, who: Caller) -> garden.core.Entry needs { std.sys.Fs, std.sys.Clock } fails { No } {
+    let p = s.preview(id)?
+    let why = p.why_not(seen, who.agent, s.known())
+    if why != "" { fail no(if why.starts_with("a person") { 403 } else { 409 }, why) }
+    let e = p.entry.clone()
+    let at = s.post_folder(e.id)?
+    // Somebody may have published, corrected or taken down the post at this address in the meantime.
+    if s.stands(e.id) != p.over { fail no(409, if p.over == "" { "a post was published at this address since this preview was made: correct that one" } else { "the post was corrected or taken down since this preview was made: make a new one" }) }
+    let before: Option<garden.core.Entry> = try { .Some(s.post(e.id)?) } catch { No { .. } => .None }
+    match before { .Some(b) => { e.posted = b.posted.clone(); e.by = b.by.clone(); e.corrected = clock() }, .None => { e.posted = clock(); e.by = who.who() } }
+    let making = "${s.folder}/posts/.new-${e.id}"
+    std.sys.Fs.remove_tree(making) ?? ()
+    folder_for(making)?
+    for f in e.files() { let _ = std.sys.Fs.copy_file("${s.preview_folder(id)?}/$f", "$making/$f") catch { _ => { std.sys.Fs.remove_tree(making) ?? (); fail no(500, "the post can't be written, and nothing was published") } } }
+    put("$making/entry.json", std.json.encode(e))?
+    folder_for("${s.folder}/kept")?
+    put("${s.folder}/kept/${e.id}.json", std.json.encode(p))?
+    // The old one goes only when the new one is there. If this stops in between, `mend` puts it right.
+    let old = "${s.folder}/posts/.old-${e.id}"
+    if there(at) { std.sys.Fs.remove_tree(old) ?? (); std.sys.Fs.rename(at, old) catch { _ => fail no(500, "the post can't be put in its place") } }
+    std.sys.Fs.rename(making, at) catch { _ => { std.sys.Fs.rename(old, at) ?? (); fail no(500, "the post can't be put in its place") } }
+    std.sys.Fs.remove_tree(old) ?? ()
+    std.sys.Fs.remove_tree(s.preview_folder(id)?) ?? ()
+    e
+}
+/// Puts back a post that was being corrected when the server stopped.
+pub fn Site.mend(s: Site) needs { std.sys.Fs } {
+    for x in std.sys.Fs.list("${s.folder}/posts") ?? [] {
+        if x.name.starts_with(".old-") { let at = "${s.folder}/posts/${x.name[5..]}"; if there(at) { std.sys.Fs.remove_tree("${s.folder}/posts/${x.name}") ?? () } else { std.sys.Fs.rename("${s.folder}/posts/${x.name}", at) ?? () } }
+        if x.name.starts_with(".new-") { std.sys.Fs.remove_tree("${s.folder}/posts/${x.name}") ?? () }
+    }
+}
+
+/// A preview to correct a post with: as it is, with all that was decided about it.
+pub fn Site.correct(s: Site, id: str, who: Caller) -> garden.core.Preview needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { No } {
+    let e = s.post(id)?
+    let old = std.json.decode<garden.core.Preview>(std.sys.Fs.read_text("${s.folder}/kept/$id.json") catch { _ => "" }) catch { _ => garden.core.Preview { id: "", entry: e.clone(), unread: e.files() } }
+    let p = old.clone()
+    p.id = secret()?[..24].clone()
+    p.entry = e.clone()
+    p.entry.by = ""
+    p.entry.posted = ""
+    p.entry.corrected = ""
+    p.made = clock()
+    p.by = who.name.clone()
+    p.version = 1
+    p.ready = true
+    p.awaits = []
+    p.asked = ""
+    p.reviewed = 0
+    p.reviewed_by = ""
+    p.allowed_by = ""
+    p.corrects = id.clone()
+    p.over = s.stands(id)
+    let at = s.preview_folder(p.id)?
+    folder_for(at)?
+    for f in e.files() { let _ = std.sys.Fs.copy_file("${s.post_folder(id)?}/$f", "$at/$f") catch { _ => fail no(500, "the post's pictures can't be copied") } }
+    s.keep(p)?
+    p
+}
+
+/// Takes a post down, with its pictures and videos.
+pub fn Site.take_down(s: Site, id: str) needs { std.sys.Fs } fails { No } {
+    let _ = s.post(id)?
+    std.sys.Fs.remove_tree(s.post_folder(id)?) catch { _ => fail no(500, "the post can't be taken away") }
+    std.sys.Fs.remove("${s.folder}/kept/$id.json") ?? ()
+}
